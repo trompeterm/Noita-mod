@@ -222,8 +222,86 @@ The game runs in real time and doesn't wait for Python. Each reading carries the
 number, so Python knows how many frames passed between two looks. If the PC is busy, an
 action simply lasts a few frames longer.
 
-The Gym environment (`src/noita_rl/env.py`) still uses the older one-scenario path. Moving it
-to this protocol is the next step.
+The Gymnasium environment (`src/noita_rl/env.py`) uses this course protocol. With Noita
+already running in RL agent mode, test the connection with:
+
+```powershell
+uv run noita-rl smoke-test --room 1
+```
+
+For training, construct `NoitaRLEnv()` and use a numerical-observation policy
+(for example an MLP policy). The environment starts at room 1, advances after success,
+retries after failure, and loops after the final room. `reset()` during an unfinished
+attempt retries the current room. `reset(options={"room": 2})` explicitly jumps to room 2,
+then continues course progression from there. Observations are the
+normalised sensor vector from `agent_packet.py`. The six default actions are idle, left,
+right, levitate, left + levitate, and right + levitate. Pass `action_buttons` to define
+additional button combinations for later lessons.
+
+Rewards are differences in cumulative episode return so skipped screenshots do not lose
+rewards. Success, death and leaving the room terminate an episode; timeout truncates it.
+`info` includes the terminal reason, success flag, room, episode, and elapsed game frames.
+Actions target `Settings.action_repeat` game frames (default 4); actual intervals vary
+because Noita continues running during Python computation. Keys are released after each
+step and on errors. If Python misses the 30-frame terminal display and sees a new episode,
+the environment raises an error instead of returning a transition across two attempts.
+Only one environment can control the game. Gym's `seed` does not reseed Noita, and
+`close()` leaves the game open. This wrapper replaces the old scenario-path constructor;
+select rooms through the saved course instead.
+
+## Training a movement agent
+
+Install the optional training dependencies once:
+
+```powershell
+uv sync --extra training
+```
+
+With your saved course running in **RL agent** mode, start training on the whole course:
+
+```powershell
+uv run --extra training noita-rl train --steps 50000
+```
+
+The course is selected in Noita's **Course to play** setting. Training starts in room 1,
+advances on success, retries the same room on death or timeout, and loops back to room 1
+after the final room. A one-room course repeats that room. One model learns across all
+rooms; the trainer no longer accepts `--room`. Each room attempt remains a separate
+learning episode, so rewards and terminal observations stay associated with that attempt.
+
+This trains a small CPU PPO MLP using the six movement actions. `--steps` counts
+Python action decisions, not game frames; training rounds up to a whole rollout.
+Each rollout collects 512 decisions by default before updating the policy. The game
+keeps running during updates, so the trainer explicitly retries the current room
+before collecting the next rollout, preserving course progress. If the last attempt
+succeeded, it starts the next room instead. Unfinished attempts at these boundaries are
+bootstrapped by PPO but omitted from completed-episode statistics. If episodes cannot
+finish within a rollout, increase `--rollout-steps` (a multiple of `--batch-size`, default 64).
+There is no simultaneous evaluation environment: only one controller can use Noita.
+
+The console reports room position, completed attempts, recent attempt success rate,
+and completed course loops. Each new `runs/<timestamp>/`
+directory contains `episodes.monitor.csv` (episode results and game-frame durations),
+`progress.csv` (PPO metrics), `config.json`, periodic `checkpoint_<steps>.zip` files,
+and `latest.zip` on exit. Ctrl+C releases controls and saves current weights.
+Checkpoint saves occur at rollout boundaries; the latest rollout may not yet have
+updated the weights. A telemetry failure stops training and saves the policy; fix the
+connection and resume. Resuming restores weights and optimizer, not the live game state:
+
+```powershell
+uv run --extra training noita-rl train --steps 50000 --resume runs/<previous-run>/latest.zip
+```
+
+Resume writes a new output directory and adds the requested steps to the saved count.
+It preserves learned weights but starts course progression and completion counting at room 1.
+Use `--output runs/my-run` to name a new directory, or `noita-rl train --help` for options.
+The trainer uses the existing mod rewards; it adds no reward shaping. For **Reach goal**,
+these are -0.001 each active game frame, -0.2 on each frame where HP decreases, and +5
+on reaching the goal. Gold and kills add nothing for this objective. The Python step
+reward is the change in cumulative room return between observations: four ordinary
+frames give approximately -0.004. There is no proximity bonus or separate timeout penalty.
+Defaults live in `mod/files/editor/model.lua`; course runtime reads these defaults directly,
+so editing rewards in a pulled scenario JSON does not change saved-course training rewards.
 
 ## Scope and limitations
 

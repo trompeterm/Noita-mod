@@ -18,6 +18,9 @@ dependencies = [
 [project.scripts]
 noita-rl = "noita_rl.cli:main"
 
+[project.optional-dependencies]
+training = ["stable-baselines3>=2.7,<3"]
+
 [dependency-groups]
 dev = [
     "lupa>=2.8",

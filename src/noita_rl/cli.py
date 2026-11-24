@@ -8,7 +8,7 @@ from pathlib import Path
 
 from noita_rl.compiler.compile import compile_and_activate, compile_scenario
 from noita_rl.compiler.preview import render_scenario_preview
-from noita_rl.schema import load_and_validate_json, validate_document
+from noita_rl.schema import validate_document
 from noita_rl.settings import Settings
 
 
@@ -138,17 +138,12 @@ def cmd_pull_rooms(args: argparse.Namespace) -> int:
 def cmd_smoke_test(args: argparse.Namespace) -> int:
     from noita_rl.env import NoitaRLEnv
 
-    scenario = Path(args.scenario) if args.scenario else repo_root() / "examples" / "scenarios" / "movement_basics.json"
-    load_and_validate_json(scenario, "scenario")
-    compile_and_activate(scenario, repo_root())
-    cmd_install_mod(argparse.Namespace(source=None, dest=None, force=False))
-
-    env = NoitaRLEnv(scenario_path=scenario, auto_launch=True)
+    env = NoitaRLEnv(room=getattr(args, "room", 1))
     try:
         obs, info = env.reset()
-        print(f"reset frame={obs['frame']}")
+        print(f"reset frame={info['frame']} room={info['room']} sensors={obs.shape}")
         obs, reward, terminated, truncated, info = env.step(0)
-        print(f"step reward={reward} frame={obs['frame']} terminated={terminated} truncated={truncated}")
+        print(f"step reward={reward} frame={info['frame']} terminated={terminated} truncated={truncated}")
         return 0
     finally:
         env.close()
@@ -378,9 +373,14 @@ def build_parser() -> argparse.ArgumentParser:
     configure.add_argument("--undo", action="store_true", help="Restore the backup made the first time")
     configure.set_defaults(func=cmd_configure_noita)
 
-    smoke = sub.add_parser("smoke-test", help="Launch Noita and perform a short environment smoke test")
-    smoke.add_argument("--scenario")
+    smoke = sub.add_parser("smoke-test", help="Reset and step a running RL-agent course")
+    smoke.add_argument("--room", type=int, default=1, help="1-based course room (default: 1)")
     smoke.set_defaults(func=cmd_smoke_test)
+
+    from noita_rl.train import add_arguments
+
+    train = sub.add_parser("train", help="Train a PPO movement policy on a running RL-agent course")
+    add_arguments(train)
 
     return parser
 
