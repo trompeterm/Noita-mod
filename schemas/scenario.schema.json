@@ -90,6 +90,7 @@
                   "entity": { "type": "string" },
                   "x": { "type": "integer" },
                   "y": { "type": "integer" },
+                  "display_hp": { "type": "number", "exclusiveMinimum": 0 },
                   "tags": {
                     "type": "array",
                     "items": { "type": "string" }
@@ -120,6 +121,22 @@
               "spells": {
                 "type": "array",
                 "items": { "type": "string" }
+              },
+              "wand": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["shuffle", "spells_per_cast", "cast_delay", "recharge_time", "mana_max", "mana_charge", "capacity", "spread", "speed_multiplier"],
+                "properties": {
+                  "shuffle": { "type": "boolean" },
+                  "spells_per_cast": { "type": "integer", "minimum": 1, "maximum": 26 },
+                  "cast_delay": { "type": "number" },
+                  "recharge_time": { "type": "number" },
+                  "mana_max": { "type": "number", "minimum": 0 },
+                  "mana_charge": { "type": "number", "minimum": 0 },
+                  "capacity": { "type": "integer", "minimum": 1, "maximum": 66 },
+                  "spread": { "type": "number" },
+                  "speed_multiplier": { "type": "number", "exclusiveMinimum": 0 }
+                }
               }
             }
           }

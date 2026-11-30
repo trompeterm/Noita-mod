@@ -40,6 +40,31 @@ local function noita_rl_add_spells_to_wand(wand_entity, spells)
 	end
 end
 
+local function noita_rl_clear_wand_spells(wand_entity)
+	local children = EntityGetAllChildren(wand_entity) or {}
+	for _, child in ipairs(children) do
+		if EntityGetFirstComponentIncludingDisabled(child, "ItemActionComponent") ~= nil then
+			EntityKill(child)
+		end
+	end
+end
+
+local function noita_rl_apply_wand_stats(wand_entity, stats)
+	if stats == nil then return end
+	local ability = EntityGetFirstComponentIncludingDisabled(wand_entity, "AbilityComponent")
+	if ability == nil then return end
+	ComponentSetValue2(ability, "mana_max", stats.mana_max)
+	ComponentSetValue2(ability, "mana", stats.mana_max)
+	ComponentSetValue2(ability, "mana_charge_speed", stats.mana_charge)
+	ComponentObjectSetValue2(ability, "gun_config", "shuffle_deck_when_empty", stats.shuffle)
+	ComponentObjectSetValue2(ability, "gun_config", "actions_per_round", stats.spells_per_cast)
+	ComponentObjectSetValue2(ability, "gun_config", "reload_time", math.floor(stats.recharge_time * 60 + 0.5))
+	ComponentObjectSetValue2(ability, "gun_config", "deck_capacity", stats.capacity)
+	ComponentObjectSetValue2(ability, "gunaction_config", "fire_rate_wait", math.floor(stats.cast_delay * 60 + 0.5))
+	ComponentObjectSetValue2(ability, "gunaction_config", "spread_degrees", stats.spread)
+	ComponentObjectSetValue2(ability, "gunaction_config", "speed_multiplier", stats.speed_multiplier)
+end
+
 function noita_rl_apply_loadout(player_entity, scenario)
 	if scenario == nil then
 		return
@@ -65,6 +90,8 @@ function noita_rl_apply_loadout(player_entity, scenario)
 	for _, item in ipairs(scenario.player.inventory) do
 		local ent = EntityLoad(item.entity, 0, 0)
 		if ent ~= nil then
+			noita_rl_clear_wand_spells(ent)
+			noita_rl_apply_wand_stats(ent, item.wand)
 			noita_rl_add_spells_to_wand(ent, item.spells)
 			GamePickUpInventoryItem(player_entity, ent, false)
 		end
@@ -102,12 +129,15 @@ function noita_rl_collect_inventory_slots(player_entity)
 		local capacity = 0
 		local ability = EntityGetFirstComponentIncludingDisabled(item, "AbilityComponent")
 		if ability ~= nil then
-			capacity = ComponentGetValue2(ability, "slot_count") or 0
-			local actions = EntityGetComponent(item, "ItemActionComponent")
-			if actions ~= nil then
-				spell_count = #actions
-				if spell_count > 0 then
-					spell0_id = ComponentGetValue2(actions[1], "mActionId") or 0
+			capacity = ComponentObjectGetValue2(ability, "gun_config", "deck_capacity") or 0
+			local children = EntityGetAllChildren(item) or {}
+			for _, child in ipairs(children) do
+				local action = EntityGetFirstComponentIncludingDisabled(child, "ItemActionComponent")
+				if action ~= nil then
+					spell_count = spell_count + 1
+					if spell_count == 1 then
+						spell0_id = noita_rl_hash_string(ComponentGetValue2(action, "action_id") or "")
+					end
 				end
 			end
 		end

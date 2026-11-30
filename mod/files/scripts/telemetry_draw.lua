@@ -1,4 +1,5 @@
 local bit = bit
+local NOITA_RL_TELEMETRY_PIXEL = "mods/noita_rl/files/agent/pixel.png"
 
 local function noita_rl_put_u8(buffer, index, value)
 	buffer[index] = bit.band(value, 0xFF)
@@ -93,17 +94,21 @@ local function noita_rl_draw_rows(rows)
 		g_noita_rl.gui = GuiCreate()
 	end
 	GuiStartFrame(g_noita_rl.gui)
-	GuiZSet(g_noita_rl.gui, 1000)
+	-- Negative GUI Z is in front in Noita. Positive 1000 can hide the strip behind
+	-- world/game-over rendering at non-default GUI scales.
+	GuiZSet(g_noita_rl.gui, -1000)
 
 	for row_index, row in ipairs(rows) do
 		for col_index, value in ipairs(row) do
 			local shade = (value % 256) / 255.0
 			GuiColorSetForNextWidget(g_noita_rl.gui, shade, shade, shade, 1.0)
-			GuiImageNinePiece(
+			GuiImage(
 				g_noita_rl.gui,
 				row_index * 1000 + col_index,
 				NOITA_RL_TELEMETRY_ORIGIN_X + (col_index - 1) * NOITA_RL_TELEMETRY_CELL,
 				NOITA_RL_TELEMETRY_ORIGIN_Y + (row_index - 1) * NOITA_RL_TELEMETRY_CELL,
+				NOITA_RL_TELEMETRY_PIXEL,
+				1,
 				NOITA_RL_TELEMETRY_CELL,
 				NOITA_RL_TELEMETRY_CELL
 			)

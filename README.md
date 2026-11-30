@@ -225,6 +225,33 @@ action simply lasts a few frames longer.
 The Gym environment (`src/noita_rl/env.py`) still uses the older one-scenario path. Moving it
 to this protocol is the next step.
 
+## Long-horizon rest-room optimizer
+
+Wand editing and perk selection are modeled as one strategic decision at each Holy
+Mountain. The optimizer observes the complete inventory, shop, gold, health, biome,
+existing/offered perks, reroll cost, and the frozen player-policy checkpoint. It emits
+purchases, the final configuration of every retained wand, loose spells, and either an
+offered perk or a reroll.
+
+Training targets are downstream player-agent branches: reaching later Holy Mountains,
+death/win outcomes, retained HP, and retained gold. The optimizer does not train on a
+stationary target or select a wand by local combat output. See
+[`docs/rest-room-optimizer.md`](docs/rest-room-optimizer.md) for the contracts, data
+collection protocol, metrics, and evidence boundary.
+
+```powershell
+uv run noita-rest candidates --state rest_state.json --output candidates.json
+uv run noita-rest record --state rest_state.json --decision chosen.json `
+  --outcome outcome.json --rollout-seed 1 --evaluator player_checkpoint_v1 `
+  --dataset branches.jsonl
+uv run noita-rest train --dataset branches.jsonl --model progress_ranker.pt
+uv run noita-rest choose --state rest_state.json --model progress_ranker.pt `
+  --output chosen.json
+```
+
+The included surrogate experiment validates only the software pipeline; its manifest and
+plots are explicitly labelled as non-gameplay evidence.
+
 ## Scope and limitations
 
 This version is a bounded room editor, not an infinite-world paint tool. It offers

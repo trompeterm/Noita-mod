@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://noita-rl.dev/schemas/rest_state.schema.json",
+  "title": "Noita Rest-Room Decision State",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "family", "checkpoint_id", "biome_index", "hp", "max_hp", "gold", "wands", "loose_spells", "perks", "offered_perks", "reroll_cost", "shop", "player"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "minLength": 1 },
+    "family": { "type": "string", "minLength": 1 },
+    "checkpoint_id": { "type": "string", "minLength": 1 },
+    "biome_index": { "type": "integer", "minimum": 0 },
+    "hp": { "type": "number", "exclusiveMinimum": 0 },
+    "max_hp": { "type": "number", "exclusiveMinimum": 0 },
+    "gold": { "type": "integer", "minimum": 0 },
+    "wands": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/wand" } },
+    "loose_spells": { "type": "array", "maxItems": 16, "items": { "type": "string" } },
+    "perks": { "type": "array", "items": { "type": "string" } },
+    "offered_perks": { "type": "array", "items": { "type": "string" } },
+    "reroll_cost": { "type": "integer", "minimum": 0 },
+    "shop": { "type": "array", "items": { "$ref": "#/$defs/offer" } },
+    "player": { "$ref": "#/$defs/player" }
+  },
+  "$defs": {
+    "chassis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["instance_id", "shuffle", "spells_per_cast", "cast_delay", "recharge_time", "mana_max", "mana_charge", "capacity", "spread", "speed_mult"],
+      "properties": {
+        "instance_id": { "type": "string", "minLength": 1 },
+        "shuffle": { "type": "boolean" },
+        "spells_per_cast": { "type": "integer", "minimum": 1 },
+        "cast_delay": { "type": "number" },
+        "recharge_time": { "type": "number" },
+        "mana_max": { "type": "number", "minimum": 0 },
+        "mana_charge": { "type": "number", "minimum": 0 },
+        "capacity": { "type": "integer", "minimum": 1, "maximum": 66 },
+        "spread": { "type": "number" },
+        "speed_mult": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "wand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chassis", "spells"],
+      "properties": {
+        "chassis": { "$ref": "#/$defs/chassis" },
+        "spells": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "offer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "price", "kind"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "price": { "type": "integer", "minimum": 0 },
+        "kind": { "enum": ["spell", "wand"] },
+        "spell": { "type": ["string", "null"] },
+        "wand": { "oneOf": [{ "$ref": "#/$defs/wand" }, { "type": "null" }] }
+      }
+    },
+    "player": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checkpoint_id", "aim", "evasion", "hazard_control", "exploration", "resource_management", "aggression"],
+      "properties": {
+        "checkpoint_id": { "type": "string", "minLength": 1 },
+        "aim": { "type": "number", "minimum": 0, "maximum": 1 },
+        "evasion": { "type": "number", "minimum": 0, "maximum": 1 },
+        "hazard_control": { "type": "number", "minimum": 0, "maximum": 1 },
+        "exploration": { "type": "number", "minimum": 0, "maximum": 1 },
+        "resource_management": { "type": "number", "minimum": 0, "maximum": 1 },
+        "aggression": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    }
+  }
+}

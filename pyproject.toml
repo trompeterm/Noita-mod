@@ -15,8 +15,16 @@ dependencies = [
     "mss>=9.0; sys_platform == 'win32'",
 ]
 
+[project.optional-dependencies]
+ml = [
+    "matplotlib>=3.9",
+    "torch>=2.2",
+]
+
 [project.scripts]
 noita-rl = "noita_rl.cli:main"
+noita-rest = "noita_rl.rest.cli:main"
+noita-rest-study = "noita_rl.rest.run:main"
 
 [dependency-groups]
 dev = [

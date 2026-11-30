@@ -5,6 +5,12 @@ g_noita_rl_reward_state = {
 	kill_total = 0,
 }
 
+local function noita_rl_entity_health(entity)
+	local damage = EntityGetFirstComponentIncludingDisabled(entity, "DamageModelComponent")
+	if damage == nil then return 0 end
+	return ComponentGetValue2(damage, "hp") or 0
+end
+
 function noita_rl_rewards_reset(scenario, player_entity)
 	g_noita_rl_reward_state.last_hp = nil
 	g_noita_rl_reward_state.last_gold = 0
@@ -14,7 +20,7 @@ function noita_rl_rewards_reset(scenario, player_entity)
 	local enemies = EntityGetWithTag("enemy")
 	if enemies ~= nil then
 		for _, ent in ipairs(enemies) do
-			if EntityGetHealth(ent) > 0 then
+			if noita_rl_entity_health(ent) > 0 then
 				alive = alive + 1
 			end
 		end
@@ -41,7 +47,7 @@ function noita_rl_rewards_update(scenario, player_entity, step_count)
 	local alive = 0
 	if enemies ~= nil then
 		for _, ent in ipairs(enemies) do
-			if EntityGetHealth(ent) > 0 then
+			if noita_rl_entity_health(ent) > 0 then
 				alive = alive + 1
 			end
 		end

@@ -36,6 +36,17 @@ function noita_rl_room_spawn_entities(scenario)
 		local x = origin.x + entity_data.x
 		local y = origin.y + entity_data.y
 		local ent = EntityLoad(entity_data.entity, x, y)
+		-- Scenario HP is expressed in the displayed units used by wand damage. Noita's
+		-- DamageModelComponent stores one internal HP as 25 displayed HP.
+		if ent ~= nil and entity_data.display_hp ~= nil then
+			local damage = EntityGetFirstComponentIncludingDisabled(ent, "DamageModelComponent")
+			if damage ~= nil then
+				local hp = entity_data.display_hp / 25
+				ComponentSetValue2(damage, "max_hp", hp)
+				ComponentSetValue2(damage, "max_hp_old", hp)
+				ComponentSetValue2(damage, "hp", hp)
+			end
+		end
 		if ent ~= nil and entity_data.tags ~= nil then
 			for _, tag in ipairs(entity_data.tags) do
 				EntityAddTag(ent, tag)

@@ -51,6 +51,47 @@ def cmd_preview(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_augment(args: argparse.Namespace) -> int:
+    from PIL import Image, ImageDraw
+
+    from noita_rl.augment import AugmentError, RoomAugmenter
+    from noita_rl.compiler.compile import rasterize_room
+
+    source = Path(args.scenario)
+    scenario = json.loads(source.read_text(encoding="utf-8"))
+    try:
+        augmenter = RoomAugmenter()
+        variants = [
+            augmenter.augment(scenario, seed, strength=args.strength)
+            for seed in augmenter.seeds(args.seed, args.count, args.split)
+        ]
+    except AugmentError as error:
+        print(f"Could not augment {source}: {error}")
+        return 1
+    output = Path(args.out_dir) if args.out_dir else None
+    if output:
+        output.mkdir(parents=True, exist_ok=True)
+    previews = []
+    for index, (variant, info) in enumerate(variants, 1):
+        if output:
+            target = output / f"{scenario['id']}_variant_{index:03d}.json"
+            target.write_text(json.dumps(variant, indent=2) + "\n", encoding="utf-8")
+            print(f"variant {index}: {target} ({info['description']})")
+        image = rasterize_room(variant["room"])
+        ImageDraw.Draw(image).text((2, 2), str(info["seed"]), fill=(255, 255, 255))
+        previews.append(image)
+    columns = min(4, max(1, len(previews)))
+    rows = (len(previews) + columns - 1) // columns
+    sheet = Image.new("RGB", (columns * 256, rows * 160), (0, 0, 0))
+    for index, image in enumerate(previews):
+        sheet.paste(image, ((index % columns) * 256, (index // columns) * 160))
+    sheet_path = Path(args.sheet)
+    sheet_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(sheet_path)
+    print(f"Wrote {len(variants)} variants and contact sheet {sheet_path}")
+    return 0
+
+
 def cmd_install_mod(args: argparse.Namespace) -> int:
     settings = Settings()
     source = Path(args.source) if args.source else settings.mod_source
@@ -344,6 +385,16 @@ def build_parser() -> argparse.ArgumentParser:
     preview.add_argument("scenario")
     preview.add_argument("--output")
     preview.set_defaults(func=cmd_preview)
+
+    augment = sub.add_parser("augment", help="Create deterministic variants of a Room Editor scenario")
+    augment.add_argument("scenario")
+    augment.add_argument("--count", type=int, default=12)
+    augment.add_argument("--seed", type=int, default=1)
+    augment.add_argument("--split", choices=("train", "eval", "all"), default="train")
+    augment.add_argument("--strength", type=float, default=1.0)
+    augment.add_argument("--sheet", required=True)
+    augment.add_argument("--out-dir")
+    augment.set_defaults(func=cmd_augment)
 
     install = sub.add_parser("install-mod", help="Copy the mod folder into the local Noita mods directory")
     install.add_argument("--source")

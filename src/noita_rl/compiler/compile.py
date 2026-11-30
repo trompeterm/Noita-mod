@@ -16,6 +16,24 @@ def scenario_build_dir(output_root: Path, scenario_id: str) -> Path:
     return output_root / "scenarios" / scenario_id
 
 
+def rasterize_room(room: dict[str, Any]) -> Image.Image:
+    """Rasterize scenario room materials using the same overwrite order as Noita."""
+
+    width = int(room["width"])
+    height = int(room["height"])
+    pixels = [[material_to_rgb(DEFAULT_MATERIAL) for _ in range(width)] for _ in range(height)]
+    for tile in room.get("tiles", []):
+        material = tile["material"]
+        x0, y0, x1, y1 = tile["rect"]
+        rgb = material_to_rgb(material)
+        for y in range(max(0, y0), min(height, y1)):
+            for x in range(max(0, x0), min(width, x1)):
+                pixels[y][x] = rgb
+    image = Image.new("RGB", (width, height))
+    image.putdata([value for row in pixels for value in row])
+    return image
+
+
 def compile_scenario(scenario_path: Path, output_root: Path) -> Path:
     scenario = load_and_validate_json(scenario_path, "scenario")
     scenario_id = scenario["id"]
@@ -25,18 +43,7 @@ def compile_scenario(scenario_path: Path, output_root: Path) -> Path:
     room = scenario["room"]
     width = int(room["width"])
     height = int(room["height"])
-
-    pixels = [[material_to_rgb(DEFAULT_MATERIAL) for _ in range(width)] for _ in range(height)]
-    for tile in room.get("tiles", []):
-        material = tile["material"]
-        x0, y0, x1, y1 = tile["rect"]
-        rgb = material_to_rgb(material)
-        for y in range(max(0, y0), min(height, y1)):
-            for x in range(max(0, x0), min(width, x1)):
-                pixels[y][x] = rgb
-
-    image = Image.new("RGB", (width, height))
-    image.putdata([value for row in pixels for value in row])
+    image = rasterize_room(room)
     materials_path = build_dir / "materials.png"
     image.save(materials_path)
 
@@ -67,16 +74,26 @@ def render_manifest_lua(scenario: dict[str, Any], color_table: dict[str, str]) -
     for ent in entities:
         tags = ent.get("tags", [])
         tag_repr = "{" + ", ".join(f'"{tag}"' for tag in tags) + "}"
+        hp_repr = ent.get("display_hp", "nil")
         entity_lines.append(
-            f'    {{ entity = "{ent["entity"]}", x = {ent["x"]}, y = {ent["y"]}, tags = {tag_repr} }},'
+            f'    {{ entity = "{ent["entity"]}", x = {ent["x"]}, y = {ent["y"]}, '
+            f'tags = {tag_repr}, display_hp = {hp_repr} }},'
         )
 
     inventory_lines = []
     for idx, item in enumerate(inventory):
         spells = item.get("spells", [])
         spell_repr = "{" + ", ".join(f'"{spell}"' for spell in spells) + "}"
+        wand = item.get("wand")
+        if wand:
+            wand_repr = "{ " + ", ".join(
+                f"{key} = {str(value).lower() if isinstance(value, bool) else value}"
+                for key, value in sorted(wand.items())
+            ) + " }"
+        else:
+            wand_repr = "nil"
         inventory_lines.append(
-            f'    {{ entity = "{item["entity"]}", spells = {spell_repr}, slot = {idx} }},'
+            f'    {{ entity = "{item["entity"]}", spells = {spell_repr}, wand = {wand_repr}, slot = {idx} }},'
         )
 
     color_lines = [f'    ["{key}"] = "{value}",' for key, value in sorted(color_table.items())]

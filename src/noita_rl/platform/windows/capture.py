@@ -57,6 +57,12 @@ class PrintWindowCapture(FrameCapture):
             return raw[:, :, 2::-1].copy()  # BGRA -> RGB
         finally:
             win32gui.DeleteObject(bitmap.GetHandle())
-            memory.DeleteDC()
-            source.DeleteDC()
+            try:
+                memory.DeleteDC()
+            except Exception:  # noqa: BLE001 - Windows may already release a transient DC
+                pass
+            try:
+                source.DeleteDC()
+            except Exception:  # noqa: BLE001 - paired ReleaseDC below owns this handle
+                pass
             win32gui.ReleaseDC(hwnd, window_dc)

@@ -62,7 +62,20 @@ def focus_window(hwnd: int, settle_s: float = 0.4) -> None:
         # counts as user input and lifts that restriction.
         win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)
         win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
-        win32gui.SetForegroundWindow(hwnd)
+        try:
+            win32gui.SetForegroundWindow(hwnd)
+        except win32gui.error:
+            # Last-resort activation for processes launched from WSL/Windows Terminal,
+            # which do not own foreground permission despite having created the child.
+            win32gui.SetWindowPos(
+                hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0,
+                win32con.SWP_NOMOVE | win32con.SWP_NOSIZE,
+            )
+            ctypes.windll.user32.SwitchToThisWindow(hwnd, True)
+            win32gui.SetWindowPos(
+                hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0,
+                win32con.SWP_NOMOVE | win32con.SWP_NOSIZE,
+            )
     time.sleep(settle_s)
 
 
@@ -75,8 +88,12 @@ class WindowsProcessController(ProcessController):
     def launch(self, executable: str | None = None, args: list[str] | None = None) -> None:
         if self._process and self.is_running():
             return
-        cmd = [executable or self.executable, *(args or self.args)]
-        self._process = subprocess.Popen(cmd)
+        program = executable or self.executable
+        cmd = [program, *(args or self.args)]
+        # Noita resolves its data/, tools_modding/, and logger.txt paths from the
+        # process working directory. Launching from a repository or terminal cwd makes
+        # an otherwise healthy build crash before the menu with missing-asset errors.
+        self._process = subprocess.Popen(cmd, cwd=str(PureWindowsPath(program).parent))
 
     def is_running(self) -> bool:
         return self._process is not None and self._process.poll() is None
