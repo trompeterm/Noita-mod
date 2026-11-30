@@ -1,15 +1,10 @@
-from noita_rl.telemetry.decode import (
-    DecodedObservation,
-    decode_observation,
-    decode_strip_from_pixels,
-)
-from noita_rl.telemetry.protocol import TelemetryPacket, pack_row0, unpack_row0
+"""Reading the RL-agent telemetry strip the mod draws on screen."""
 
-__all__ = [
-    "DecodedObservation",
-    "TelemetryPacket",
-    "decode_observation",
-    "decode_strip_from_pixels",
-    "pack_row0",
-    "unpack_row0",
-]
+from noita_rl.telemetry.agent_packet import (
+    AgentPacket,
+    decode_agent_strip,
+    parse_packet,
+    sensor_vector,
+)
+
+__all__ = ["AgentPacket", "decode_agent_strip", "parse_packet", "sensor_vector"]

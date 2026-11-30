@@ -1,12 +1,11 @@
 [project]
 name = "noita-rl"
 version = "0.1.0"
-description = "Configurable Noita RL rooms, curriculum, and Gymnasium environment."
+description = "Noita room and course editor mod, live-game Gymnasium environment, and plug-in RL agents."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "gymnasium>=1.0",
-    "jsonschema>=4.23",
     "numpy>=1.26",
     "pillow>=10",
     "pydantic>=2.14",
@@ -17,6 +16,9 @@ dependencies = [
 
 [project.scripts]
 noita-rl = "noita_rl.cli:main"
+
+[project.optional-dependencies]
+training = ["stable-baselines3>=2.7,<3"]
 
 [dependency-groups]
 dev = [

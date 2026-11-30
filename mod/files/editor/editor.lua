@@ -1,12 +1,10 @@
 dofile_once("mods/noita_rl/files/editor/model.lua")
-dofile_once("mods/noita_rl/files/scripts/loadout.lua")
+dofile_once("mods/noita_rl/files/editor/loadout.lua")
 dofile_once("mods/noita_rl/files/agent/agent.lua")
 local M = EditorModel
 local ROOT = "mods/noita_rl/files/editor/"
--- Exported rooms are stored as mod settings: noita_rl.export_<id> holds the scenario JSON
--- that `noita-rl pull-rooms` reads; noita_rl.room_<id> holds the editable blueprint that
--- courses are built from. noita_rl.course is the ordered, comma-separated list of ids.
-local EXPORT_PREFIX = "noita_rl.export_"
+-- Rooms saved for courses are mod settings: noita_rl.room_<id> holds the blueprint.
+-- noita_rl.course is the course being edited, an ordered, comma-separated list of ids.
 local ROOM_PREFIX = "noita_rl.room_"
 local COURSE_KEY = "noita_rl.course"
 -- Saved courses: noita_rl.course_slot_<n>. "Course to play" in Mod settings (noita_rl.play_course)
@@ -43,6 +41,12 @@ local function trace(stage)
     ModSettingSet("noita_rl.debug_trace", table.concat(trace_log, " > "))
 end
 
+-- Noita draws GuiText light grey by default, which is hard to read over the world.
+local function text(gui, x, y, s)
+    GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
+    GuiText(gui, x, y, s)
+end
+
 local function persist()
     ModSettingSet("noita_rl.editor_draft", M.encode(E.room))
 end
@@ -60,10 +64,6 @@ local function history(from, to)
     persist()
 end
 
-local function scenario_text(room)
-    return (string.gsub(M.json(M.to_scenario(room)), "\n%s*", ""))
-end
-
 -- Rooms available for courses: every noita_rl.room_<id> mod setting.
 local function refresh_library()
     local ids = {}
@@ -76,21 +76,6 @@ local function refresh_library()
     table.sort(ids)
     E.library = ids
     if E.pick > #ids then E.pick = 1 end
-end
-
--- Rooms exported before courses existed have JSON but no blueprint. Recover the
--- blueprint from the draft or a slot, but only if it reproduces that export exactly.
-local function recover_blueprints()
-    for _, key in ipairs({"noita_rl.editor_draft", "noita_rl.editor_slot_1",
-                          "noita_rl.editor_slot_2", "noita_rl.editor_slot_3"}) do
-        local room = M.decode(ModSettingGet(key))
-        if room and not ModSettingGet(ROOM_PREFIX .. room.name) and
-            ModSettingGet(EXPORT_PREFIX .. room.name) == scenario_text(room) then
-            ModSettingSet(ROOM_PREFIX .. room.name, M.encode(room))
-        end
-    end
-    E.course = M.parse_course(ModSettingGet(COURSE_KEY))
-    refresh_library()
 end
 
 local function component(kind)
@@ -192,9 +177,11 @@ local function start_room()
     run.done = nil
     E.episode = E.episode + 1
     E.play_frame = GameGetFrameNum()
-    -- Reward bookkeeping for agent episodes (same terms as the exported scenario rewards).
+    -- Reward bookkeeping for agent episodes (EditorModel.rewards for the room's objective).
     run.last_hp = 4 -- heal() below restores 4 HP
     run.last_gold, run.kills, run.episode_return = 0, 0, 0
+    local x, y = EntityGetTransform(E.player)
+    run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
     -- Keep controls disabled until the GUI mouse click has been released.
     controls(false)
     heal(60)
@@ -224,11 +211,11 @@ end
 
 -- Decode every room of a course; returns the rooms, or nil and the reason.
 local function course_rooms(ids)
-    if #ids == 0 then return nil, "The course is empty: pick an exported room and click Add." end
+    if #ids == 0 then return nil, "The course is empty: pick a saved room and click Add." end
     local rooms = {}
     for _, id in ipairs(ids) do
         local room = M.decode(ModSettingGet(ROOM_PREFIX .. id))
-        if not room then return nil, "Course room " .. id .. " is missing. Export it again." end
+        if not room then return nil, "Course room " .. id .. " is missing. Load it and click Save for courses." end
         local problem = M.problem(room)
         if problem then return nil, "Course room " .. id .. ": " .. problem end
         table.insert(rooms, room)
@@ -280,15 +267,14 @@ local function load_course_slot()
     E.message = "Loaded course slot " .. E.course_slot .. " (" .. #ids .. " rooms)."
 end
 
-local function export()
+-- Make the room available to courses (and so to Human and RL agent modes).
+local function save_for_courses()
     local problem = M.problem(E.room)
-    if problem then E.message = "Not exported: " .. problem; return end
-    -- Mods are sandboxed (no file access), but mod settings are saved to
-    -- save00/mod_settings.bin, which `noita-rl pull-rooms` reads. One compact line each.
-    ModSettingSet(EXPORT_PREFIX .. E.room.name, scenario_text(E.room))
+    if problem then E.message = "Not saved: " .. problem; return end
+    local replaced = ModSettingGet(ROOM_PREFIX .. E.room.name) and " (replaced the earlier version)" or ""
     ModSettingSet(ROOM_PREFIX .. E.room.name, M.encode(E.room))
     refresh_library()
-    E.message = "Exported " .. E.room.name .. " (now available for courses). Next: uv run noita-rl pull-rooms"
+    E.message = "Saved " .. E.room.name .. " for courses" .. replaced .. ". Add it to a course below."
 end
 
 local function save_course()
@@ -336,14 +322,14 @@ local function update_run(gui)
     if success == nil then
         local label = run.course and string.format("Course room %d/%d: %s   Attempt %d   ", run.index, #run.rooms,
             run.ids[run.index], run.attempts) or ""
-        GuiText(gui, 6, 20, label .. "Objective: " .. M.objectives[run.rooms[run.index].objective].label ..
+        text(gui, 6, 20, label .. "Objective: " .. M.objectives[run.rooms[run.index].objective].label ..
             "   Time left: " .. detail .. " s")
-        if run.note ~= "" then GuiText(gui, 6, 32, run.note) end
+        if run.note ~= "" then text(gui, 6, 32, run.note) end
         return
     end
     if not run.course then
         enter_editor((success and "SUCCESS: " or "FAILED: ") .. detail ..
-            (success and ". Edit, Play test again, or Export for RL." or ". Your blueprint is intact."))
+            (success and ". Edit, Play test again, or Save for courses." or ". Your blueprint is intact."))
     elseif not success then
         run.note = "Room " .. run.index .. " failed (" .. detail .. "): restarting it."
         start_room()
@@ -374,7 +360,7 @@ local SETUP = {
     {"setup_controls", function() controls(false) end},
     {"setup_position", function() teleport(E.room, 0, 0) end},
     {"setup_camera", function() GameSetCameraFree(true); GameSetCameraPos(128, 80) end},
-    {"setup_library", function() recover_blueprints() end},
+    {"setup_library", function() E.course = M.parse_course(ModSettingGet(COURSE_KEY)); refresh_library() end},
     {"setup_editor", function()
         local mode = ModSettingGet("noita_rl.mode")
         E.agent = mode == "agent"
@@ -431,9 +417,9 @@ end
 
 local function draw_course(gui, y)
     local picked = E.library[E.pick]
-    GuiText(gui, 6, y, "COURSE  (" .. #E.course .. "/" .. M.max_course .. "):  " ..
+    text(gui, 6, y, "COURSE  (" .. #E.course .. "/" .. M.max_course .. "):  " ..
         (#E.course > 0 and table.concat(E.course, "  >  ") or "empty"))
-    GuiText(gui, 6, y + 12, "Exported room: " .. (picked or "none yet - use Export for RL"))
+    text(gui, 6, y + 12, "Saved room: " .. (picked or "none yet - use Save for courses"))
     if GuiButton(gui, 60, 150, y + 12, "<") and #E.library > 0 then E.pick = (E.pick - 2) % #E.library + 1 end
     if GuiButton(gui, 61, 162, y + 12, ">") and #E.library > 0 then E.pick = E.pick % #E.library + 1 end
     if GuiButton(gui, 62, 180, y + 12, "Add to course") and picked then
@@ -454,12 +440,12 @@ local function draw_course(gui, y)
     end
     if GuiButton(gui, 67, 80, y + 24, "Save course") then save_course_slot() end
     if GuiButton(gui, 68, 140, y + 24, "Load course") then load_course_slot() end
-    GuiText(gui, 200, y + 24, #saved > 0 and ("Slot holds: " .. table.concat(saved, " > ")) or "Slot is empty")
+    text(gui, 200, y + 24, #saved > 0 and ("Slot holds: " .. table.concat(saved, " > ")) or "Slot is empty")
 end
 
 local function draw_human_error(gui)
-    GuiText(gui, 6, 4, "NOITA ROOM EDITOR  |  " .. (E.agent and "RL agent" or "Human") .. " mode")
-    GuiText(gui, 6, 18, E.message)
+    text(gui, 6, 4, "NOITA ROOM EDITOR  |  " .. (E.agent and "RL agent" or "Human") .. " mode")
+    text(gui, 6, 18, E.message)
 end
 
 local REASON_LABELS = {[0] = "", "success", "died", "left the room", "timed out"}
@@ -472,10 +458,19 @@ local function held_names(mask)
     return #names > 0 and table.concat(names, "+") or "none"
 end
 
--- This frame's reward, from the room's objective rewards (as in the exported scenario).
+-- This frame's reward, from the room's objective rewards (EditorModel.rewards).
 local function agent_reward(run, room, success)
     local rewards = M.rewards[M.objectives[room.objective].id]
     local reward = rewards.per_step
+    if M.objectives[room.objective].id == "reach_goal" then
+        local ox, oy = M.room_origin(run.index)
+        local x, y = EntityGetTransform(E.player)
+        local distance = M.goal_distance(room, ox, oy, x, y)
+        if distance and run.last_goal_distance then
+            reward = reward + M.goal_progress_scale * (run.last_goal_distance - distance)
+        end
+        run.last_goal_distance = distance
+    end
     local damage = component("DamageModelComponent")
     local hp = damage and ComponentGetValue2(damage, "hp") or 0
     if hp < run.last_hp - 0.0001 then reward = reward + rewards.damage_taken end
@@ -545,9 +540,31 @@ local function update_agent(gui)
     end
 end
 
+-- Room name: type it (a-z, 0-9, _; must start with a letter), or step through lesson_NN
+-- with < and >. The typed text is kept separately so a half-typed name like "" or "2x"
+-- never becomes the room's id; the id changes as soon as the text is valid.
+local function draw_name(gui, x, y)
+    if E.name_text == nil or (M.valid_name(E.name_text) and E.name_text ~= E.room.name) then
+        E.name_text = E.room.name -- the room changed elsewhere (load, undo, new room)
+    end
+    text(gui, x, y, "Room name:")
+    local typed = GuiTextInput(gui, 54, x + 52, y, E.name_text, 96, M.max_name, M.name_chars)
+    if typed ~= E.name_text then
+        E.name_text = typed
+        if M.valid_name(typed) then
+            E.room.name = typed; persist()
+            E.message = "Room name: " .. typed .. ". Save for courses saves it under this name."
+        else
+            E.message = "A room name starts with a letter (a-z), then letters, digits or _."
+        end
+    end
+    if GuiButton(gui, 52, x + 152, y, "<") then E.room.name = M.step_name(E.room.name, -1); E.name_text = nil; persist() end
+    if GuiButton(gui, 53, x + 164, y, ">") then E.room.name = M.step_name(E.room.name, 1); E.name_text = nil; persist() end
+end
+
 local function draw_editor(gui)
     trace("draw_start")
-    GuiText(gui, 6, 4, "NOITA ROOM EDITOR  |  256 x 160 pixels / 8px tiles")
+    text(gui, 6, 4, "NOITA ROOM EDITOR  |  256 x 160 pixels / 8px tiles")
     if GuiButton(gui, 1, 6, 18, "Play test") then play(); return end
     if GuiButton(gui, 2, 64, 18, "Undo") then history(E.undo, E.redo) end
     if GuiButton(gui, 3, 100, 18, "Redo") then history(E.redo, E.undo) end
@@ -565,9 +582,9 @@ local function draw_editor(gui)
             checkpoint(); E.room = room; persist(); E.message = "Loaded slot " .. E.slot .. ". Undo restores previous design."
         else E.message = "Slot " .. E.slot .. " is empty or invalid." end
     end
-    if GuiButton(gui, 8, 318, 18, "Export for RL") then export() end
+    if GuiButton(gui, 8, 318, 18, "Save for courses") then save_for_courses() end
     trace("draw_toolbar_done")
-    GuiText(gui, 6, 34, "Left drag: paint   Right drag: erase   P: player   S/Z/$: spawns   G: goal zone")
+    text(gui, 6, 34, "Left drag: paint   Right drag: erase   P: player   S/Z: enemies   g: gold   G: goal zone")
     for i, label in ipairs(M.labels) do
         local selected = E.tool == "material" and E.value == i
         if GuiButton(gui, 20 + i, 6, 52 + (i - 1) * 11, (selected and "> " or "") .. label) then
@@ -585,13 +602,18 @@ local function draw_editor(gui)
     tool_button(gui, 46, 198, "goal", "Goal zone")
 
     local left, right = InputIsMouseButtonDown(1), InputIsMouseButtonDown(2)
-    if not left and not right and E.stroke then E.stroke = false; E.anchor = nil; persist() end
+    -- Noita reports a click when the mouse button is released. That release ends a drag,
+    -- so ignore clicks in that frame; otherwise a goal drag collapses to the last cell.
+    local stroke_ended = false
+    if not left and not right and E.stroke then
+        E.stroke = false; E.anchor = nil; stroke_ended = true; persist()
+    end
     for index, material in ipairs(E.room.tiles) do
         local x = 100 + ((index - 1) % M.width) * 8
         local y = 52 + math.floor((index - 1) / M.width) * 8
         local clicked, right_clicked = GuiImageButton(gui, 1000 + index, x, y, "", ROOT .. "ui/" .. M.materials[material] .. ".png")
         local _, _, hovered = GuiGetPreviousWidgetInfo(gui)
-        if clicked or right_clicked or (hovered and (left or right)) then
+        if not stroke_ended and (clicked or right_clicked) or (hovered and (left or right)) then
             if not E.stroke then checkpoint(); E.stroke = true; E.anchor = index end
             if E.tool == "goal" then
                 if right or right_clicked then E.room.goal = nil
@@ -599,11 +621,12 @@ local function draw_editor(gui)
             elseif right or right_clicked then M.paint(E.room, index, "material", 1)
             else M.paint(E.room, index, E.tool, E.value) end
         end
-        local marker = index == E.room.spawn and "P" or
-            (E.room.objects[index] and M.entities[E.room.objects[index]].marker)
+        local object = E.room.objects[index] and M.entities[E.room.objects[index]]
+        local marker = index == E.room.spawn and "P" or (object and object.marker)
         if marker then
+            local color = index ~= E.room.spawn and object.color or {1, 1, 1}
             GuiOptionsAddForNextWidget(gui, GUI_OPTION.NonInteractive)
-            GuiColorSetForNextWidget(gui, 1, 1, 1, 1)
+            GuiColorSetForNextWidget(gui, color[1], color[2], color[3], 1)
             GuiText(gui, x, y - 1, marker)
         elseif M.in_goal(E.room, index) then
             GuiOptionsAddForNextWidget(gui, GUI_OPTION.NonInteractive)
@@ -621,13 +644,9 @@ local function draw_editor(gui)
     if GuiButton(gui, 51, 190, 218, "Time limit: " .. M.time_limits[E.room.time] .. " s") then
         checkpoint(); E.room.time = E.room.time % #M.time_limits + 1; persist()
     end
-    -- Pick the id with buttons: Noita's docs warn GuiTextInput "might bug" outside the
-    -- mod settings menu, and it is the prime suspect for an in-game crash.
-    GuiText(gui, 270, 218, "Scenario id: " .. E.room.name)
-    if GuiButton(gui, 52, 372, 218, "<") then E.room.name = M.step_name(E.room.name, -1); persist() end
-    if GuiButton(gui, 53, 384, 218, ">") then E.room.name = M.step_name(E.room.name, 1); persist() end
+    draw_name(gui, 270, 218)
     draw_course(gui, 232)
-    GuiText(gui, 6, 272, E.message)
+    text(gui, 6, 272, E.message)
     trace("draw_done")
 end
 

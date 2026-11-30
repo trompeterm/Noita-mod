@@ -1,6 +1,5 @@
 """Exercise the actual Lua 5.1 editor with a small, explicit game API harness."""
 import argparse
-import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -66,11 +65,9 @@ def game(lua):
         function GameSetCameraFree() end
         function GameSetCameraPos() end
         function GameGetFrameNum() return frame end
-        function InputIsMouseButtonDown() return false end
         function noita_rl_apply_loadout() hp = 4 end
         function GuiCreate() return 1 end
         function GuiStartFrame() end
-        function GuiText() end
         function GuiOptionsAddForNextWidget() end
         function GuiColorSetForNextWidget() end
         function GuiBeginAutoBox() end
@@ -78,8 +75,19 @@ def game(lua):
         function GuiButton(_, id)
             local clicked = buttons[id]; buttons[id] = nil; return clicked
         end
-        function GuiImageButton() return false, false end
-        function GuiGetPreviousWidgetInfo() return false, false, false end
+        -- Mouse over the canvas: hover_cell is under the cursor, mouse_down[1] is the left
+        -- button, release_click makes that cell report a click (Noita does so on release).
+        hover_cell, release_click, mouse_down, last_widget = nil, false, {}, nil
+        function InputIsMouseButtonDown(button) return mouse_down[button] == true end
+        function GuiImageButton(_, id)
+            last_widget = id
+            return release_click and id == 1000 + (hover_cell or -1), false
+        end
+        function GuiGetPreviousWidgetInfo() return false, false, last_widget == 1000 + (hover_cell or -1) end
+        typed = {}
+        function GuiTextInput(_, id, _, _, current) local v = typed[id]; typed[id] = nil; return v or current end
+        texts = {}
+        function GuiText(_, _, _, s) table.insert(texts, s) end
     ''')
     lua.execute((EDITOR / "editor.lua").read_text())
     return lua
@@ -183,70 +191,10 @@ def test_goal_zone_and_task_validation(lua):
     ''')
 
 
-def export_room(lua, setup: str) -> dict:
-    return json.loads(lua.eval(f'''(function()
-        local M = EditorModel
-        local room = M.new()
-        local function cell(x, y) return y * M.width + x + 1 end
-        {setup}
-        assert(M.problem(room) == nil, M.problem(room))
-        return M.json(M.to_scenario(room))
-    end)()'''))
-
-
-def test_exported_room_is_a_valid_scenario_that_compiles(lua, tmp_path):
-    from noita_rl.compiler.compile import compile_scenario
-    from noita_rl.compiler.materials import material_to_rgb
-    from noita_rl.schema import validate_document
-
-    scenario = export_room(lua, '''
-        room.name = "lava_jump"
-        M.paint(room, cell(15, 17), "material", 6) -- lava pit
-        M.paint(room, cell(16, 17), "material", 6)
-        M.paint(room, cell(15, 5), "material", 3)
-        M.paint(room, cell(20, 16), "entity", 3)
-    ''')
-    assert validate_document("scenario", scenario) == []
-    assert scenario["id"] == "lava_jump"
-    assert scenario["termination"]["success_conditions"] == [
-        {"type": "reach_region", "rect": [216, 112, 248, 144]}]
-    assert scenario["room"]["spawns"]["player"] == {"x": 28, "y": 132}
-    assert scenario["room"]["spawns"]["entities"][0]["x"] == 164
-    path = tmp_path / "lava_jump.json"
-    path.write_text(json.dumps(scenario))
-    with Image.open(compile_scenario(path, tmp_path / "build") / "materials.png") as image:
-        assert image.size == (256, 160)
-        assert image.getpixel((0, 0)) == material_to_rgb("steel_static")
-        assert image.getpixel((28, 132)) == material_to_rgb("air")
-        assert image.getpixel((15 * 8 + 3, 17 * 8 + 3)) == material_to_rgb("lava")
-        assert image.getpixel((15 * 8 + 3, 5 * 8 + 3)) == material_to_rgb("wood_static")
-        assert image.getpixel((17 * 8 + 3, 17 * 8 + 3)) == material_to_rgb("air")
-        assert image.getpixel((100, 19 * 8 + 3)) == material_to_rgb("steel_static")
-
-
-@pytest.mark.parametrize(("objective", "expected"), [
-    (2, {"type": "kill_tag", "tag": "enemy", "count": 2}),
-    (3, {"type": "collect_gold", "gold": 50}),
-    (4, {"type": "survive_steps", "steps": 1799}),
-])
-def test_exported_objectives(lua, objective, expected):
-    from noita_rl.schema import validate_document
-
-    scenario = export_room(lua, f'''
-        room.objective = {objective}
-        M.paint(room, cell(20, 16), "entity", 1)
-        M.paint(room, cell(22, 16), "entity", 2)
-        M.paint(room, cell(24, 16), "entity", 3)
-    ''')
-    assert validate_document("scenario", scenario) == []
-    assert scenario["termination"] == {"max_steps": 1800, "success_conditions": [expected]}
-
-
 def test_all_lua_files_parse_as_lua51(lua):
     parse = lua.eval("function(source, name) local f, err = loadstring(source, name); assert(f, err) end")
     for path in (ROOT / "mod").rglob("*.lua"):
-        if "build" not in path.parts:
-            parse(path.read_text(), str(path))
+        parse(path.read_text(), str(path))
 
 
 def test_world_is_empty_and_tiles_use_native_wang_colors():
@@ -409,51 +357,22 @@ def write_mod_settings(path: Path, settings: dict) -> None:
     path.write_bytes(struct.pack("<II", len(body), len(body)) + body)
 
 
-def test_export_stores_scenario_in_mod_settings_and_pull_rooms_copies_it(game, tmp_path, capsys):
-    from noita_rl.cli import main
-    from noita_rl.schema import validate_document
-
+def test_save_for_courses_stores_the_blueprint_and_refuses_unplayable_rooms(game):
     game.execute('''
         boot()
-        buttons[53] = true; noita_editor_update() -- id: my_room -> lesson_01
-        buttons[8] = true; noita_editor_update() -- export
-        buttons[53] = true; noita_editor_update() -- lesson_02
-        buttons[51] = true; noita_editor_update() -- time limit 30 s -> 60 s
+        buttons[53] = true; noita_editor_update() -- name: my_room -> lesson_01
+        buttons[8] = true; noita_editor_update()  -- Save for courses
+    ''')
+    saved = game.eval('settings["noita_rl.room_lesson_01"]')
+    assert saved == game.eval("EditorModel.encode(EditorModel.decode(settings['noita_rl.editor_draft']))")
+    assert "Saved lesson_01 for courses" in editor_message(game)
+    assert game.eval('settings["noita_rl.export_lesson_01"]') is None  # no JSON copy any more
+    game.execute('''
+        buttons[50] = true; noita_editor_update() -- objective: kill all enemies (there are none)
         buttons[8] = true; noita_editor_update()
     ''')
-    assert "pull-rooms" in editor_message(game)
-    stored = {name: game.eval(f'settings["{name}"]') for name in
-              ("noita_rl.export_lesson_01", "noita_rl.export_lesson_02")}
-    assert all("\n" not in text for text in stored.values())
-    assert validate_document("scenario", json.loads(stored["noita_rl.export_lesson_01"])) == []
-
-    bin_path, dest = tmp_path / "mod_settings.bin", tmp_path / "scenarios"
-    write_mod_settings(bin_path, {"noita_rl._version": 1.0, "noita_rl.mode": "editor",
-                                  **stored, "noita_rl.export_broken": "{not json"})
-    args = ["pull-rooms", "--settings", str(bin_path), "--dest", str(dest)]
-    assert main(args) == 1  # the broken export is reported; the valid rooms are still copied
-    out = capsys.readouterr().out
-    assert "SKIP broken" in out and "OK   lesson_01" in out
-    assert sorted(p.name for p in dest.iterdir()) == ["lesson_01.json", "lesson_02.json"]
-    assert json.loads((dest / "lesson_02.json").read_text())["termination"]["max_steps"] == 3600
-
-    # Re-exporting a changed room needs --overwrite; an unchanged one is fine.
-    changed = json.loads(stored["noita_rl.export_lesson_01"])
-    changed["termination"]["max_steps"] = 600
-    write_mod_settings(bin_path, {"noita_rl.export_lesson_01": json.dumps(changed),
-                                  "noita_rl.export_lesson_02": stored["noita_rl.export_lesson_02"]})
-    assert main(args) == 1 and "use --overwrite" in capsys.readouterr().out
-    assert main([*args, "--overwrite"]) == 0
-    assert json.loads((dest / "lesson_01.json").read_text())["termination"]["max_steps"] == 600
-
-
-def test_pull_rooms_explains_when_nothing_was_exported(tmp_path, capsys):
-    from noita_rl.cli import main
-
-    fixture = str(ROOT / "tests/data/mod_settings_editor_draft.bin")  # real file, no exports
-    assert main(["pull-rooms", "--settings", fixture, "--dest", str(tmp_path)]) == 1
-    assert "Export for RL" in capsys.readouterr().out
-    assert main(["pull-rooms", "--settings", str(tmp_path / "missing.bin")]) == 1
+    assert editor_message(game).startswith("Not saved:")
+    assert game.eval('settings["noita_rl.room_lesson_01"]') == saved  # the earlier version is kept
 
 
 def test_fastlz_level_2_streams_decode():
@@ -478,12 +397,12 @@ def test_fastlz_level_2_streams_decode():
 
 
 def test_course_lays_out_rooms_and_teleports_through_them(game):
-    """Two exported rooms: clear room 1, get teleported to room 2 at x=512, fail it once
+    """Two saved rooms: clear room 1, get teleported to room 2 at x=512, fail it once
     (restart), then clear it to complete the course."""
     game.execute('''
         boot()
         buttons[53] = true; noita_editor_update() -- id lesson_01
-        buttons[8] = true; noita_editor_update()  -- export
+        buttons[8] = true; noita_editor_update()  -- save for courses
         buttons[53] = true; noita_editor_update() -- id lesson_02
         buttons[8] = true; noita_editor_update()
         assert(settings["noita_rl.room_lesson_02"])
@@ -517,30 +436,11 @@ def test_course_survives_reload_and_rejects_missing_rooms(game):
     assert "lesson_07 is missing" in editor_message(game)
 
 
-def test_old_exports_recover_their_blueprint_from_a_matching_slot(game):
-    """Rooms exported before courses existed (like the real lesson_01) become course-ready
-    if the draft or a slot reproduces the export exactly; a mismatching slot is ignored."""
-    game.execute('''
-        local M = EditorModel
-        local room = M.new(); room.name = "lesson_01"
-        settings["noita_rl.export_lesson_01"] = string.gsub(M.json(M.to_scenario(room)), "\\n%s*", "")
-        settings["noita_rl.editor_slot_1"] = M.encode(room)
-        local other = M.new(); other.name = "lesson_03"
-        settings["noita_rl.export_lesson_03"] = "{}" -- export does not match slot 2
-        settings["noita_rl.editor_slot_2"] = M.encode(other)
-        boot()
-    ''')
-    assert game.eval('settings["noita_rl.room_lesson_01"]') == game.eval('settings["noita_rl.editor_slot_1"]')
-    assert game.eval('settings["noita_rl.room_lesson_03"]') is None
-    game.execute("buttons[62] = true; noita_editor_update()")  # add the recovered room
-    assert game.eval('settings["noita_rl.course"]') == "lesson_01"
-
-
 def export_two_lessons(game):
     game.execute('''
         boot()
         buttons[53] = true; noita_editor_update() -- id lesson_01
-        buttons[8] = true; noita_editor_update()  -- export
+        buttons[8] = true; noita_editor_update()  -- save for courses
         buttons[53] = true; noita_editor_update() -- id lesson_02
         buttons[8] = true; noita_editor_update()
     ''')
@@ -646,3 +546,46 @@ def test_install_refuses_while_noita_runs_and_stale_files_are_listed(tmp_path, m
     assert cli.cmd_install_mod(args) == 1 and (dest / "init.lua").read_text() == "old"
     monkeypatch.setattr(cli, "noita_is_running", lambda: False)
     assert cli.cmd_install_mod(args) == 0 and cli.stale_mod_files(source, dest) == []
+
+
+def test_room_name_is_typed_and_only_valid_names_are_used(game):
+    draft_name = "EditorModel.decode(settings['noita_rl.editor_draft']).name"
+    game.execute('boot(); typed[54] = "cave_jump"; noita_editor_update()')
+    assert game.eval(draft_name) == "cave_jump"
+    game.execute('typed[54] = "2fast"; noita_editor_update()')  # not a valid id: room keeps its name
+    assert game.eval(draft_name) == "cave_jump"
+    assert "starts with a letter" in editor_message(game)
+    game.execute('typed[54] = "cave_jump_2"; noita_editor_update(); buttons[8] = true; noita_editor_update()')
+    assert game.eval('settings["noita_rl.room_cave_jump_2"]') is not None
+    game.execute("buttons[53] = true; noita_editor_update(); noita_editor_update()")  # > still steps lesson ids
+    assert game.eval(draft_name) == "lesson_01"
+
+
+GOAL_DRAG = """
+    boot()
+    buttons[46] = true; noita_editor_update()                            -- Goal zone tool
+    mouse_down[1] = true; hover_cell = 3 * 32 + 5; noita_editor_update() -- press on (4, 3)
+    hover_cell = 6 * 32 + 10; noita_editor_update()                      -- drag to (9, 6)
+    mouse_down[1] = false; release_click = true; noita_editor_update()   -- release = click
+    release_click = false; noita_editor_update()                         -- next frame (saves the draft)
+"""
+
+
+def test_goal_drag_survives_the_release_click(game):
+    """Noita reports a click on mouse release; that used to reset the goal to one cell."""
+    game.execute(GOAL_DRAG)
+    room = "EditorModel.decode(settings['noita_rl.editor_draft'])"
+    assert game.eval(f"{room}.goal") is not None
+    cells = [i for i in range(1, 641) if game.eval(f"EditorModel.in_goal({room}, {i})")]
+    assert len(cells) == 6 * 4  # 6 x 4 cells from (4, 3) to (9, 6), not just the last cell
+
+
+def test_gold_marker_is_visible_and_labels_are_white(game):
+    assert game.eval("EditorModel.entities[3].marker") == "g"  # Noita's font has no "$"
+    game.execute("""
+        colors = {}
+        function GuiColorSetForNextWidget(_, r, g, b) table.insert(colors, r + g + b) end
+        boot(); noita_editor_update()
+    """)
+    assert any("Left drag" in s and "g: gold" in s for s in game.eval("texts").values())
+    assert 3 in game.eval("colors").values()  # labels drawn in white

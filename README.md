@@ -1,7 +1,8 @@
 ﻿# Noita Room Editor
 
 An in-game visual room editor for Noita. Paint a room, place the player and enemies,
-save a blueprint, and play-test it without editing JSON or running a compiler.
+save a blueprint, and play-test it without editing JSON. Chain rooms into courses, then
+let an RL agent train on them (see **Training agents**).
 
 ## Install and start
 
@@ -41,7 +42,7 @@ It starts with a steel enclosure and an air interior.
 - Select **Player spawn**, then click a cell to move the **P** marker. Leave air in
   that cell and the cell above it so the player can fit.
 - Select **Slime shooter**, **Zombie**, or **Gold pickup**, then click to place a
-  spawn. Markers are S, Z, and $. **Remove spawn** removes an object without
+  spawn. Markers are S and Z (red) and g (yellow, gold). **Remove spawn** removes an object without
   changing the terrain. Each cell holds at most one object.
 - **Undo / Redo** restores changes, including New room and Load. A drag is one undo
   operation. Up to 50 undo operations are kept during a run.
@@ -54,7 +55,7 @@ It starts with a steel enclosure and an air interior.
 
 ### The task: what the agent must learn
 
-Each room is a curriculum lesson, so it carries a task, not just terrain:
+Each room is a lesson for the agent, so it carries a task, not just terrain:
 
 - **Goal zone**: select it, then drag a rectangle on the canvas (cells marked **G**).
   Right-click with this tool to remove the zone.
@@ -62,11 +63,12 @@ Each room is a curriculum lesson, so it carries a task, not just terrain:
   *Collect all gold*, or *Survive until time runs out*.
 - **Time limit** (click to cycle): 10, 20, 30, 60, or 120 seconds. This becomes the
   episode's `max_steps` (60 steps per second).
-- **Scenario id** (the **<** and **>** buttons): `lesson_01` to `lesson_99`. This is the file name
-  and the curriculum id. (There is no text box: Noita warns that its text input can
-  break outside the mod settings menu.)
+- **Room name**: click the box and type it: lowercase letters, digits and `_`, starting
+  with a letter, up to 24 characters (for example `jump_gap_2`). Courses refer to rooms by
+  this name. **<** / **>** step through `lesson_01` to `lesson_99` instead.
+  A name that isn't valid yet (such as an empty box) doesn't replace the room's current name.
 
-Play test and Export refuse rooms that can't be scored. For example, a goal
+Play test and **Save for courses** refuse rooms that can't be scored. For example, a goal
 objective needs a goal zone that doesn't contain the spawn, and kill-all needs an enemy.
 
 ## Play testing
@@ -91,7 +93,7 @@ approach of stamping a small cage into the regular game world.
 
 ## Courses: several rooms in one map
 
-A course is an ordered list of exported rooms, up to 12. **Play course** places every
+A course is an ordered list of saved rooms, up to 12. **Play course** places every
 room in the world in a row, 512 pixels apart: room 1 sits where the editor canvas is,
 room 2 starts at x = 512, and so on. You start in room 1. Each room is scored like a
 play test:
@@ -104,8 +106,9 @@ play test:
 
 To build one, use the **COURSE** row at the bottom of the editor:
 
-1. **Export for RL** makes a room available to courses. Exporting again updates it.
-2. Pick an exported room with **<** / **>** and click **Add to course**.
+1. **Save for courses** (top toolbar) makes the room available to courses under its
+   **Room name**. Saving again under the same name updates it in every course that uses it.
+2. Pick a saved room with **<** / **>** and click **Add to course**.
    **Remove last** removes the last room. The same room can appear more than once.
 3. Click **Play course**.
 
@@ -119,7 +122,7 @@ In **Mods > Noita Room Editor > Mod settings**:
 
 - **Mode**: *Room editor*, *Human* (play a course without the editor) or *RL agent*.
 - **Course to play**: click to step through saved course slots (right-click goes back).
-  It shows each course's rooms and warns if a room's export is missing.
+  It shows each course's rooms and warns if a room is missing.
 
 Both apply when you start a new game. In Human mode the course starts immediately;
 finishing it starts it again from room 1, and **Restart course** and **Skip room** are always
@@ -127,37 +130,11 @@ available. Switch **Mode** back to **Room editor** to edit.
 
 The course being edited is saved as the `noita_rl.course` mod setting, and saved
 courses as `noita_rl.course_slot_<n>`. Each room's editable layout is
-saved as `noita_rl.room_<id>`, next to its scenario export. Rooms exported before
-courses existed are recovered automatically, if the draft or a save slot still matches
-the export exactly. Otherwise, load the room and export it again.
-
-## From the editor to a curriculum
-
-1. Pick the room's **Scenario id** with **<** / **>**, then click **Export for RL**.
-   The mod is sandboxed and can't write files, so it saves the room as a mod setting,
-   `noita_rl.export_<id>`. Noita stores mod settings in
-   `%USERPROFILE%\AppData\LocalLow\Nolla_Games_Noita\save00\mod_settings.bin`, the
-   same file that holds your draft and slots. The saved value is a scenario that
-   matches `schemas/scenario.schema.json`. You don't need to hand-write any JSON.
-   Exporting the same id again replaces the earlier export.
-2. Copy the exported rooms into the repo. Each one is validated first:
-
-   ```powershell
-   uv run noita-rl pull-rooms              # -> examples/scenarios/<id>.json
-   uv run noita-rl pull-rooms --overwrite  # replace an existing id after edits
-   ```
-
-   If `pull-rooms` doesn't see a room you just exported, close Noita (it saves mod
-   settings on exit) and run it again. Exports persist across runs and reinstalls.
-   `uv run noita-rl debug-status` lists everything the mod has saved.
-3. Reference the ids from a curriculum such as `examples/curricula/starter.json`.
-   Order lessons from easy to hard: walk to a goal, then jump a lava pit, then kill
-   one zombie, and so on.
-4. To let the agent play, see **RL agent mode** below.
-
-Exported rooms use origin (0, 0), seed 1337, a 4 HP player with a starter wand, and
-default rewards for each objective. To tune rewards or the loadout for a lesson, edit
-the pulled JSON in `examples/scenarios/`.
+saved as `noita_rl.room_<id>`. All of these live in Noita's mod settings file,
+`%USERPROFILE%\AppData\LocalLow\Nolla_Games_Noita\save00\mod_settings.bin`, so they survive
+new games and mod reinstalls. `uv run noita-rl debug-status` lists everything the mod has saved.
+Every room uses a 4 HP player with a starter wand and the objective's default rewards
+(`EditorModel.rewards` in `mod/files/editor/model.lua`).
 
 ## RL agent mode
 
@@ -182,7 +159,7 @@ whole training session: rooms are reset in game, not by restarting Noita.
   - goal offset, distance and in-goal flag
   - the nearest 8 enemies (offset, HP) and 4 gold pickups
   - 16 raycasts for terrain distance, plus 16 that also stop at liquids
-- **Rewards** use the objective's defaults (the same values written to the exported scenario):
+- **Rewards** use the objective's defaults (`EditorModel.rewards`):
   a per-step cost, damage, gold, kills, and a bonus on success.
 - **Overlay** (Mod settings **Agent overlay**, or numpad \*): ray hits (yellow terrain,
   blue liquid), goal (green), enemies (red), gold, and a sensor readout under the strip.
@@ -222,8 +199,163 @@ The game runs in real time and doesn't wait for Python. Each reading carries the
 number, so Python knows how many frames passed between two looks. If the PC is busy, an
 action simply lasts a few frames longer.
 
-The Gym environment (`src/noita_rl/env.py`) still uses the older one-scenario path. Moving it
-to this protocol is the next step.
+The Gymnasium environment (`src/noita_rl/env.py`) uses this course protocol. With Noita
+already running in RL agent mode, test the connection with:
+
+```powershell
+uv run noita-rl smoke-test --room 1
+```
+
+For training, construct `NoitaRLEnv()` and use a numerical-observation policy
+(for example an MLP policy). The environment starts at room 1, advances after success,
+retries after failure, and loops after the final room. `reset()` during an unfinished
+attempt retries the current room. `reset(options={"room": 2})` explicitly jumps to room 2,
+then continues course progression from there. Observations are the
+normalised sensor vector from `agent_packet.py`. The six default actions are idle, left,
+right, levitate, left + levitate, and right + levitate. Pass `action_buttons` to define
+additional button combinations for later lessons.
+
+Rewards are differences in cumulative episode return so skipped screenshots do not lose
+rewards. Success, death and leaving the room terminate an episode; timeout truncates it.
+`info` includes the terminal reason, success flag, room, episode, and elapsed game frames.
+Actions target `Settings.action_repeat` game frames (default 4); actual intervals vary
+because Noita continues running during Python computation. Keys are released after each
+step and on errors. If Python misses the 30-frame terminal display and sees a new episode,
+the environment raises an error instead of returning a transition across two attempts.
+Only one environment can control the game. Gym's `seed` does not reseed Noita, and
+`close()` leaves the game open. Rooms come from the saved course selected in Mod settings.
+
+## Training agents
+
+Install the optional training dependencies once:
+
+```powershell
+uv sync --extra training
+```
+
+Training is built from three interchangeable parts:
+
+- **Agent**: the algorithm (`src/noita_rl/agents/`). `uv run noita-rl agents` lists them with
+  their parameters: `ppo`, `a2c` and `dqn` (Stable-Baselines3), `reinforce` (written from
+  scratch, the template for your own), and `random` (the baseline to beat).
+- **Environment**: `noita` (the live game, your saved course) or `toy` (a fast fake, below).
+  Both have the same observations, actions, rewards and episode endings, so any agent
+  runs on either.
+- **Trainer** (`src/noita_rl/training/trainer.py`): the one training loop. It handles logging,
+  checkpoints, Ctrl+C, and the live game's quirks, so algorithms never deal with them.
+
+```powershell
+uv run noita-rl train --agent ppo --env toy --steps 20000        # seconds to minutes, no game
+uv run noita-rl train --agent ppo --steps 50000                  # the live game (RL agent mode)
+uv run noita-rl train --config configs/dqn.toml                  # an experiment file
+uv run noita-rl train --config configs/ppo.toml --set agent_params.learning_rate=1e-4
+uv run noita-rl compare runs/*                                   # which run did best?
+uv run noita-rl evaluate runs/<run> --episodes 20                # watch any saved agent
+```
+
+### The toy environment
+
+`toy` is a crude, deterministic 2D platformer with Noita's room size, sensors, movement
+actions and reach-goal rewards. It runs thousands of steps per second. It is not a Noita
+simulator: it exists to answer "does my algorithm learn at all, and does it save and load?"
+before you spend real time in the game. Its rooms, chosen with
+`--set "env_params.layouts=['flat','step']"`, are `flat` (walk right), `step` (jump a block),
+`gap` (jump a pit) and `wall` (jump, then levitate). Like a saved course, it advances on
+success and retries on failure; `--room N` works for evaluation.
+
+### Experiment configs
+
+A config in `configs/` records exactly what was run: agent, env, steps, seed, and their
+parameters (`agent_params`, `env_params`). Flags override the file, and `--set key=value`
+overrides anything (values are TOML: `1e-3`, `true`, `[64, 64]`, `'text'`). Parameter names
+are checked, so a typo like `learnig_rate` stops training before it starts.
+`configs/toy_smoke.toml` is a seconds-long sanity check for a new algorithm.
+
+### What a run writes
+
+Each run gets a new `runs/<time>-<agent>-<env>/` directory:
+
+- `config.json`: the resolved config, including every default.
+- `episodes.csv`: one row per room attempt (room, result, return, length, game time).
+- `metrics.csv`: whatever the agent's `update()` reported (loss, entropy, ...).
+- `checkpoints/step_N/` and `latest/`: saved agents. `evaluate`, `--resume` and `compare`
+  accept a run directory and use its latest checkpoint.
+
+Ctrl+C or an error releases Noita's controls and still saves `latest/`. To continue
+training, run `train --resume runs/<run> --steps 50000`: weights and optimizer are restored,
+the step count continues, and output goes to a new directory. Old `latest.zip` files from
+earlier versions still work with `--resume` and `evaluate`.
+
+### On the live game
+
+The course is selected in Noita's **Course to play** setting. Training starts in room 1,
+advances on success, retries the same room on death or timeout, and loops after the final
+room. Each room attempt is one episode. `--steps` counts action decisions, and each
+decision lasts `action_repeat` game frames (default 4). Library agents (`ppo`, `a2c`,
+`dqn`) round up to whole rollouts.
+
+Noita doesn't pause while Python learns. After an update that takes longer than about
+50 ms, the Trainer cuts the current room attempt short (the agent is told through
+`end_episode_early()`) and restarts the room. PPO and A2C reset between rollouts for the
+same reason. Only one controller can use Noita, so there is no simultaneous evaluation.
+
+The trainer uses the mod's rewards. For **Reach goal**,
+these are -0.001 each active game frame, -0.2 on each frame where HP decreases, and +5
+on reaching the goal. Gold and kills add nothing for this objective. The Python step
+reward is the change in cumulative room return between observations: four ordinary
+frames give approximately -0.004 before progress shaping. In RL agent mode, reach-goal
+rooms also add `0.01 * (previous_distance - current_distance)` each frame, using
+straight-line distance to the nearest point of the goal rectangle (zero inside).
+Moving 10 pixels closer earns +0.1; moving 10 pixels away costs -0.1. Standing still
+earns no progress reward, and a round trip cancels its progress rewards before PPO
+discounting. This is a local distance hint, not pathfinding around obstacles, and
+does not guarantee the same optimal policy as the original rewards. Other objectives
+are unchanged. There is no separate timeout penalty.
+The distance baseline resets on each room attempt, so respawns and room teleports
+earn no progress bonus. `EditorModel.goal_progress_scale` in `model.lua` controls
+the strength (0 disables it). Existing checkpoints remain compatible, but returns
+from before and after this change are not directly comparable. Close Noita, run
+`uv run noita-rl install-mod`, and restart in RL agent mode to apply mod changes;
+saved rooms and courses don't need to be saved again. Reward defaults live in
+`mod/files/editor/model.lua`.
+
+### Watching or evaluating a saved agent
+
+```powershell
+uv run noita-rl evaluate runs/<run> --episodes 10            # the env it trained on
+uv run noita-rl evaluate runs/<run> --room 2 --episodes 20   # one room, repeatedly
+uv run noita-rl evaluate runs/<run> --env noita              # a toy-trained agent in the game
+```
+
+This never trains or saves weights. By default it picks the most likely action;
+`--stochastic` samples as during training, and some agents only succeed that way.
+`--output eval.csv` saves per-attempt results. Action timing comes from the run's config
+(fallback: 4 frames); `--action-repeat` overrides it. Ctrl+C stops and releases controls.
+
+### Adding your own algorithm
+
+1. Copy `src/noita_rl/agents/reinforce.py` to `src/noita_rl/agents/my_algo.py`. Every file
+   in that folder is loaded automatically.
+2. Rename the class, and change the decorator to `@register_agent("my_algo")`.
+3. List every hyperparameter with its default in `defaults`, and small fast values in
+   `test_overrides`.
+4. Implement:
+   - `act(obs, explore)`: return an action index.
+   - `observe(transition)`: store `obs, action, reward, next_obs, terminated, truncated`.
+   - `ready_to_update()`: say when to learn.
+   - `update()`: learn, and return metrics to log.
+   - `save_weights` / `load_weights`.
+   - `end_episode_early()`: optional; close the current trajectory.
+5. Run `uv run pytest tests/test_agents.py`. Every registered agent is trained, saved,
+   reloaded and checked automatically on the toy env.
+6. Run `uv run noita-rl train --config configs/toy_smoke.toml --agent my_algo`, then compare
+   it with `uv run noita-rl compare runs/*`, then try it in Noita.
+
+To wrap another Stable-Baselines3 algorithm, subclass `SB3Agent` in
+`src/noita_rl/agents/sb3.py`, as `PPOAgent`, `A2CAgent` and `DQNAgent` do.
+
+These policies control the player in the mod's saved courses; they aren't NPCs that can
+be placed in a vanilla Noita map.
 
 ## Scope and limitations
 
@@ -239,13 +371,19 @@ player behavior may interfere.
 - `mod/init.lua`: world-generation overrides; picks editor or RL-agent mode.
 - `mod/settings.lua`: the **Mode** setting.
 - `mod/files/editor/model.lua`: blueprint operations, validated save format (`NRE2`,
-  still reads `NRE1`), task validation and scenario JSON export.
-- `mod/files/editor/editor.lua`: GUI, persistence, controls, scored play tests, export, courses,
+  still reads `NRE1`), task validation, courses and rewards.
+- `mod/files/editor/loadout.lua`: the starting wand and HP for each room attempt.
+- `mod/files/editor/editor.lua`: GUI, persistence, controls, scored play tests, courses,
   Human and RL agent modes.
 - `mod/files/agent/agent.lua`: agent sensors, telemetry strip, overlay and numpad commands.
 - `mod/files/editor/biome_map.lua`, `biomes.xml`, `empty.xml`: isolated empty world.
 - `mod/files/editor/terrain/`: native Noita material-color tile scenes.
 - `mod/files/editor/ui/`: canvas swatches.
+- `src/noita_rl/env.py`: the live-game environment (telemetry strip in, posted keys out).
+- `src/noita_rl/envs/`: environment registry and the toy environment.
+- `src/noita_rl/agents/`: the `Agent` interface, registry, and the algorithms.
+- `src/noita_rl/training/`: experiment configs, the Trainer loop, run logging.
+- `src/noita_rl/train.py`, `evaluate.py`, `compare.py`: the `train`, `evaluate`, `compare` commands.
 
 ```powershell
 uv run pytest
@@ -254,8 +392,8 @@ uv run ruff check src tests
 
 Editor tests run the Lua 5.1 code with mocked Noita APIs to verify blueprint
 round-trips, invalid saves, painting, player spawn protection, play/reset, save/load,
-fatal-damage recovery, goal zones, scored play tests, and export. Exported rooms are
-checked against the JSON schema and compiled to verify the materials pixel by pixel.
-`pull-rooms` and export-preserving `install-mod` are tested too. They also check Lua syntax and terrain asset colors.
-These tests do not replace an in-game check of rendering, biome generation,
+fatal-damage recovery, goal zones, scored play tests, saving rooms for courses, courses,
+Human and RL agent modes, and `install-mod`. They also check Lua syntax and terrain asset colors.
+Agent tests train, checkpoint and reload every registered agent on the toy env, and
+check that the from-scratch template learns. These tests do not replace an in-game check of rendering, biome generation,
 physics, and input on your Noita build.

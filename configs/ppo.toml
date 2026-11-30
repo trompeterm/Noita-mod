@@ -1,0 +1,16 @@
+# PPO (Stable-Baselines3) on the live game. Try it on the toy env first: --env toy
+agent = "ppo"
+env = "noita"
+steps = 50000
+seed = 0
+checkpoint_every = 5000
+
+[agent_params]
+n_steps = 512
+batch_size = 64
+n_epochs = 5
+learning_rate = 3e-4
+ent_coef = 0.01
+
+[env_params]
+action_repeat = 4

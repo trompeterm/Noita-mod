@@ -1,0 +1,11 @@
+# Seconds-long sanity check for a new algorithm: does it learn the easiest toy room?
+#   uv run noita-rl train --config configs/toy_smoke.toml --agent my_algo
+agent = "reinforce"
+env = "toy"
+steps = 20000
+seed = 0
+checkpoint_every = 10000
+
+[env_params]
+layouts = ["flat", "step"]
+action_repeat = 4

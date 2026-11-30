@@ -189,7 +189,7 @@ def test_agent_mode_plays_the_course_and_obeys_numpad_commands(game):  # noqa: F
     game.execute("frame = 130; px, py = 230, 130; noita_editor_update()")  # reach the goal
     p = strip_packet(game)
     assert p.terminal and p.reason == Reason.SUCCESS and p.in_goal
-    assert p.reward == pytest.approx(5 - 0.001)
+    assert p.reward == pytest.approx(5 - 0.001 + (216 - 28) * 0.01)
     game.execute("noita_editor_pre_update()")
     assert game.eval("control.mButtonDownRight") is False  # buttons released while the result shows
     game.execute("frame = 145; noita_editor_update()")
@@ -213,6 +213,44 @@ def test_agent_mode_plays_the_course_and_obeys_numpad_commands(game):  # noqa: F
     game.execute("keys_down = {}; frame = 173; hp = 0; noita_editor_update()")  # dies
     p = strip_packet(game)
     assert p.terminal and p.reason == Reason.DIED and p.reward < -0.2
+
+
+def test_goal_progress_rewards_movement_and_resets_baseline(game):  # noqa: F811
+    game.execute(BIT)
+    game.execute(AGENT.read_text())
+    game.execute(AGENT_MOCKS)
+    export_two_lessons(game)
+    game.execute('''
+        settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+        settings["noita_rl.mode"] = "agent"
+    ''')
+    game.execute((EDITOR / "editor.lua").read_text())
+    game.execute("frame = 100; boot(); frame = 101; noita_editor_update()")
+    initial = strip_packet(game).episode_return
+    game.execute("px = px + 10; frame = 102; noita_editor_update()")
+    assert strip_packet(game).reward == pytest.approx(0.099)
+    game.execute("px = px - 10; frame = 103; noita_editor_update()")
+    assert strip_packet(game).reward == pytest.approx(-0.101)
+    assert strip_packet(game).episode_return - initial == pytest.approx(-0.002)
+    game.execute("px = px + 20; frame = 104; noita_editor_update()")
+    game.execute("keys_down = {[99] = true}; frame = 105; noita_editor_update()")
+    assert strip_packet(game).reward == pytest.approx(-0.001)
+    assert strip_packet(game).episode_return == pytest.approx(-0.001)
+    # Moving to a different course room resets the baseline at that room's world origin.
+    game.execute("keys_down = {[90] = true}; frame = 106; noita_editor_update()")
+    game.execute("keys_down = {[88] = true}; frame = 107; noita_editor_update()")
+    assert strip_packet(game).room_index == 2
+    assert strip_packet(game).reward == pytest.approx(-0.001)
+
+
+def test_goal_distance_uses_rectangle_edges_and_world_origin(lua):  # noqa: F811
+    lua.execute("room = EditorModel.new()")
+    distance = lua.eval("function(x, y) return EditorModel.goal_distance(room, 512, 0, x, y) end")
+    assert distance(512 + 216, 112) == 0
+    assert distance(512 + 230, 130) == 0
+    assert distance(512 + 213, 108) == 5
+    lua.execute("room.goal = nil")
+    assert distance(0, 0) is None
 
 
 def test_window_input_posts_key_messages_to_noita_only():
