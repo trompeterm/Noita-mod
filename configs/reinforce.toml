@@ -1,0 +1,13 @@
+# REINFORCE with a baseline, written from scratch (src/noita_rl/agents/reinforce.py).
+agent = "reinforce"
+env = "noita"
+steps = 50000
+seed = 0
+checkpoint_every = 5000
+
+[agent_params]
+learning_rate = 1e-3
+episodes_per_update = 4
+
+[env_params]
+action_repeat = 4

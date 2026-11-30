@@ -26,7 +26,7 @@ local function course_label(slot)
 	local text = table.concat(ids, " > ")
 	if #text > 48 then text = string.sub(text, 1, 45) .. "..." end
 	text = #ids .. " rooms: " .. text
-	if missing > 0 then text = text .. "  (" .. missing .. " missing, export them again)" end
+	if missing > 0 then text = text .. "  (" .. missing .. " missing: save them for courses again)" end
 	return text
 end
 

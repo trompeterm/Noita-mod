@@ -37,6 +37,7 @@ class NoitaRLEnv(gym.Env):
     """
 
     metadata = {"render_modes": []}
+    realtime = True  # the game keeps running while Python computes (see training.Trainer)
 
     def __init__(
         self,

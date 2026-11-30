@@ -11,7 +11,3 @@ build/
 .mlrflow/
 mlruns/
 runs/
-mod/files/build/scenarios/
-mod/files/build/active/*
-!mod/files/build/active/.gitkeep
-build/

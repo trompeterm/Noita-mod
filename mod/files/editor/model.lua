@@ -5,9 +5,9 @@ M.width, M.height, M.cell = 32, 20, 8
 M.materials = {"air", "rock_static", "wood_static", "steel_static", "water", "lava", "snow_static", "gold_static"}
 M.labels = {"Air / erase", "Rock", "Wood", "Steel", "Water", "Lava", "Snow", "Gold"}
 M.entities = {
-    {label = "Slime shooter", path = "data/entities/animals/slimeshooter_weak.xml", marker = "S", enemy = true},
-    {label = "Zombie", path = "data/entities/animals/zombie.xml", marker = "Z", enemy = true},
-    {label = "Gold pickup", path = "data/entities/items/pickup/goldnugget_50.xml", marker = "$", gold = 50},
+    {label = "Slime shooter", path = "data/entities/animals/slimeshooter_weak.xml", marker = "S", color = {1, 0.45, 0.45}, enemy = true},
+    {label = "Zombie", path = "data/entities/animals/zombie.xml", marker = "Z", color = {1, 0.45, 0.45}, enemy = true},
+    {label = "Gold pickup", path = "data/entities/items/pickup/goldnugget_50.xml", marker = "g", color = {1, 0.85, 0.2}, gold = 50},
 }
 -- What the agent must do to end an episode successfully.
 M.objectives = {
@@ -17,9 +17,6 @@ M.objectives = {
     {id = "survive", label = "Survive until time runs out"},
 }
 M.time_limits = {10, 20, 30, 60, 120} -- seconds; 60 frames each
-M.id_chars = "abcdefghijklmnopqrstuvwxyz0123456789_"
-M.seed = 1337
-M.origin = {x = 0, y = 0}
 
 function M.new()
     local room = {tiles = {}, objects = {}, spawn = 3 + 16 * M.width + 1,
@@ -138,7 +135,7 @@ function M.position(index)
         math.floor((index - 1) / M.width) * M.cell + M.cell / 2
 end
 
--- Courses: exported rooms laid out left to right in the world, played in order.
+-- Courses: saved rooms laid out left to right in the world, played in order.
 M.room_spacing = 512 -- world pixels between room origins (room is 256 wide)
 M.max_course = 12
 -- Saved courses live in numbered slots (noita_rl.course_slot_<n>); settings.lua lists them.
@@ -168,8 +165,28 @@ function M.in_goal_world(room, ox, oy, x, y)
     return x >= ox + r[1] and x <= ox + r[3] and y >= oy + r[2] and y <= oy + r[4]
 end
 
+-- Distance to the nearest point of the goal rectangle; zero anywhere inside it.
+function M.goal_distance(room, ox, oy, x, y)
+    if not room.goal then return nil end
+    local r = M.goal_rect(room)
+    local dx = math.max(ox + r[1] - x, 0, x - ox - r[3])
+    local dy = math.max(oy + r[2] - y, 0, y - oy - r[4])
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+-- Agent-only progress shaping, in reward per pixel, for reach-goal rooms.
+M.goal_progress_scale = 0.01
+
 function M.outside(ox, oy, x, y)
     return x < ox - 32 or x > ox + M.width * M.cell + 32 or y < oy - 32 or y > oy + M.height * M.cell + 32
+end
+
+-- Room names double as scenario ids, file names and course entries.
+M.name_chars = "abcdefghijklmnopqrstuvwxyz0123456789_"
+M.max_name = 24
+
+function M.valid_name(name)
+    return type(name) == "string" and #name <= M.max_name and string.match(name, "^[a-z][a-z0-9_]*$") ~= nil
 end
 
 -- Scenario ids chosen in-game: lesson_01 .. lesson_99, wrapping around.
@@ -211,120 +228,9 @@ function M.problem(room)
     return nil
 end
 
-function M.success_conditions(room)
-    local enemies, gold = M.counts(room)
-    local objective = M.objectives[room.objective].id
-    if objective == "reach_goal" then
-        return {{type = "reach_region", rect = M.goal_rect(room)}}
-    elseif objective == "kill_all" then
-        return {{type = "kill_tag", tag = "enemy", count = enemies}}
-    elseif objective == "collect_gold" then
-        return {{type = "collect_gold", gold = gold}}
-    end
-    -- The runtime checks timeout before success, so succeed one step earlier.
-    return {{type = "survive_steps", steps = M.max_steps(room) - 1}}
-end
-
--- Merge equal-material cells into rectangles: horizontal runs, then stack identical runs.
-local function tile_rects(room)
-    local rects, open = {}, {}
-    for y = 0, M.height - 1 do
-        local runs, x = {}, 0
-        while x < M.width do
-            local material = room.tiles[y * M.width + x + 1]
-            local start = x
-            while x < M.width and room.tiles[y * M.width + x + 1] == material do x = x + 1 end
-            if material ~= 1 then
-                local key = start .. ":" .. x .. ":" .. material
-                local rect = open[key]
-                if rect and rect[4] == y then rect[4] = y + 1
-                else rect = {start, y, x, y + 1, material}; table.insert(rects, rect) end
-                runs[key] = rect
-            end
-        end
-        open = runs
-    end
-    local tiles = {{material = "air", rect = {0, 0, M.width * M.cell, M.height * M.cell}}}
-    for _, r in ipairs(rects) do
-        table.insert(tiles, {material = M.materials[r[5]],
-            rect = {r[1] * M.cell, r[2] * M.cell, r[3] * M.cell, r[4] * M.cell}})
-    end
-    return tiles
-end
-
 M.rewards = {
     reach_goal = {per_step = -0.001, pickup_gold = 0.0, enemy_kill = 0.0, damage_taken = -0.2, goal_reached = 5.0},
     kill_all = {per_step = -0.001, pickup_gold = 0.0, enemy_kill = 1.0, damage_taken = -0.2, goal_reached = 3.0},
     collect_gold = {per_step = -0.001, pickup_gold = 0.02, enemy_kill = 0.0, damage_taken = -0.2, goal_reached = 3.0},
     survive = {per_step = 0.001, pickup_gold = 0.0, enemy_kill = 0.0, damage_taken = -0.5, goal_reached = 1.0},
 }
-
--- Build a document matching schemas/scenario.schema.json.
-function M.to_scenario(room)
-    local objective = M.objectives[room.objective]
-    local sx, sy = M.position(room.spawn)
-    local entities = {}
-    for index = 1, M.width * M.height do
-        local kind = room.objects[index]
-        if kind then
-            local x, y = M.position(index)
-            local entity = M.entities[kind]
-            table.insert(entities, {entity = entity.path, x = x, y = y,
-                tags = {entity.enemy and "rl_target" or "rl_pickup"}})
-        end
-    end
-    return {
-        schema_version = 1,
-        id = room.name,
-        name = room.name,
-        description = "Made in the Room Editor. Objective: " .. objective.label .. ".",
-        seed = M.seed,
-        room = {
-            width = M.width * M.cell, height = M.height * M.cell,
-            origin = {x = M.origin.x, y = M.origin.y},
-            tiles = tile_rects(room),
-            spawns = {player = {x = sx, y = sy}, entities = entities},
-        },
-        player = {hp = 4, gold = 0, inventory = {
-            {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
-        }},
-        rewards = M.rewards[objective.id],
-        termination = {max_steps = M.max_steps(room), success_conditions = M.success_conditions(room)},
-    }
-end
-
--- Minimal deterministic JSON writer for the scenario document (sorted keys).
-local function is_array(value)
-    if next(value) == nil then return true end
-    return value[1] ~= nil
-end
-
-function M.json(value, indent)
-    indent = indent or ""
-    local kind = type(value)
-    if kind == "string" then
-        return '"' .. string.gsub(value, '[%c"\\]', function(c)
-            return string.format("\\u%04x", string.byte(c))
-        end) .. '"'
-    elseif kind == "number" then
-        if value == math.floor(value) then return string.format("%d", value) end
-        return string.format("%.6g", value)
-    elseif kind == "boolean" then
-        return tostring(value)
-    end
-    local inner, parts = indent .. "  ", {}
-    if is_array(value) then
-        if #value == 0 then return "[]" end
-        local simple = type(value[1]) ~= "table"
-        for _, item in ipairs(value) do table.insert(parts, M.json(item, inner)) end
-        if simple then return "[" .. table.concat(parts, ", ") .. "]" end
-        return "[\n" .. inner .. table.concat(parts, ",\n" .. inner) .. "\n" .. indent .. "]"
-    end
-    local keys = {}
-    for key in pairs(value) do table.insert(keys, key) end
-    table.sort(keys)
-    for _, key in ipairs(keys) do
-        table.insert(parts, '"' .. key .. '": ' .. M.json(value[key], inner))
-    end
-    return "{\n" .. inner .. table.concat(parts, ",\n" .. inner) .. "\n" .. indent .. "}"
-end

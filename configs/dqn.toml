@@ -1,0 +1,14 @@
+# DQN (Stable-Baselines3): off-policy, learns from a replay buffer.
+agent = "dqn"
+env = "noita"
+steps = 50000
+seed = 0
+checkpoint_every = 5000
+
+[agent_params]
+learning_rate = 1e-3
+learning_starts = 1000
+exploration_fraction = 0.2
+
+[env_params]
+action_repeat = 4

@@ -1,54 +1,11 @@
 from __future__ import annotations
 
 import argparse
-import json
 import shutil
 import sys
 from pathlib import Path
 
-from noita_rl.compiler.compile import compile_and_activate, compile_scenario
-from noita_rl.compiler.preview import render_scenario_preview
-from noita_rl.schema import validate_document
 from noita_rl.settings import Settings
-
-
-def repo_root() -> Path:
-    return Path(__file__).resolve().parents[2]
-
-
-def cmd_validate(args: argparse.Namespace) -> int:
-    path = Path(args.path)
-    schema = args.schema
-    document = json.loads(path.read_text(encoding="utf-8"))
-    errors = validate_document(schema, document)
-    if errors:
-        print(f"Validation failed for {path}:")
-        for error in errors:
-            print(f"  - {error}")
-        return 1
-    print(f"OK: {path}")
-    return 0
-
-
-def cmd_compile(args: argparse.Namespace) -> int:
-    scenario = Path(args.scenario)
-    root = repo_root()
-    if args.activate:
-        built = compile_and_activate(scenario, root)
-    else:
-        built = compile_scenario(scenario, root / "mod" / "files" / "build")
-    print(built)
-    return 0
-
-
-def cmd_preview(args: argparse.Namespace) -> int:
-    scenario = Path(args.scenario)
-    root = repo_root()
-    built = compile_scenario(scenario, root / "mod" / "files" / "build")
-    out = Path(args.output) if args.output else built / "preview.png"
-    render_scenario_preview(built / "scenario.json", built / "materials.png", out)
-    print(out)
-    return 0
 
 
 def cmd_install_mod(args: argparse.Namespace) -> int:
@@ -92,47 +49,6 @@ def noita_is_running() -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return "noita.exe" in out.lower()
-
-
-EXPORT_PREFIX = "noita_rl.export_"
-
-
-def cmd_pull_rooms(args: argparse.Namespace) -> int:
-    from noita_rl.modsettings import default_mod_settings_path, read_mod_settings
-
-    path = Path(args.settings) if args.settings else default_mod_settings_path()
-    dest = Path(args.dest) if args.dest else repo_root() / "examples" / "scenarios"
-    try:
-        settings = read_mod_settings(path)
-    except (OSError, ValueError) as error:
-        print(f"Could not read Noita's mod settings at {path}: {error}")
-        return 1
-    rooms = {k[len(EXPORT_PREFIX):]: v for k, v in sorted(settings.items()) if k.startswith(EXPORT_PREFIX)}
-    if not rooms:
-        print(f"No exported rooms in {path}.")
-        print("Click 'Export for RL' in the Room Editor. If you just did, close Noita and try again.")
-        return 1
-    dest.mkdir(parents=True, exist_ok=True)
-    failed = 0
-    for name, text in rooms.items():
-        try:
-            document = json.loads(text) if isinstance(text, str) else None
-        except json.JSONDecodeError as error:
-            document, errors = None, [str(error)]
-        else:
-            errors = validate_document("scenario", document) if isinstance(document, dict) else ["not a JSON object"]
-        if errors:
-            failed += 1
-            print(f"SKIP {name}: " + "; ".join(errors))
-            continue
-        target = dest / f"{document['id']}.json"
-        if target.exists() and not args.overwrite and json.loads(target.read_text(encoding="utf-8")) != document:
-            failed += 1
-            print(f"SKIP {name}: {target} already exists with different content (use --overwrite)")
-            continue
-        target.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
-        print(f"OK   {name} -> {target}")
-    return 1 if failed else 0
 
 
 def cmd_smoke_test(args: argparse.Namespace) -> int:
@@ -321,36 +237,31 @@ def cmd_configure_noita(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_agents(args: argparse.Namespace) -> int:
+    from noita_rl.agents import agent_class, available_agents
+    from noita_rl.envs import available_envs
+
+    for name in available_agents():
+        cls = agent_class(name)
+        summary = (cls.__doc__ or "").strip().splitlines()[0] if cls.__doc__ else ""
+        print(f"{name:<10} {summary}")
+        for key, value in cls.defaults.items():
+            print(f"{'':<12}{key} = {value!r}")
+    print()
+    print(f"Environments: {', '.join(available_envs())}")
+    print("Set parameters with --set agent_params.<name>=<value>, or in a config file (configs/).")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="noita-rl")
     sub = parser.add_subparsers(dest="command", required=True)
-
-    validate = sub.add_parser("validate", help="Validate a JSON document against a schema")
-    validate.add_argument("path")
-    validate.add_argument("--schema", choices=("scenario", "curriculum"), default="scenario")
-    validate.set_defaults(func=cmd_validate)
-
-    compile_cmd = sub.add_parser("compile", help="Compile a scenario into mod build artifacts")
-    compile_cmd.add_argument("scenario")
-    compile_cmd.add_argument("--activate", action="store_true")
-    compile_cmd.set_defaults(func=cmd_compile)
-
-    preview = sub.add_parser("preview", help="Render a compiled scenario preview image")
-    preview.add_argument("scenario")
-    preview.add_argument("--output")
-    preview.set_defaults(func=cmd_preview)
 
     install = sub.add_parser("install-mod", help="Copy the mod folder into the local Noita mods directory")
     install.add_argument("--source")
     install.add_argument("--dest")
     install.add_argument("--force", action="store_true", help="Install even if Noita is running")
     install.set_defaults(func=cmd_install_mod)
-
-    pull = sub.add_parser("pull-rooms", help="Copy rooms exported by the in-game editor into the repo, validated")
-    pull.add_argument("--settings", help="Path to mod_settings.bin (default: save00 in LocalLow)")
-    pull.add_argument("--dest", help="Scenario folder (default: examples/scenarios)")
-    pull.add_argument("--overwrite", action="store_true", help="Replace scenarios with the same id")
-    pull.set_defaults(func=cmd_pull_rooms)
 
     debug = sub.add_parser("debug-status", help="Show the mod's saved settings and crash breadcrumbs")
     debug.add_argument("--settings", help="Path to mod_settings.bin (default: save00 in LocalLow)")
@@ -379,8 +290,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     from noita_rl.train import add_arguments
 
-    train = sub.add_parser("train", help="Train a PPO movement policy on a running RL-agent course")
+    train = sub.add_parser("train", help="Train any agent (ppo, dqn, reinforce, ...) on the game or the toy env")
     add_arguments(train)
+
+    from noita_rl.evaluate import add_arguments as add_evaluate_arguments
+
+    evaluate = sub.add_parser("evaluate", help="Watch and score a saved agent without training")
+    add_evaluate_arguments(evaluate)
+
+    from noita_rl.compare import add_arguments as add_compare_arguments
+
+    compare = sub.add_parser("compare", help="Compare training runs side by side")
+    add_compare_arguments(compare)
+
+    agents = sub.add_parser("agents", help="List the available agents and their parameters")
+    agents.set_defaults(func=cmd_agents)
 
     return parser
 

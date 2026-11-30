@@ -33,11 +33,3 @@ class ProcessController(ABC):
 class FrameCapture(ABC):
     @abstractmethod
     def capture(self, window: WindowInfo) -> np.ndarray: ...
-
-
-class InputController(ABC):
-    @abstractmethod
-    def reset(self) -> None: ...
-
-    @abstractmethod
-    def apply_action(self, action_vector: np.ndarray, taps: list[str] | None = None) -> None: ...

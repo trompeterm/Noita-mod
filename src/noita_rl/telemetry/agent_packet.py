@@ -14,8 +14,6 @@ from enum import IntEnum
 
 import numpy as np
 
-from noita_rl.telemetry.protocol import checksum
-
 AGENT_VERSION = 3
 AGENT_COLS = 96
 RAYS = 16
@@ -29,6 +27,16 @@ LOCATOR = (78, 82, AGENT_VERSION)
 
 _HEAD = "<2sBH" "II" "B" "BBHB" "BB" "II" "ii" "hhhh" "HHI" "B" "Hhh" "HH" "hhH" "BB"
 _BODY = "hhH" * ENEMY_SLOTS + "hh" * GOLD_SLOTS + "B" + "H" * RAYS * 2
+
+
+def checksum(payload: bytes) -> int:
+    """XOR of little-endian 4-byte words, zero padded (A.checksum in agent.lua)."""
+    value = 0
+    for offset in range(0, len(payload), 4):
+        value ^= int.from_bytes(payload[offset : offset + 4].ljust(4, b"\x00"), "little")
+    return value & 0xFFFFFFFF
+
+
 _PACKET = struct.Struct(_HEAD + _BODY + "I")
 PACKET_BYTES = _PACKET.size
 
