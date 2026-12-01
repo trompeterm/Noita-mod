@@ -128,10 +128,10 @@ every course that uses it. If that leaves a saved course slot empty, the slot is
 cleared. **Delete course slot** clears the selected saved course and keeps its
 rooms in the library. Click **Confirm delete** to complete either action.
 
-A course is an ordered list of saved rooms, up to 12. **Play course** places every
-room in the world in a row, 512 pixels apart: room 1 sits where the editor canvas is,
-room 2 starts at x = 512, and so on. You start in room 1. Each room is scored like a
-play test:
+A course is an ordered list of saved rooms, up to 12. **Play course** builds
+one room at a time, always where the editor canvas is: Noita only keeps the area around the
+player loaded, so rooms placed further out would start with walls missing. You start in
+room 1. Each room is scored like a play test:
 
 - **Success** teleports you to the next room with a fresh loadout, full HP and its own timer.
 - **Failure** (death, timeout or leaving the room) rebuilds that room and restarts it.
