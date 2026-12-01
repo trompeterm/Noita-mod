@@ -1,0 +1,529 @@
+{
+  "objective": "downstream_player_progress",
+  "evidence_level": "surrogate_pipeline_only",
+  "config": {
+    "seeds": 3,
+    "train_states_per_family": 4,
+    "test_states_per_family": 8,
+    "ood_states_per_family": 4,
+    "max_candidates": 24,
+    "train_branches_per_decision": 3,
+    "evaluation_branches": 8,
+    "ranker_epochs": 60,
+    "bootstrap_samples": 1000
+  },
+  "runtime": {
+    "seconds": 12.907683849334717,
+    "python": "3.13.15",
+    "torch": "2.15.0+cpu",
+    "numpy": "2.5.4",
+    "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "ranker_parameters": 51855
+  },
+  "accounting": [
+    {
+      "seed": 0,
+      "training_branch_records": 1728,
+      "unique_rest_states": 24,
+      "train_seconds": 1.0563362659995619
+    },
+    {
+      "seed": 1,
+      "training_branch_records": 1728,
+      "unique_rest_states": 24,
+      "train_seconds": 1.030629273998784
+    },
+    {
+      "seed": 2,
+      "training_branch_records": 1728,
+      "unique_rest_states": 24,
+      "train_seconds": 1.1288772830012022
+    }
+  ],
+  "summary": [
+    {
+      "model": "downstream_oracle",
+      "split": "ood",
+      "training_seeds": 3,
+      "states": 72,
+      "long_term_return_mean": -0.030822302975665336,
+      "long_term_return_ci95": [
+        -0.09809674878632717,
+        0.039911338394409704
+      ],
+      "reached_next_rest_rate_mean": 0.5555555555555556,
+      "reached_next_rest_rate_ci95": [
+        0.4704861111111111,
+        0.6423611111111112
+      ],
+      "mean_rest_rooms_mean": 0.9253472222222222,
+      "mean_rest_rooms_ci95": [
+        0.7309027777777778,
+        1.1111111111111112
+      ],
+      "lower_tail_rooms_mean": 0.1388888888888889,
+      "lower_tail_rooms_ci95": [
+        0.04861111111111111,
+        0.2293402777777776
+      ],
+      "win_rate_mean": 0.012152777777777778,
+      "win_rate_ci95": [
+        0.001736111111111111,
+        0.026041666666666668
+      ],
+      "death_rate_mean": 0.8975694444444444,
+      "death_rate_ci95": [
+        0.8489583333333334,
+        0.9392795138888889
+      ],
+      "mean_hp_fraction_mean": 0.039027816047296694,
+      "mean_hp_fraction_ci95": [
+        0.013258639370334724,
+        0.07002469916604707
+      ],
+      "mean_gold_delta_mean": 147.88368055555554,
+      "mean_gold_delta_ci95": [
+        111.97339409722221,
+        186.19952256944444
+      ],
+      "return_uplift_vs_no_edit_mean": 0.028570485443855344,
+      "return_uplift_vs_no_edit_ci95": [
+        0.00631133319619369,
+        0.04962752719133158
+      ],
+      "next_rest_uplift_vs_no_edit_mean": 0.017361111111111112,
+      "next_rest_uplift_vs_no_edit_ci95": [
+        -4.3402777777775306e-05,
+        0.03819444444444445
+      ],
+      "latency_ms_median": 0.0,
+      "purchase_cost_mean": 0.0,
+      "planning_branch_calls_mean": 46.25,
+      "legal_rate": 1.0
+    },
+    {
+      "model": "downstream_oracle",
+      "split": "test",
+      "training_seeds": 3,
+      "states": 144,
+      "long_term_return_mean": 0.10368784788424193,
+      "long_term_return_ci95": [
+        0.05535548588656498,
+        0.15676898605010622
+      ],
+      "reached_next_rest_rate_mean": 0.6805555555555556,
+      "reached_next_rest_rate_ci95": [
+        0.6397352430555555,
+        0.7187717013888889
+      ],
+      "mean_rest_rooms_mean": 1.2881944444444444,
+      "mean_rest_rooms_ci95": [
+        1.1536241319444445,
+        1.4418402777777777
+      ],
+      "lower_tail_rooms_mean": 0.3402777777777778,
+      "lower_tail_rooms_ci95": [
+        0.22569444444444445,
+        0.47934027777777766
+      ],
+      "win_rate_mean": 0.013888888888888888,
+      "win_rate_ci95": [
+        0.0026041666666666665,
+        0.025173611111111112
+      ],
+      "death_rate_mean": 0.7829861111111112,
+      "death_rate_ci95": [
+        0.7152560763888889,
+        0.8394097222222222
+      ],
+      "mean_hp_fraction_mean": 0.0827715718847344,
+      "mean_hp_fraction_ci95": [
+        0.05133646786120434,
+        0.11523764365365743
+      ],
+      "mean_gold_delta_mean": 196.69357638888889,
+      "mean_gold_delta_ci95": [
+        175.7857421875,
+        220.36720920138887
+      ],
+      "return_uplift_vs_no_edit_mean": 0.026278224854558108,
+      "return_uplift_vs_no_edit_ci95": [
+        0.003931571833099206,
+        0.048649243832034623
+      ],
+      "next_rest_uplift_vs_no_edit_mean": 0.015625,
+      "next_rest_uplift_vs_no_edit_ci95": [
+        -0.003472222222222222,
+        0.034722222222222224
+      ],
+      "latency_ms_median": 0.0,
+      "purchase_cost_mean": 0.4861111111111111,
+      "planning_branch_calls_mean": 46.888888888888886,
+      "legal_rate": 1.0
+    },
+    {
+      "model": "no_edit",
+      "split": "ood",
+      "training_seeds": 3,
+      "states": 72,
+      "long_term_return_mean": -0.05939278841952067,
+      "long_term_return_ci95": [
+        -0.11630390797684427,
+        0.0016510507539378133
+      ],
+      "reached_next_rest_rate_mean": 0.5381944444444444,
+      "reached_next_rest_rate_ci95": [
+        0.45303819444444443,
+        0.6198350694444443
+      ],
+      "mean_rest_rooms_mean": 0.8368055555555556,
+      "mean_rest_rooms_ci95": [
+        0.6770833333333334,
+        0.9913194444444444
+      ],
+      "lower_tail_rooms_mean": 0.1111111111111111,
+      "lower_tail_rooms_ci95": [
+        0.027777777777777776,
+        0.19444444444444445
+      ],
+      "win_rate_mean": 0.006944444444444444,
+      "win_rate_ci95": [
+        0.0,
+        0.020833333333333332
+      ],
+      "death_rate_mean": 0.9288194444444444,
+      "death_rate_ci95": [
+        0.8940972222222222,
+        0.9548611111111112
+      ],
+      "mean_hp_fraction_mean": 0.020634053037252104,
+      "mean_hp_fraction_ci95": [
+        0.008364971272283637,
+        0.036311690166990006
+      ],
+      "mean_gold_delta_mean": 130.47916666666666,
+      "mean_gold_delta_ci95": [
+        101.54292534722222,
+        161.81189236111112
+      ],
+      "return_uplift_vs_no_edit_mean": 0.0,
+      "return_uplift_vs_no_edit_ci95": [
+        0.0,
+        0.0
+      ],
+      "next_rest_uplift_vs_no_edit_mean": 0.0,
+      "next_rest_uplift_vs_no_edit_ci95": [
+        0.0,
+        0.0
+      ],
+      "latency_ms_median": 0.022838999939267524,
+      "purchase_cost_mean": 0.0,
+      "planning_branch_calls_mean": 0.0,
+      "legal_rate": 1.0
+    },
+    {
+      "model": "no_edit",
+      "split": "test",
+      "training_seeds": 3,
+      "states": 144,
+      "long_term_return_mean": 0.07740962302968384,
+      "long_term_return_ci95": [
+        0.03883734121142772,
+        0.12506438409634235
+      ],
+      "reached_next_rest_rate_mean": 0.6649305555555556,
+      "reached_next_rest_rate_ci95": [
+        0.6189236111111112,
+        0.7083333333333334
+      ],
+      "mean_rest_rooms_mean": 1.2213541666666667,
+      "mean_rest_rooms_ci95": [
+        1.1076388888888888,
+        1.3446614583333334
+      ],
+      "lower_tail_rooms_mean": 0.2951388888888889,
+      "lower_tail_rooms_ci95": [
+        0.21519097222222225,
+        0.3820312499999999
+      ],
+      "win_rate_mean": 0.014756944444444444,
+      "win_rate_ci95": [
+        0.006076388888888889,
+        0.025173611111111112
+      ],
+      "death_rate_mean": 0.8107638888888888,
+      "death_rate_ci95": [
+        0.7569227430555555,
+        0.8541666666666666
+      ],
+      "mean_hp_fraction_mean": 0.06623955206304252,
+      "mean_hp_fraction_ci95": [
+        0.04607592637153307,
+        0.0897690734717491
+      ],
+      "mean_gold_delta_mean": 182.546875,
+      "mean_gold_delta_ci95": [
+        159.8927300347222,
+        209.31458333333333
+      ],
+      "return_uplift_vs_no_edit_mean": 0.0,
+      "return_uplift_vs_no_edit_ci95": [
+        0.0,
+        0.0
+      ],
+      "next_rest_uplift_vs_no_edit_mean": 0.0,
+      "next_rest_uplift_vs_no_edit_ci95": [
+        0.0,
+        0.0
+      ],
+      "latency_ms_median": 0.02811900048982352,
+      "purchase_cost_mean": 0.0,
+      "planning_branch_calls_mean": 0.0,
+      "legal_rate": 1.0
+    },
+    {
+      "model": "progress_heuristic",
+      "split": "ood",
+      "training_seeds": 3,
+      "states": 72,
+      "long_term_return_mean": -0.05708220749289513,
+      "long_term_return_ci95": [
+        -0.11986968001133363,
+        0.005607122753691306
+      ],
+      "reached_next_rest_rate_mean": 0.5399305555555556,
+      "reached_next_rest_rate_ci95": [
+        0.4479166666666667,
+        0.6267361111111112
+      ],
+      "mean_rest_rooms_mean": 0.8489583333333334,
+      "mean_rest_rooms_ci95": [
+        0.6753472222222222,
+        1.036501736111111
+      ],
+      "lower_tail_rooms_mean": 0.1111111111111111,
+      "lower_tail_rooms_ci95": [
+        0.020833333333333332,
+        0.2013888888888889
+      ],
+      "win_rate_mean": 0.006944444444444444,
+      "win_rate_ci95": [
+        0.0,
+        0.019097222222222224
+      ],
+      "death_rate_mean": 0.9253472222222222,
+      "death_rate_ci95": [
+        0.8923177083333333,
+        0.9531684027777777
+      ],
+      "mean_hp_fraction_mean": 0.021091047190414068,
+      "mean_hp_fraction_ci95": [
+        0.008134997895972603,
+        0.03663389200602402
+      ],
+      "mean_gold_delta_mean": 127.03993055555556,
+      "mean_gold_delta_ci95": [
+        101.53736979166666,
+        152.15907118055554
+      ],
+      "return_uplift_vs_no_edit_mean": 0.002310580926625552,
+      "return_uplift_vs_no_edit_ci95": [
+        -2.618995871859247e-06,
+        0.008807218632046445
+      ],
+      "next_rest_uplift_vs_no_edit_mean": 0.001736111111111111,
+      "next_rest_uplift_vs_no_edit_ci95": [
+        0.0,
+        0.006944444444444444
+      ],
+      "latency_ms_median": 0.4461705002540839,
+      "purchase_cost_mean": 3.888888888888889,
+      "planning_branch_calls_mean": 0.0,
+      "legal_rate": 1.0
+    },
+    {
+      "model": "progress_heuristic",
+      "split": "test",
+      "training_seeds": 3,
+      "states": 144,
+      "long_term_return_mean": 0.09235203114716313,
+      "long_term_return_ci95": [
+        0.05260953066663816,
+        0.13291335843482724
+      ],
+      "reached_next_rest_rate_mean": 0.6814236111111112,
+      "reached_next_rest_rate_ci95": [
+        0.6345486111111112,
+        0.7231119791666667
+      ],
+      "mean_rest_rooms_mean": 1.265625,
+      "mean_rest_rooms_ci95": [
+        1.157052951388889,
+        1.3889322916666667
+      ],
+      "lower_tail_rooms_mean": 0.3090277777777778,
+      "lower_tail_rooms_ci95": [
+        0.2256076388888889,
+        0.40633680555555546
+      ],
+      "win_rate_mean": 0.015625,
+      "win_rate_ci95": [
+        0.006944444444444444,
+        0.026063368055555536
+      ],
+      "death_rate_mean": 0.8003472222222222,
+      "death_rate_ci95": [
+        0.7456380208333333,
+        0.8454861111111112
+      ],
+      "mean_hp_fraction_mean": 0.06976968465065164,
+      "mean_hp_fraction_ci95": [
+        0.048058952980824035,
+        0.09610945753468021
+      ],
+      "mean_gold_delta_mean": 188.59201388888889,
+      "mean_gold_delta_ci95": [
+        168.46048177083335,
+        211.25588107638887
+      ],
+      "return_uplift_vs_no_edit_mean": 0.014942408117479315,
+      "return_uplift_vs_no_edit_ci95": [
+        0.00814410360546998,
+        0.022279309734134563
+      ],
+      "next_rest_uplift_vs_no_edit_mean": 0.016493055555555556,
+      "next_rest_uplift_vs_no_edit_ci95": [
+        0.006944444444444444,
+        0.030381944444444444
+      ],
+      "latency_ms_median": 0.45837200013920665,
+      "purchase_cost_mean": 3.3333333333333335,
+      "planning_branch_calls_mean": 0.0,
+      "legal_rate": 1.0
+    },
+    {
+      "model": "progress_ranker",
+      "split": "ood",
+      "training_seeds": 3,
+      "states": 72,
+      "long_term_return_mean": 0.01403284338675005,
+      "long_term_return_ci95": [
+        -0.0596720503228084,
+        0.09022367176938009
+      ],
+      "reached_next_rest_rate_mean": 0.6163194444444444,
+      "reached_next_rest_rate_ci95": [
+        0.515625,
+        0.7031684027777777
+      ],
+      "mean_rest_rooms_mean": 1.0451388888888888,
+      "mean_rest_rooms_ci95": [
+        0.8314670138888889,
+        1.2430989583333334
+      ],
+      "lower_tail_rooms_mean": 0.18055555555555555,
+      "lower_tail_rooms_ci95": [
+        0.08333333333333333,
+        0.2847222222222222
+      ],
+      "win_rate_mean": 0.024305555555555556,
+      "win_rate_ci95": [
+        0.006944444444444444,
+        0.05039062499999996
+      ],
+      "death_rate_mean": 0.8697916666666666,
+      "death_rate_ci95": [
+        0.8176649305555556,
+        0.9184461805555555
+      ],
+      "mean_hp_fraction_mean": 0.04715002328841927,
+      "mean_hp_fraction_ci95": [
+        0.019575210446990943,
+        0.08151641509511479
+      ],
+      "mean_gold_delta_mean": 101.70659722222223,
+      "mean_gold_delta_ci95": [
+        33.332118055555554,
+        156.41254340277777
+      ],
+      "return_uplift_vs_no_edit_mean": 0.07342563180627074,
+      "return_uplift_vs_no_edit_ci95": [
+        0.046814690053478304,
+        0.10383599765915962
+      ],
+      "next_rest_uplift_vs_no_edit_mean": 0.078125,
+      "next_rest_uplift_vs_no_edit_ci95": [
+        0.050347222222222224,
+        0.109375
+      ],
+      "latency_ms_median": 3.1815304992051097,
+      "purchase_cost_mean": 50.69444444444444,
+      "planning_branch_calls_mean": 0.0,
+      "legal_rate": 1.0,
+      "next_rest_brier": 0.13173506980444766,
+      "rest_rooms_mae": 0.4634687556988663
+    },
+    {
+      "model": "progress_ranker",
+      "split": "test",
+      "training_seeds": 3,
+      "states": 144,
+      "long_term_return_mean": 0.12363578250294907,
+      "long_term_return_ci95": [
+        0.07642435206629317,
+        0.17739056089586883
+      ],
+      "reached_next_rest_rate_mean": 0.6944444444444444,
+      "reached_next_rest_rate_ci95": [
+        0.640625,
+        0.7439236111111112
+      ],
+      "mean_rest_rooms_mean": 1.3532986111111112,
+      "mean_rest_rooms_ci95": [
+        1.2239583333333333,
+        1.4870225694444446
+      ],
+      "lower_tail_rooms_mean": 0.3645833333333333,
+      "lower_tail_rooms_ci95": [
+        0.2326388888888889,
+        0.5070312499999999
+      ],
+      "win_rate_mean": 0.021701388888888888,
+      "win_rate_ci95": [
+        0.008680555555555556,
+        0.03819444444444445
+      ],
+      "death_rate_mean": 0.7586805555555556,
+      "death_rate_ci95": [
+        0.6952907986111111,
+        0.8116319444444444
+      ],
+      "mean_hp_fraction_mean": 0.09089570656511027,
+      "mean_hp_fraction_ci95": [
+        0.06105326033711101,
+        0.12545105937760048
+      ],
+      "mean_gold_delta_mean": 155.99305555555554,
+      "mean_gold_delta_ci95": [
+        111.4138454861111,
+        195.91236979166666
+      ],
+      "return_uplift_vs_no_edit_mean": 0.04622615947326522,
+      "return_uplift_vs_no_edit_ci95": [
+        0.02169054083378102,
+        0.07327307017429259
+      ],
+      "next_rest_uplift_vs_no_edit_mean": 0.029513888888888888,
+      "next_rest_uplift_vs_no_edit_ci95": [
+        0.007790798611111112,
+        0.05384114583333332
+      ],
+      "latency_ms_median": 3.019110499735689,
+      "purchase_cost_mean": 38.81944444444444,
+      "planning_branch_calls_mean": 0.0,
+      "legal_rate": 1.0,
+      "next_rest_brier": 0.0931763994817125,
+      "rest_rooms_mae": 0.45399811843203175
+    }
+  ]
+}

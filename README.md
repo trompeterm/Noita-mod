@@ -253,6 +253,28 @@ uv run noita-rl compare runs/*                                   # which run did
 uv run noita-rl evaluate runs/<run> --episodes 20                # watch any saved agent
 ```
 
+### Independent experiments on two desktops
+
+Run one complete experiment on each Windows desktop. Each machine owns its Noita session,
+agent, optimizer and checkpoints; no model or replay data is shared during training. Keep
+the Noita version, mod commit, course, rewards, actions and `action_repeat` identical.
+
+```powershell
+# Desktop A
+uv run noita-rl train --config configs/ppo.toml --seed 0 --output runs/desktop-a-ppo-s0
+
+# Desktop B
+uv run noita-rl train --config configs/dqn.toml --seed 0 --output runs/desktop-b-dqn-s0
+```
+
+Use several seeds and swap algorithms between desktops to control for hardware differences.
+The HPC is only shared storage and analysis: after a run, copy its complete directory over
+SSH, then compare the collected directories with `noita-rl compare`:
+
+```powershell
+scp -r runs/desktop-a-ppo-s0 user@hpc:/project/noita/runs/
+```
+
 ### The toy environment
 
 `toy` is a crude, deterministic 2D platformer with Noita's room size, sensors, movement

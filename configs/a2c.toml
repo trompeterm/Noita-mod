@@ -1,0 +1,14 @@
+# A2C (Stable-Baselines3) on the live game.
+agent = "a2c"
+env = "noita"
+steps = 50000
+seed = 0
+checkpoint_every = 5000
+
+[agent_params]
+n_steps = 16
+learning_rate = 7e-4
+ent_coef = 0.01
+
+[env_params]
+action_repeat = 4
