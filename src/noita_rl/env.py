@@ -235,7 +235,7 @@ class HeadlessNoitaEnv(NoitaRLEnv):
 
     def __init__(self, *, game_dir: str | Path, workdir: str | Path, rooms: Sequence[str] = ("flat", "step"),
                  room: int = 1, action_repeat: int = 4, action_buttons: Sequence[Sequence[str]] = MOVEMENT_ACTIONS,
-                 render_threads: int = 2, overlay: bool = False, step_timeout_s: float = 60.0,
+                 render_threads: int = 2, overlay: bool = False, gpu: str = "", step_timeout_s: float = 60.0,
                  launch_timeout_s: float = 180.0, max_restarts: int = 20, instance=None) -> None:
         super().__init__(room=room, settings=Settings(action_repeat=action_repeat),
                          action_buttons=action_buttons)
@@ -245,7 +245,7 @@ class HeadlessNoitaEnv(NoitaRLEnv):
             from noita_rl.platform.linux.instance import NoitaInstance
 
             instance = NoitaInstance(Path(game_dir), Path(workdir), list(rooms),
-                                     render_threads=render_threads, overlay=overlay)
+                                     render_threads=render_threads, overlay=overlay, gpu=gpu)
         self.instance = instance
         self.step_timeout_s = step_timeout_s
         self.launch_timeout_s = launch_timeout_s
