@@ -135,14 +135,17 @@ function M.position(index)
         math.floor((index - 1) / M.width) * M.cell + M.cell / 2
 end
 
--- Courses: saved rooms laid out left to right in the world, played in order.
-M.room_spacing = 512 -- world pixels between room origins (room is 256 wide)
+-- Courses: saved rooms played in order, each built in the same place (see room_origin).
 M.max_course = 12
 -- Saved courses live in numbered slots (noita_rl.course_slot_<n>); settings.lua lists them.
 M.course_slots = 9
 
+-- Every room is built at the world origin, which is always loaded. Rooms placed further
+-- out land in chunks Noita hasn't streamed in yet and stay half-built for the first
+-- 20-60 frames: an agent that moves at once walks through a missing wall. start_room
+-- rebuilds the room (terrain, liquids, entities) on every attempt, so sharing a place is safe.
 function M.room_origin(position)
-    return (position - 1) * M.room_spacing, 0
+    return 0, 0
 end
 
 function M.parse_course(text)

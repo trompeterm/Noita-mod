@@ -197,7 +197,7 @@ def test_agent_mode_plays_the_course_and_obeys_numpad_commands(game):  # noqa: F
     game.execute("frame = 160; noita_editor_update()")
     p = strip_packet(game)
     assert (p.room_index, p.episode, p.terminal) == (2, 2, False)
-    assert game.eval("px") == 512 + 28
+    assert game.eval("px") == 28
 
     # Python: "1" then Enter -> back to room 1, as a new episode.
     game.execute("keys_down = {[89] = true}; frame = 170; noita_editor_update()")

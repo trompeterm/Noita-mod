@@ -192,13 +192,6 @@ local function start_run(rooms, ids, course)
     E.editing = false
     E.run = {rooms = rooms, ids = ids, index = 1, attempts = 0, course = course,
              started = GameGetFrameNum(), note = ""}
-    if course then
-        -- Lay the whole course out in the world first, so it exists as one map.
-        for position, room in ipairs(rooms) do
-            local ox, oy = M.room_origin(position)
-            build_room(room, ox, oy)
-        end
-    end
     start_room()
     persist()
 end

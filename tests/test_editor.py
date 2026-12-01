@@ -396,8 +396,8 @@ def test_fastlz_level_2_streams_decode():
     assert fastlz_decompress(stream, len(expected)) == expected
 
 
-def test_course_lays_out_rooms_and_teleports_through_them(game):
-    """Two saved rooms: clear room 1, get teleported to room 2 at x=512, fail it once
+def test_course_builds_each_room_at_the_origin(game):
+    """Two saved rooms: clear room 1, get room 2 built in the same place, fail it once
     (restart), then clear it to complete the course."""
     game.execute('''
         boot()
@@ -414,13 +414,13 @@ def test_course_lays_out_rooms_and_teleports_through_them(game):
         frame = 100; buttons[64] = true; noita_editor_update() -- play course
     ''')
     stamped_x = {call[3] for call in game.eval("stamps").values()}
-    assert -32 in stamped_x and 512 - 32 in stamped_x  # both rooms laid out in the world
+    assert stamped_x and stamped_x <= set(range(-32, 256))  # every room at the origin, which is always loaded
     assert game.eval("px") == 28  # player in room 1
     game.execute("frame = 130; px, py = 230, 130; noita_editor_update()")  # reach goal 1
-    assert game.eval("px") == 512 + 28  # teleported to room 2
+    assert game.eval("px") == 28  # teleported to room 2
     game.execute("frame = 140; hp = 0; noita_editor_update()")  # die in room 2 -> restart
-    assert game.eval("px") == 512 + 28 and game.eval("hp") == 4
-    game.execute("frame = 150; px, py = 512 + 230, 130; noita_editor_update()")
+    assert game.eval("px") == 28 and game.eval("hp") == 4
+    game.execute("frame = 150; px, py = 230, 130; noita_editor_update()")
     assert editor_message(game).startswith("COURSE COMPLETE: 2 rooms")
     assert game.eval("px") == 28  # back in the editor
 
@@ -479,8 +479,8 @@ def test_human_mode_plays_the_chosen_course_and_loops(game):
     game.execute("frame = 100; boot(); noita_editor_update()")
     assert game.eval("px") == 28  # room 1 of the course (lesson_02) at origin 0
     game.execute("frame = 110; px, py = 230, 130; noita_editor_update()")
-    assert game.eval("px") == 512 + 28  # room 2
-    game.execute("frame = 120; px, py = 512 + 230, 130; noita_editor_update()")
+    assert game.eval("px") == 28  # room 2
+    game.execute("frame = 120; px, py = 230, 130; noita_editor_update()")
     assert game.eval("px") == 28  # course complete: starts again instead of opening the editor
     game.execute("buttons[10] = true; noita_editor_update()")  # Restart course
     assert game.eval("px") == 28
