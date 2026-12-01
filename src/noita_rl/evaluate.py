@@ -19,8 +19,12 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--room", type=positive_int, help="Evaluate this room repeatedly instead of progressing through the course")
     parser.add_argument("--env", help="Environment (default: the one the run trained on, else noita)")
     parser.add_argument("--action-repeat", type=positive_int, help="Game frames per action (default: the run's, or 4)")
-    parser.add_argument("--stochastic", action="store_true", help="Sample actions instead of choosing the most likely one")
+    parser.add_argument("--deterministic", action="store_true",
+                        help="Always take the single most likely action (default: sample, as in training)")
+    parser.add_argument("--stochastic", action="store_true", help=argparse.SUPPRESS)  # the default now
     parser.add_argument("--output", type=Path, help="Write episode results to a new CSV file")
+    parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
+                        help="Change an env parameter for this evaluation, e.g. random_goals=true (repeatable)")
     parser.set_defaults(func=run)
 
 
@@ -37,6 +41,7 @@ def run(args: argparse.Namespace) -> int:
     from noita_rl.agents import load_agent
     from noita_rl.agents.registry import resolve_checkpoint
     from noita_rl.envs import make_env
+    from noita_rl.training.config import parse_value
 
     checkpoint = resolve_checkpoint(args.checkpoint)
     if args.room is not None and args.room > 999:
@@ -44,6 +49,11 @@ def run(args: argparse.Namespace) -> int:
     config = run_config(checkpoint)
     env_name = args.env or config.get("env", "noita")
     env_params = dict(config.get("env_params", {})) if env_name == config.get("env", "noita") else {}
+    for assignment in args.overrides:
+        key, sep, raw = assignment.partition("=")
+        if not sep:
+            raise ValueError(f"--set expects key=value, got {assignment!r}")
+        env_params[key.strip().removeprefix("env_params.")] = parse_value(raw.strip())
     if args.action_repeat is not None:
         env_params["action_repeat"] = args.action_repeat
     elif "action_repeat" not in env_params:
@@ -61,13 +71,14 @@ def run(args: argparse.Namespace) -> int:
         writer = csv.DictWriter(output, fieldnames=fields) if output else None
         if writer:
             writer.writeheader()
-        print(f"Watching {agent.name} from {checkpoint} on {env_name}; no learning. "
+        mode = "most likely action" if args.deterministic else "sampled actions, as in training"
+        print(f"Watching {agent.name} from {checkpoint} on {env_name} ({mode}); no learning. "
               "Ctrl+C stops and releases controls.", flush=True)
         for episode in range(1, args.episodes + 1):
             obs, _ = env.reset(options={"room": args.room} if args.room else None)
             episode_return = 0.0
             while True:
-                obs, reward, terminated, truncated, info = env.step(agent.act(obs, explore=args.stochastic))
+                obs, reward, terminated, truncated, info = env.step(agent.act(obs, explore=not args.deterministic))
                 episode_return += reward
                 if terminated or truncated:
                     break

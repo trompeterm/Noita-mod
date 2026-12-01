@@ -54,6 +54,32 @@ class Transition:
         return self.terminated or self.truncated
 
 
+def grow_inputs(old_state: dict, new_state: dict) -> tuple[dict, list[str]]:
+    """Fit weights saved for a smaller observation into a network built for a larger one.
+
+    New sensors are only ever appended to the end of the observation. A layer that reads the
+    observation then has the same outputs but more input columns: the old columns keep their
+    trained weights and the new ones start at 0, so the network behaves exactly as before
+    until training teaches it to use the new inputs. Returns the merged state and the names
+    of the grown tensors. Anything else that doesn't fit raises ValueError.
+    """
+    merged, grown = {}, []
+    for key, new in new_state.items():
+        old = old_state.get(key)
+        if old is None:
+            raise ValueError(f"Checkpoint has no {key}")
+        if old.shape == new.shape:
+            merged[key] = old
+        elif old.dim() == 2 and old.shape[0] == new.shape[0] and old.shape[1] < new.shape[1]:
+            padded = new.new_zeros(new.shape)
+            padded[:, : old.shape[1]] = old
+            merged[key] = padded
+            grown.append(key)
+        else:
+            raise ValueError(f"Checkpoint {key} has shape {tuple(old.shape)}, expected {tuple(new.shape)}")
+    return merged, grown
+
+
 class Agent(ABC):
     """Base class for all agents. Subclass it and decorate with @register_agent("name")."""
 

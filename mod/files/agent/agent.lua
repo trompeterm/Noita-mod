@@ -9,7 +9,7 @@ NoitaAgent = {}
 local A = NoitaAgent
 local bit = bit
 
-A.VERSION = 3
+A.VERSION = 4
 A.CELL = 2          -- GUI units per cell (about 4 screen pixels at 1280x720)
 A.COLS = 96         -- cells per strip row
 A.ORIGIN_X, A.ORIGIN_Y = 1, 1
@@ -26,7 +26,7 @@ A.REASON = {none = 0, success = 1, died = 2, left_room = 3, timeout = 4}
 
 -- SDL key codes from data/scripts/debug/keycodes.lua.
 local KEY_DIGITS = {[98] = 0, [89] = 1, [90] = 2, [91] = 3, [92] = 4, [93] = 5, [94] = 6, [95] = 7, [96] = 8, [97] = 9}
-local KEY_ENTER, KEY_PERIOD, KEY_MULTIPLY = 88, 99, 85
+local KEY_ENTER, KEY_PERIOD, KEY_MULTIPLY, KEY_PLUS = 88, 99, 85, 87
 
 -- Action keys. Python posts these straight to Noita's window (so they work while Noita is in
 -- the background and never type into other apps); the mod reads them and drives the player
@@ -115,6 +115,7 @@ function A.pack(s)
     w:u8(flags)
     w:u16(s.buttons or 0); w:i16((s.aim_x or 0) * 1000); w:i16((s.aim_y or 0) * 1000)
     w:u16(s.mana); w:u16(s.mana_max)
+    w:u16((s.fly_left or 0) * 100); w:u16((s.fly_max or 0) * 100) -- levitation energy
     w:i16(s.goal_dx * 10); w:i16(s.goal_dy * 10); w:u16(s.goal_dist * 10)
     w:u8(s.enemies_alive); w:u8(s.gold_left)
     for i = 1, A.ENEMY_SLOTS do
@@ -196,6 +197,11 @@ function A.sense(ctx)
     local wallet = first(player, "WalletComponent")
     s.gold = wallet and ComponentGetValue2(wallet, "money") or 0
     s.mana, s.mana_max = active_wand_mana(player)
+    s.fly_left, s.fly_max = 0, 0
+    if character then
+        s.fly_left = tonumber(ComponentGetValue2(character, "mFlyingTimeLeft")) or 0
+        s.fly_max = tonumber(ComponentGetValue2(character, "fly_time_max")) or 0
+    end
 
     s.has_goal = room.goal ~= nil
     s.in_goal = s.has_goal and M.in_goal_world(room, ctx.ox, ctx.oy, wx, wy) or false
@@ -239,6 +245,14 @@ end
 -- Player control from action keys
 
 -- Which action keys are held: a table name -> true, and the packed bit mask.
+-- Is the named action key set in a packed button mask (see A.BUTTONS)?
+function A.is_held(mask, name)
+    for i, button in ipairs(A.BUTTONS) do
+        if button.name == name then return math.floor((mask or 0) / 2 ^ (i - 1)) % 2 == 1 end
+    end
+    return false
+end
+
 function A.read_buttons()
     local held, mask = {}, 0
     for i, button in ipairs(A.BUTTONS) do
@@ -313,6 +327,7 @@ end
 ---------------------------------------------------------------------------
 -- Commands from Python (numpad keys, sent as real key presses to the Noita window)
 --   digits then Enter : start an episode in that course room (1-based), e.g. "3" Enter
+--   digits then +     : the same, with a random goal position for this attempt
 --   Enter alone / "."  : restart the current room
 --   "*"                : toggle the overlay
 -- Returns {room = n or nil} when an episode should (re)start, or nil.
@@ -325,10 +340,12 @@ function A.read_commands(input)
         if InputIsKeyJustDown(key) and #input.digits < 3 then input.digits = input.digits .. digit end
     end
     if InputIsKeyJustDown(KEY_PERIOD) then input.digits = ""; return {} end
-    if InputIsKeyJustDown(KEY_ENTER) then
+    -- "+" works like Enter, but this attempt (and automatic restarts) get a random goal.
+    local enter, plus = InputIsKeyJustDown(KEY_ENTER), InputIsKeyJustDown(KEY_PLUS)
+    if enter or plus then
         local room = tonumber(input.digits)
         input.digits = ""
-        return {room = room}
+        return {room = room, random_goal = plus}
     end
     return nil
 end
@@ -385,9 +402,10 @@ function A.draw_overlay(gui, s, wx, wy, top, labels)
         string.format("time %.1f / %.1f s   reward %+.3f   return %+.3f%s",
             s.steps / 60, s.max_steps / 60, s.reward, s.episode_return,
             s.terminal and ("   DONE: " .. labels.reason) or ""),
-        string.format("pos %.0f,%.0f  vel %.0f,%.0f  %s  hp %.2f/%.2f  gold %d  mana %.0f/%.0f",
-            s.x, s.y, s.vx, s.vy, s.on_ground and "ground" or "air", s.hp, s.max_hp, s.gold, s.mana, s.mana_max),
-        string.format("goal %s  enemies %d  gold left %d   keys %s   [numpad: N Enter = room, . = restart, * = overlay]",
+        string.format("pos %.0f,%.0f  vel %.0f,%.0f  %s  hp %.2f/%.2f  gold %d  mana %.0f/%.0f  fly %.1f/%.1f",
+            s.x, s.y, s.vx, s.vy, s.on_ground and "ground" or "air", s.hp, s.max_hp, s.gold, s.mana, s.mana_max,
+            s.fly_left or 0, s.fly_max or 0),
+        string.format("goal %s  enemies %d  gold left %d   keys %s   [numpad: N Enter = room, N + = random goal, . = restart, * = overlay]",
             s.has_goal and string.format("%.0f px (%+.0f,%+.0f)%s", s.goal_dist, s.goal_dx, s.goal_dy,
                 s.in_goal and " IN" or "") or "none", s.enemies_alive, s.gold_left, labels.buttons or ""),
     }

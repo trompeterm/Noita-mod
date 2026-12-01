@@ -14,7 +14,7 @@ from enum import IntEnum
 
 import numpy as np
 
-AGENT_VERSION = 3
+AGENT_VERSION = 4
 AGENT_COLS = 96
 RAYS = 16
 ENEMY_SLOTS = 8
@@ -25,7 +25,7 @@ BUTTONS = ("left", "right", "up", "down", "jump", "fire", "kick", "interact",
            "aim_left", "aim_right", "aim_up", "aim_down")
 LOCATOR = (78, 82, AGENT_VERSION)
 
-_HEAD = "<2sBH" "II" "B" "BBHB" "BB" "II" "ii" "hhhh" "HHI" "B" "Hhh" "HH" "hhH" "BB"
+_HEAD = "<2sBH" "II" "B" "BBHB" "BB" "II" "ii" "hhhh" "HHI" "B" "Hhh" "HH" "HH" "hhH" "BB"
 _BODY = "hhH" * ENEMY_SLOTS + "hh" * GOLD_SLOTS + "B" + "H" * RAYS * 2
 
 
@@ -101,6 +101,8 @@ class AgentPacket:
     goal_dist: float
     enemies_alive: int
     gold_left: int
+    fly_left: float = 0.0  # levitation energy left (Noita's mFlyingTimeLeft)
+    fly_max: float = 0.0  # full levitation energy (fly_time_max)
     enemies: list[Target] = field(default_factory=list)  # nearest first, at most 8
     golds: list[Target] = field(default_factory=list)  # nearest first, at most 4
     rays: list[float] = field(default_factory=list)  # distance to terrain, 16 directions
@@ -120,8 +122,8 @@ def parse_packet(data: bytes) -> AgentPacket:
         raise ValueError("Agent packet checksum mismatch")
     (_, _, _, frame, episode, cmd_seq, room_index, room_count, attempt, objective, terminal, reason,
      steps, max_steps, reward, ret, x, y, vx, vy, hp, max_hp, gold, flags, buttons, aim_x, aim_y,
-     mana, mana_max, goal_dx, goal_dy, goal_dist, enemies_alive, gold_left) = v[:34]
-    i = 34
+     mana, mana_max, fly_left, fly_max, goal_dx, goal_dy, goal_dist, enemies_alive, gold_left) = v[:36]
+    i = 36
     enemies = []
     for _ in range(ENEMY_SLOTS):
         dx, dy, ehp = v[i : i + 3]
@@ -146,17 +148,23 @@ def parse_packet(data: bytes) -> AgentPacket:
         on_ground=bool(flags & 1), has_goal=bool(flags & 2), in_goal=bool(flags & 4), overlay=bool(flags & 8),
         buttons=frozenset(name for bit, name in enumerate(BUTTONS) if buttons >> bit & 1),
         aim_x=aim_x / 1000, aim_y=aim_y / 1000,
-        mana=mana, mana_max=mana_max, goal_dx=goal_dx / 10, goal_dy=goal_dy / 10, goal_dist=goal_dist / 10,
+        mana=mana, mana_max=mana_max, fly_left=fly_left / 100, fly_max=fly_max / 100, goal_dx=goal_dx / 10, goal_dy=goal_dy / 10, goal_dist=goal_dist / 10,
         enemies_alive=enemies_alive, gold_left=gold_left, enemies=enemies, golds=golds,
         rays=rays, liquid_rays=liquid,
     )
 
 
-def sensor_vector(packet: AgentPacket) -> np.ndarray:
-    """A flat float32 feature vector, roughly normalised, for a policy network."""
+def sensor_vector(packet: AgentPacket, hide_position: bool = False) -> np.ndarray:
+    """A flat float32 feature vector, roughly normalised, for a policy network.
+
+    hide_position zeroes the absolute position in the room (the first two values), so a
+    policy can't learn "walk to x = 230" and must use relative sensors (goal offset, rays).
+    The vector keeps its size, so checkpoints stay compatible either way.
+    """
     room_w, room_h = 256.0, 160.0
+    x, y = (0.0, 0.0) if hide_position else (packet.x / room_w, packet.y / room_h)
     values = [
-        packet.x / room_w, packet.y / room_h, packet.vx / 200, packet.vy / 200,
+        x, y, packet.vx / 200, packet.vy / 200,
         packet.hp / max(packet.max_hp, 0.01), float(packet.on_ground),
         packet.mana / max(packet.mana_max, 1),
         1 - packet.steps / max(packet.max_steps, 1),
@@ -172,10 +180,12 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
         values += [g.dx / room_w, g.dy / room_h, 1.0] if g else [0.0, 0.0, 0.0]
     values += [d / RAY_RANGE for d in packet.rays]
     values += [d / RAY_RANGE for d in packet.liquid_rays]
+    # Added last, so older checkpoints can grow their input layer (see agents.base.grow_inputs).
+    values.append(min(packet.fly_left / packet.fly_max, 1.0) if packet.fly_max > 0 else 0.0)
     return np.asarray(values, dtype=np.float32)
 
 
-SENSOR_VECTOR_SIZE = 14 + len(Objective) + 3 * ENEMY_SLOTS + 3 * GOLD_SLOTS + 2 * RAYS
+SENSOR_VECTOR_SIZE = 14 + len(Objective) + 3 * ENEMY_SLOTS + 3 * GOLD_SLOTS + 2 * RAYS + 1
 
 
 def _locate(pixels: np.ndarray, search: int = 240) -> tuple[int, int, int, int] | None:

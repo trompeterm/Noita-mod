@@ -136,6 +136,37 @@ new games and mod reinstalls. `uv run noita-rl debug-status` lists everything th
 Every room uses a 4 HP player with a starter wand and the objective's default rewards
 (`EditorModel.rewards` in `mod/files/editor/model.lua`).
 
+### Sharing courses with the team
+
+Saved courses and rooms live in your own Noita settings. To let everyone train on the same
+course, put it in the repository's `courses/` folder:
+
+```powershell
+uv run noita-rl courses list                                   # shared courses + your saved slots
+uv run noita-rl courses export --slot 5 --name rooms_3x3 --description "all corners of the grid"
+git add courses/rooms_3x3.json                                  # then commit and push as usual
+```
+
+`export` writes `courses/<name>.json` with every room's full blueprint embedded, so it plays
+the same for everyone, whatever rooms they have locally. Each room also gets a text preview
+(`P` player, `G` goal, `=` steel, `#` rock, `L` lava, `S`/`Z` enemies, `g` gold), so a pull
+request shows what changed. It never replaces an existing file unless you add `--overwrite`.
+
+After pulling, everyone runs `uv run noita-rl install-mod` (with Noita closed). It bundles all
+`courses/*.json` into the installed mod, and checks them first: a broken course file stops the
+install with a message. Then:
+
+- **Mod settings > Course to play** lists your saved slots, then each shared course
+  (`shared <name>`). Human and RL agent modes play a shared course straight from its file.
+- In the editor, **Course slot** steps through slots 1-9 and then the shared courses. **Load
+  course** on a shared course copies its rooms into your library so you can edit or reuse them.
+  If you already have a room with the same name but a different layout, yours is kept and the
+  message says so. Shared courses are read-only in game: change them by saving to slots 1-9 and
+  running `courses export --overwrite`.
+
+`agent-probe` reports the installed mod as out of date when `courses/` has changed since your
+last `install-mod`.
+
 ## RL agent mode
 
 Set **Mode** to **RL agent** and **Course to play** to a saved course, then start a new game.
@@ -147,7 +178,7 @@ whole training session: rooms are reset in game, not by restarting Noita.
   way as a play test. The result is held on screen for 30 frames with the player frozen. Then
   the next room starts after a success, or the same room after a failure.
 - **Commands from Python** are numpad keys: `N` then **Enter** starts an episode in course
-  room N, **Enter** or **.** restarts the current room, and **\*** toggles the overlay. You can
+  room N (`N` then **+** does the same with a random goal position), **Enter** or **.** restarts the current room, and **\*** toggles the overlay. You can
   press them yourself to test.
 - **Telemetry strip.** The mod is sandboxed, so it can't write files or open sockets. Every
   frame it draws its state as a small strip of colored cells in the top-left corner
@@ -159,6 +190,7 @@ whole training session: rooms are reset in game, not by restarting Noita.
   - goal offset, distance and in-goal flag
   - the nearest 8 enemies (offset, HP) and 4 gold pickups
   - 16 raycasts for terrain distance, plus 16 that also stop at liquids
+  - levitation energy left and its maximum (the fly meter)
 - **Rewards** use the objective's defaults (`EditorModel.rewards`):
   a per-step cost, damage, gold, kills, and a bonus on success.
 - **Overlay** (Mod settings **Agent overlay**, or numpad \*): ray hits (yellow terrain,
@@ -263,6 +295,29 @@ before you spend real time in the game. Its rooms, chosen with
 `gap` (jump a pit) and `wall` (jump, then levitate). Like a saved course, it advances on
 success and retries on failure; `--room N` works for evaluation.
 
+### Making sure it learns the skill, not the rooms
+
+A policy network has no memory between attempts, but it can still memorize *rooms*: the
+terrain rays tell it which room it's in, so "in this room, go to that corner" works whenever
+the goal never moves. These env options (for both `noita` and `toy`) take that shortcut away:
+
+- `room_order = "random"`: every reset picks a course room at random, instead of advancing on
+  success and retrying on failure. This also gives later rooms as much practice as early ones.
+- `random_goals = true`: every attempt moves the goal to a random spot of the same size. It
+  only covers air, is reachable from the spawn through air, and is at least 4 tiles from the
+  spawn. The saved room is unchanged. In game, the overlay's green dot shows the moved goal.
+- `hide_position = true`: the agent's absolute x, y become 0, so it has to use relative
+  sensors (goal offset, rays). The observation keeps its size, so checkpoints stay compatible.
+
+```powershell
+uv run noita-rl train --config configs/ppo_generalize.toml
+uv run noita-rl evaluate runs/<run> --set random_goals=true    # test any run on moved goals
+```
+
+On the toy rooms, a PPO agent trained with the fixed goal reached it 100% of the time, but only
+23% of the time once the goal moved. One trained with random goals and a hidden position
+reached it 100% of the time either way (40,000 steps each).
+
 ### Experiment configs
 
 A config in `configs/` records exactly what was run: agent, env, steps, seed, and their
@@ -311,6 +366,12 @@ earns no progress reward, and a round trip cancels its progress rewards before P
 discounting. This is a local distance hint, not pathfinding around obstacles, and
 does not guarantee the same optimal policy as the original rewards. Other objectives
 are unchanged. There is no separate timeout penalty.
+In RL agent mode, holding jump or up in mid-air with an empty fly meter costs an extra
+0.002 per frame (`EditorModel.empty_fly_penalty`; 0 disables it). Those inputs do nothing,
+so this only discourages wasted presses: flying with energy left costs nothing extra. The
+agent sees the meter as the last value of its observation. When sensors are added like
+this, older checkpoints still load: the new inputs start with weight 0, so the resumed agent
+behaves exactly as before until training teaches it to use them.
 The distance baseline resets on each room attempt, so respawns and room teleports
 earn no progress bonus. `EditorModel.goal_progress_scale` in `model.lua` controls
 the strength (0 disables it). Existing checkpoints remain compatible, but returns
@@ -327,8 +388,12 @@ uv run noita-rl evaluate runs/<run> --room 2 --episodes 20   # one room, repeate
 uv run noita-rl evaluate runs/<run> --env noita              # a toy-trained agent in the game
 ```
 
-This never trains or saves weights. By default it picks the most likely action;
-`--stochastic` samples as during training, and some agents only succeed that way.
+This never trains or saves weights. By default it samples actions from the policy, as
+training does, so it behaves like the agent you saw training. `--deterministic` always takes
+the single most likely action instead. That shows whether the policy has really settled: a
+policy that still relies on randomness can get stuck, for example walking into a wall forever,
+because its top choice there never changes the situation. If the two modes differ a lot,
+train longer, or lower `ent_coef` so the policy commits.
 `--output eval.csv` saves per-attempt results. Action timing comes from the run's config
 (fallback: 4 frames); `--action-repeat` overrides it. Ctrl+C stops and releases controls.
 
@@ -383,6 +448,7 @@ player behavior may interfere.
 - `src/noita_rl/envs/`: environment registry and the toy environment.
 - `src/noita_rl/agents/`: the `Agent` interface, registry, and the algorithms.
 - `src/noita_rl/training/`: experiment configs, the Trainer loop, run logging.
+- `src/noita_rl/courses.py` and `courses/`: shared courses (`noita-rl courses`).
 - `src/noita_rl/train.py`, `evaluate.py`, `compare.py`: the `train`, `evaluate`, `compare` commands.
 
 ```powershell

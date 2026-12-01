@@ -6,18 +6,22 @@ import win32api
 import win32con
 
 
-def agent_command_keys(room: int | None) -> list[tuple[int, bool]]:
+def agent_command_keys(room: int | None, random_goal: bool = False) -> list[tuple[int, bool]]:
     """Numpad key presses for an RL-agent-mode command: (virtual key, extended).
 
     ``room`` N restarts the episode in course room N (1-based); None restarts the current
-    room. See mod/files/agent/agent.lua (read_commands).
+    room. ``random_goal`` ends with numpad + instead of Enter: the goal moves to a random
+    spot for this attempt. See mod/files/agent/agent.lua (read_commands).
     """
     keys: list[tuple[int, bool]] = []
     if room is not None:
         if not 1 <= room <= 999:
             raise ValueError(f"Room number out of range: {room}")
         keys += [(win32con.VK_NUMPAD0 + int(digit), False) for digit in str(room)]
-    keys.append((win32con.VK_RETURN, True))  # numpad Enter is the extended Return key
+    if random_goal:
+        keys.append((win32con.VK_ADD, False))  # numpad +
+    else:
+        keys.append((win32con.VK_RETURN, True))  # numpad Enter is the extended Return key
     return keys
 
 
@@ -91,6 +95,6 @@ class NoitaWindowInput:
         self._send(vk, extended, up=True)
         time.sleep(hold_s)
 
-    def send_agent_command(self, room: int | None = None) -> None:
-        for vk, extended in agent_command_keys(room):
+    def send_agent_command(self, room: int | None = None, random_goal: bool = False) -> None:
+        for vk, extended in agent_command_keys(room, random_goal):
             self.tap(vk, extended)

@@ -38,7 +38,7 @@ s = {frame = 123456, episode = 7, cmd_seq = 300, room_index = 2, room_count = 3,
      objective = 2, terminal = true, reason = 2, steps = 600, max_steps = 1800,
      reward = -0.201, episode_return = -3.5, x = 28.25, y = 128, vx = -40.5, vy = 120,
      hp = 2.5, max_hp = 4, gold = 150, on_ground = true, has_goal = true, in_goal = false,
-     overlay = true, buttons = 2 + 32 + 1024, aim_x = 0.7071, aim_y = -0.7071, mana = 80, mana_max = 120, goal_dx = 200.5, goal_dy = -14, goal_dist = 200.99,
+     overlay = true, buttons = 2 + 32 + 1024, aim_x = 0.7071, aim_y = -0.7071, mana = 80, mana_max = 120, fly_left = 1.25, fly_max = 3, goal_dx = 200.5, goal_dy = -14, goal_dist = 200.99,
      enemies_alive = 2, gold_left = 1,
      enemies = {{dx = 30, dy = -2.5, hp = 1.5}, {dx = -100, dy = 0, hp = 0.25}},
      golds = {{dx = 5, dy = 6}}, rays = {}, liquid_rays = {}}
@@ -69,6 +69,7 @@ def test_lua_packet_round_trips_through_python(agent):
     assert p.on_ground and p.has_goal and not p.in_goal and p.overlay
     assert p.buttons == {"right", "fire", "aim_up"} and (p.aim_x, p.aim_y) == (0.707, -0.707)
     assert (p.mana, p.mana_max, p.goal_dx, p.goal_dy, p.goal_dist) == (80, 120, 200.5, -14, 201.0)
+    assert (p.fly_left, p.fly_max) == (1.25, 3) and sensor_vector(p)[-1] == pytest.approx(1.25 / 3)
     assert [(e.dx, e.dy, e.hp) for e in p.enemies] == [(30, -2.5, 1.5), (-100, 0, 0.25)]
     assert [(g.dx, g.dy) for g in p.golds] == [(5, 6)]
     assert p.rays == [i * 10 for i in range(1, 17)] and p.liquid_rays == [i * 5 for i in range(1, 17)]
@@ -135,6 +136,17 @@ end
 function GuiGetScreenDimensions() return 640, 360 end
 function GameGetCameraPos() return 128, 80 end
 function MagicNumbersGetValue() return nil end
+function SetRandomSeed() end
+-- Levitation: fly_left is the energy left, airborne overrides the ground check.
+fly_left, airborne = 3, false
+local get_value = ComponentGetValue2
+function ComponentGetValue2(component, key)
+    if key == "mFlyingTimeLeft" then return fly_left end
+    if key == "fly_time_max" then return 3 end
+    if key == "is_on_ground" then return not airborne end
+    return get_value(component, key)
+end
+function Random(a, b) return math.random(a, b) end
 '''
 
 
@@ -294,5 +306,145 @@ def test_agent_command_keys():
 
     assert agent_command_keys(12) == [(0x61, False), (0x62, False), (0x0D, True)]
     assert agent_command_keys(None) == [(0x0D, True)]
+    assert agent_command_keys(3, random_goal=True) == [(0x63, False), (0x6B, False)]  # 3, numpad +
     with pytest.raises(ValueError):
         agent_command_keys(0)
+
+
+def test_random_goal_is_valid_reachable_and_leaves_the_blueprint_alone(lua):  # noqa: F811
+    lua.execute("""
+        local M = EditorModel
+        room = M.new()
+        for y = 1, 17 do room.tiles[y * M.width + 20 + 1] = 4 end -- a wall from ceiling to floor
+        original = M.encode(room)
+        seen = {}
+        math.randomseed(42)
+        for _ = 1, 60 do
+            local moved = M.with_random_goal(room, function(n) return math.random(n) end)
+            local g = moved.goal
+            assert(g.x1 - g.x0 == 3 and g.y1 - g.y0 == 3, "keeps the goal size")
+            assert(g.x1 < 20, "never behind the sealed wall (unreachable)")
+            for index = 1, M.width * M.height do
+                if M.in_goal(moved, index) then assert(moved.tiles[index] == 1, "goal only on air") end
+            end
+            assert(not M.in_goal(moved, moved.spawn))
+            seen[g.x0 .. "," .. g.y0] = true
+        end
+        count = 0
+        for _ in pairs(seen) do count = count + 1 end
+        assert(M.encode(room) == original, "the saved room is unchanged")
+        local sealed = M.new()
+        for i = 1, M.width * M.height do if i ~= sealed.spawn and i ~= sealed.spawn - M.width then sealed.tiles[i] = 4 end end
+        assert(M.with_random_goal(sealed, math.random) == sealed, "no room for a goal: keep the original")
+    """)
+    assert lua.eval("count") > 20
+
+
+def test_numpad_plus_starts_an_attempt_with_a_random_goal(game):  # noqa: F811
+    game.execute(BIT)
+    game.execute(AGENT.read_text())
+    game.execute(AGENT_MOCKS)
+    export_two_lessons(game)
+    game.execute("""
+        settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+        settings["noita_rl.mode"] = "agent"
+    """)
+    game.execute((EDITOR / "editor.lua").read_text())
+    game.execute("frame = 100; boot(); frame = 101; noita_editor_update()")
+    default_goal_dx = strip_packet(game).goal_dx
+    saved = game.eval('settings["noita_rl.room_lesson_01"]')
+    offsets = set()
+    game.execute("math.randomseed(42)")
+    for i in range(8):  # "1" then numpad +, several times
+        game.execute(f"keys_down = {{[89] = true}}; frame = {200 + 2 * i}; noita_editor_update()")
+        game.execute(f"keys_down = {{[87] = true}}; frame = {201 + 2 * i}; noita_editor_update(); keys_down = {{}}")
+        packet = strip_packet(game)
+        assert packet.room_index == 1 and packet.has_goal and not packet.terminal
+        offsets.add((packet.goal_dx, packet.goal_dy))
+    assert len(offsets) > 3  # the goal moved between attempts
+    assert game.eval('settings["noita_rl.room_lesson_01"]') == saved  # blueprint untouched
+    # The agent is scored against the moved goal: standing in it succeeds.
+    goal = game.eval("EditorModel.goal_rect(" + _upvalue_run("room") + ")")
+    gx, gy = (goal[1] + goal[3]) / 2, goal[4] - 1
+    game.execute(f"px, py = {gx}, {gy}; frame = 300; noita_editor_update()")
+    packet = strip_packet(game)
+    assert packet.terminal and packet.reason == Reason.SUCCESS
+    # Enter (not +) goes back to the room's own goal.
+    game.execute("keys_down = {[88] = true}; frame = 400; noita_editor_update(); keys_down = {}")
+    assert strip_packet(game).goal_dx == pytest.approx(default_goal_dx, abs=1)
+
+
+def _upvalue_run(field):
+    """Lua expression for E.run.<field> (E is a private upvalue of the editor)."""
+    return f"""(function()
+        local i = 1
+        while true do
+            local name, value = debug.getupvalue(noita_editor_update, i)
+            if name == "E" then return value.run.{field} end
+            i = i + 1
+        end
+    end)()"""
+
+
+def test_hidden_position_zeroes_only_the_absolute_position(agent):
+    agent.execute(SAMPLE)
+    packet = parse_packet(packed(agent))
+    shown, hidden = sensor_vector(packet), sensor_vector(packet, hide_position=True)
+    assert shown[0] != 0 and hidden[0] == 0 and hidden[1] == 0
+    assert (shown[2:] == hidden[2:]).all() and shown.shape == hidden.shape
+
+
+def test_agent_sees_its_fly_meter_and_pays_only_for_flying_on_empty(game):  # noqa: F811
+    game.execute(BIT)
+    game.execute(AGENT.read_text())
+    game.execute(AGENT_MOCKS)
+    export_two_lessons(game)
+    game.execute("""
+        settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+        settings["noita_rl.mode"] = "agent"
+    """)
+    game.execute((EDITOR / "editor.lua").read_text())
+    game.execute("frame = 100; boot(); frame = 101; noita_editor_update()")
+    base = strip_packet(game).reward  # the per-frame time cost (plus progress shaping: none here)
+
+    def frame(n, held, fly, in_air):
+        game.execute(f"held_keys = {held}; fly_left = {fly}; airborne = {str(in_air).lower()}; "
+                     f"frame = {n}; noita_editor_pre_update(); noita_editor_update()")
+        return strip_packet(game)
+
+    flying = frame(110, "{[44] = true}", 1.5, True)  # Space with energy left: no penalty
+    assert flying.fly_left == 1.5 and flying.fly_max == 3 and flying.reward == pytest.approx(base)
+    empty = frame(111, "{[44] = true}", 0, True)  # Space on an empty meter, in the air
+    assert empty.fly_left == 0 and empty.reward == pytest.approx(base - 0.002)
+    up = frame(112, "{[26] = true}", 0, True)  # W counts as trying to fly too
+    assert up.reward == pytest.approx(base - 0.002)
+    assert frame(113, "{}", 0, True).reward == pytest.approx(base)  # falling, not pressing: fine
+    assert frame(114, "{[44] = true}", 0, False).reward == pytest.approx(base)  # on the ground: a jump
+
+
+def test_old_checkpoints_grow_to_new_sensors_without_changing_behaviour(tmp_path):
+    torch = pytest.importorskip("torch")
+    sb3 = pytest.importorskip("stable_baselines3")
+    import gymnasium as gym
+
+    from noita_rl.agents import load_agent
+    from noita_rl.envs import make_env
+
+    env = make_env("toy", {"layouts": ["flat"]})
+    small = gym.spaces.Box(-np.inf, np.inf, (env.observation_space.shape[0] - 1,), dtype=np.float32)
+
+    class Old(gym.Env):
+        observation_space, action_space = small, env.action_space
+
+    old = sb3.PPO("MlpPolicy", Old(), n_steps=8, batch_size=4, seed=3)
+    old.num_timesteps = 1234
+    old.save(tmp_path / "old.zip")
+    agent = load_agent(tmp_path / "old.zip", env.observation_space, env.action_space)
+    assert agent.steps_done == 1234
+    obs, _ = env.reset(seed=0)
+    for fly in (0.0, 1.0):
+        grown = obs.copy()
+        grown[-1] = fly
+        new_probs = agent.model.policy.get_distribution(torch.as_tensor(grown[None])).distribution.probs
+        old_probs = old.policy.get_distribution(torch.as_tensor(obs[None, :-1])).distribution.probs
+        assert torch.allclose(new_probs, old_probs)

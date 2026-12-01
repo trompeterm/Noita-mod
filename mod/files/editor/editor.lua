@@ -1,6 +1,8 @@
 dofile_once("mods/noita_rl/files/editor/model.lua")
 dofile_once("mods/noita_rl/files/editor/loadout.lua")
 dofile_once("mods/noita_rl/files/agent/agent.lua")
+-- Courses shared through the repository (courses/*.json), bundled by `noita-rl install-mod`.
+dofile_once("mods/noita_rl/files/shared_courses.lua")
 local M = EditorModel
 local ROOT = "mods/noita_rl/files/editor/"
 -- Rooms saved for courses are mod settings: noita_rl.room_<id> holds the blueprint.
@@ -11,10 +13,37 @@ local COURSE_KEY = "noita_rl.course"
 -- picks the slot that Human mode starts.
 local COURSE_SLOT_PREFIX = "noita_rl.course_slot_"
 local PLAY_COURSE_KEY = "noita_rl.play_course"
+local SHARED_PREFIX = "shared:" -- "Course to play" value for a shared course: shared:<name>
+
+local function shared_courses() return NOITA_RL_SHARED_COURSES or {} end
+
+-- The editor's course slots: 1..9 are your own (mod settings); after them, one per shared course.
+local function slot_count() return M.course_slots + #shared_courses() end
+local function shared_at(slot) return slot > M.course_slots and shared_courses()[slot - M.course_slots] or nil end
+
 local function chosen_slot()
-    local slot = tonumber(ModSettingGet(PLAY_COURSE_KEY))
+    local value = tostring(ModSettingGet(PLAY_COURSE_KEY) or "1")
+    if string.sub(value, 1, #SHARED_PREFIX) == SHARED_PREFIX then
+        for i, course in ipairs(shared_courses()) do
+            if SHARED_PREFIX .. course.name == value then return M.course_slots + i end
+        end
+        return 1
+    end
+    local slot = tonumber(value)
     if slot and slot >= 1 and slot <= M.course_slots then return math.floor(slot) end
     return 1
+end
+
+local function slot_label(slot)
+    local shared = shared_at(slot)
+    return shared and ("Shared: " .. shared.name) or ("Course slot " .. slot)
+end
+
+-- Room ids of a slot (shared or your own).
+local function slot_ids(slot)
+    local shared = shared_at(slot)
+    if shared then return shared.rooms end
+    return M.parse_course(ModSettingGet(COURSE_SLOT_PREFIX .. slot))
 end
 local E = {
     room = M.decode(ModSettingGet("noita_rl.editor_draft")) or M.new(),
@@ -158,6 +187,12 @@ end
 local function start_room()
     local run = E.run
     local room = run.rooms[run.index]
+    if run.random_goal and room.goal then
+        -- RL agent mode, on request: this attempt gets its own goal position.
+        SetRandomSeed(GameGetFrameNum(), E.episode + 7919)
+        room = M.with_random_goal(room, function(n) return Random(1, n) end)
+    end
+    run.room = room -- the room as played this attempt (the saved blueprint is unchanged)
     local ox, oy = M.room_origin(run.index)
     clear_spawned()
     build_room(room, ox, oy)
@@ -209,12 +244,13 @@ local function play()
     start_run({E.room}, {E.room.name}, false)
 end
 
--- Decode every room of a course; returns the rooms, or nil and the reason.
-local function course_rooms(ids)
+-- Decode every room of a course; returns the rooms, or nil and the reason. A shared course
+-- brings its own blueprints, so it plays the same for everyone, whatever their local rooms.
+local function course_rooms(ids, blueprints)
     if #ids == 0 then return nil, "The course is empty: pick a saved room and click Add." end
     local rooms = {}
     for _, id in ipairs(ids) do
-        local room = M.decode(ModSettingGet(ROOM_PREFIX .. id))
+        local room = M.decode(blueprints and blueprints[id] or ModSettingGet(ROOM_PREFIX .. id))
         if not room then return nil, "Course room " .. id .. " is missing. Load it and click Save for courses." end
         local problem = M.problem(room)
         if problem then return nil, "Course room " .. id .. ": " .. problem end
@@ -234,11 +270,17 @@ end
 -- frozen in the editor room and show why (draw_human_error), never the canvas.
 local function start_human()
     local slot = chosen_slot()
-    local ids = M.parse_course(ModSettingGet(COURSE_SLOT_PREFIX .. slot))
-    local rooms, problem = course_rooms(ids)
+    local shared = shared_at(slot)
+    local ids = slot_ids(slot)
+    local rooms, problem = course_rooms(ids, shared and shared.blueprints)
     if not rooms then
-        enter_editor("Can't start course " .. slot .. ": " .. problem ..
-            " Set Mode to Room editor, build the course and click Save course in slot " .. slot .. ".")
+        local wanted = tostring(ModSettingGet(PLAY_COURSE_KEY) or "1")
+        if string.sub(wanted, 1, #SHARED_PREFIX) == SHARED_PREFIX and not shared then
+            problem = "the shared course " .. string.sub(wanted, #SHARED_PREFIX + 1) ..
+                " isn't installed. Run `uv run noita-rl install-mod` and start a new game."
+        end
+        enter_editor("Can't start " .. slot_label(slot) .. ": " .. problem ..
+            (shared and "" or (" Set Mode to Room editor, build the course and click Save course in slot " .. slot .. ".")))
         return
     end
     start_run(rooms, ids, true)
@@ -252,6 +294,11 @@ end
 
 local function save_course_slot()
     if #E.course == 0 then E.message = "The course is empty: nothing to save."; return end
+    if shared_at(E.course_slot) then
+        E.message = "Shared courses come from the repository. Save to slots 1-9, then run " ..
+            "`noita-rl courses export` to share it."
+        return
+    end
     local key = COURSE_SLOT_PREFIX .. E.course_slot
     local replaced = ModSettingGet(key) and " (replaced the previous one)" or ""
     ModSettingSet(key, M.course_text(E.course))
@@ -260,11 +307,26 @@ local function save_course_slot()
 end
 
 local function load_course_slot()
-    local ids = M.parse_course(ModSettingGet(COURSE_SLOT_PREFIX .. E.course_slot))
-    if #ids == 0 then E.message = "Course slot " .. E.course_slot .. " is empty."; return end
-    E.course = ids
-    ModSettingSet(COURSE_KEY, M.course_text(ids))
-    E.message = "Loaded course slot " .. E.course_slot .. " (" .. #ids .. " rooms)."
+    local ids = slot_ids(E.course_slot)
+    if #ids == 0 then E.message = slot_label(E.course_slot) .. " is empty."; return end
+    local shared, kept = shared_at(E.course_slot), {}
+    if shared then
+        -- Bring the shared rooms into your library so you can play, edit and reuse them. A room
+        -- you already have under the same name but with a different layout is left alone.
+        for id, blueprint in pairs(shared.blueprints) do
+            local mine = ModSettingGet(ROOM_PREFIX .. id)
+            if not mine then ModSettingSet(ROOM_PREFIX .. id, blueprint)
+            elseif mine ~= blueprint then table.insert(kept, id) end
+        end
+        table.sort(kept)
+        refresh_library()
+    end
+    E.course = {}
+    for i, id in ipairs(ids) do E.course[i] = id end
+    ModSettingSet(COURSE_KEY, M.course_text(E.course))
+    E.message = "Loaded " .. slot_label(E.course_slot) .. " (" .. #ids .. " rooms)." ..
+        (#kept > 0 and (" Kept your own, different version of: " .. table.concat(kept, ", ") ..
+            ". Rename yours to use the shared one.") or "")
 end
 
 -- Make the room available to courses (and so to Human and RL agent modes).
@@ -284,7 +346,7 @@ end
 -- Score the current room exactly as an agent episode would be scored.
 local function room_result()
     local run = E.run
-    local room = run.rooms[run.index]
+    local room = run.room
     local ox, oy = M.room_origin(run.index)
     local steps = GameGetFrameNum() - E.play_frame
     local objective = M.objectives[room.objective].id
@@ -322,7 +384,7 @@ local function update_run(gui)
     if success == nil then
         local label = run.course and string.format("Course room %d/%d: %s   Attempt %d   ", run.index, #run.rooms,
             run.ids[run.index], run.attempts) or ""
-        text(gui, 6, 20, label .. "Objective: " .. M.objectives[run.rooms[run.index].objective].label ..
+        text(gui, 6, 20, label .. "Objective: " .. M.objectives[run.room.objective].label ..
             "   Time left: " .. detail .. " s")
         if run.note ~= "" then text(gui, 6, 32, run.note) end
         return
@@ -434,13 +496,13 @@ local function draw_course(gui, y)
     end
     if GuiButton(gui, 64, 350, y + 12, "Play course") then play_course() end
     -- Saved courses: Human mode and (later) the RL agent play the slot chosen in Mod settings.
-    local saved = M.parse_course(ModSettingGet(COURSE_SLOT_PREFIX .. E.course_slot))
-    if GuiButton(gui, 66, 6, y + 24, "Course slot " .. E.course_slot) then
-        E.course_slot = E.course_slot % M.course_slots + 1
+    local saved = slot_ids(E.course_slot)
+    if GuiButton(gui, 66, 6, y + 24, slot_label(E.course_slot)) then
+        E.course_slot = E.course_slot % slot_count() + 1
     end
-    if GuiButton(gui, 67, 80, y + 24, "Save course") then save_course_slot() end
-    if GuiButton(gui, 68, 140, y + 24, "Load course") then load_course_slot() end
-    text(gui, 200, y + 24, #saved > 0 and ("Slot holds: " .. table.concat(saved, " > ")) or "Slot is empty")
+    if GuiButton(gui, 67, 130, y + 24, "Save course") then save_course_slot() end
+    if GuiButton(gui, 68, 190, y + 24, "Load course") then load_course_slot() end
+    text(gui, 250, y + 24, #saved > 0 and ("Slot holds: " .. table.concat(saved, " > ")) or "Slot is empty")
 end
 
 local function draw_human_error(gui)
@@ -462,6 +524,12 @@ end
 local function agent_reward(run, room, success)
     local rewards = M.rewards[M.objectives[room.objective].id]
     local reward = rewards.per_step
+    local character = component("CharacterDataComponent")
+    if M.empty_fly_penalty > 0 and character and (NoitaAgent.is_held(E.buttons, "jump")
+        or NoitaAgent.is_held(E.buttons, "up")) and not ComponentGetValue2(character, "is_on_ground")
+        and (tonumber(ComponentGetValue2(character, "mFlyingTimeLeft")) or 1) <= 0.01 then
+        reward = reward - M.empty_fly_penalty -- trying to fly on an empty meter
+    end
     if M.objectives[room.objective].id == "reach_goal" then
         local ox, oy = M.room_origin(run.index)
         local x, y = EntityGetTransform(E.player)
@@ -504,9 +572,10 @@ local function update_agent(gui)
             run.index = command.room
             run.attempts = 0
         end
+        run.random_goal = command.random_goal == true -- kept for automatic restarts too
         start_room()
     end
-    local room = run.rooms[run.index]
+    local room = run.room
     local now = GameGetFrameNum()
     local reward = 0
     if not run.done then
@@ -519,7 +588,7 @@ local function update_agent(gui)
             run.index, run.attempts = run.index % #run.rooms + 1, 0
         end
         start_room()
-        room, run.done = run.rooms[run.index], nil
+        room, run.done = run.room, nil
     end
 
     local ox, oy = M.room_origin(run.index)

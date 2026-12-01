@@ -64,6 +64,6 @@ def load_agent(path: Path, observation_space: gym.Space, action_space: gym.Space
         return agent
     meta = json.loads((path / AGENT_FILE).read_text(encoding="utf-8"))
     agent = make_agent(meta["agent"], observation_space, action_space, meta.get("config"), meta.get("seed", 0))
-    agent.load_weights(path)
     agent.steps_done = meta.get("steps_done", 0)
+    agent.load_weights(path)  # may correct steps_done (SB3 models store their own count)
     return agent

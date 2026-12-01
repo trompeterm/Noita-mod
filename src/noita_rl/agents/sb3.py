@@ -74,8 +74,10 @@ class SB3Agent(Agent):
         self.model.set_env(env)
         self.model.set_logger(configure(str(trainer.output / "sb3"), ["csv"]))
         callback = _trainer_callback(trainer, reset_between_rollouts=self.on_policy and trainer.realtime)
-        self.model.learn(steps, callback=callback, reset_num_timesteps=self.steps_done == 0)
-        self.steps_done = int(self.model.num_timesteps)
+        try:
+            self.model.learn(steps, callback=callback, reset_num_timesteps=self.steps_done == 0)
+        finally:  # also on errors and Ctrl+C, so the saved step count matches the weights
+            self.steps_done = int(self.model.num_timesteps)
 
     def save_weights(self, directory: Path) -> None:
         self.model.save(Path(directory) / MODEL_FILE)
@@ -85,8 +87,29 @@ class SB3Agent(Agent):
 
     def load_zip(self, path: Path) -> None:
         cls = _sb3(self.algorithm)
-        self.model = cls.load(path, env=_SpacesOnly(self.observation_space, self.action_space), device="cpu")
+        try:
+            self.model = cls.load(path, env=_SpacesOnly(self.observation_space, self.action_space), device="cpu")
+        except ValueError as error:
+            if "space" not in str(error).lower():
+                raise
+            self._load_older_observation(cls, path)
         self.steps_done = int(self.model.num_timesteps)
+
+    def _load_older_observation(self, cls, path: Path) -> None:
+        """A checkpoint from before new sensors were added: keep the freshly built model (new
+        observation size) and copy the old weights in, new inputs starting at weight 0."""
+        from noita_rl.agents.base import grow_inputs
+
+        old = cls.load(path, device="cpu")
+        merged, grown = grow_inputs(old.policy.state_dict(), self.model.policy.state_dict())
+        self.model.policy.load_state_dict(merged)
+        self.model.num_timesteps = old.num_timesteps
+        self.model._n_updates = getattr(old, "_n_updates", 0)
+        old_size = old.observation_space.shape[0]
+        new_size = self.observation_space.shape[0]
+        print(f"Checkpoint expects {old_size} sensor values, the env gives {new_size}: kept all trained "
+              f"weights, the {new_size - old_size} new input(s) start at weight 0 ({len(grown)} layers grown; "
+              "optimizer state restarts).", flush=True)
 
 
 def _trainer_callback(trainer, reset_between_rollouts: bool):

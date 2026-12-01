@@ -5,6 +5,8 @@ dofile("data/scripts/lib/mod_settings.lua")
 -- noita_rl.editor_*), which mod_settings_update never touches.
 local mod_id = "noita_rl"
 local COURSE_SLOTS = 9 -- keep in sync with EditorModel.course_slots
+-- Courses shared through the repository, bundled by `noita-rl install-mod`.
+pcall(dofile, "mods/noita_rl/files/shared_courses.lua")
 
 -- The saved course in a slot, as a list of room ids (empty if nothing is saved).
 local function course_ids(slot)
@@ -30,20 +32,48 @@ local function course_label(slot)
 	return text
 end
 
--- Click: next saved course. Right-click: previous. Empty slots are skipped unless all are empty.
+local function shared_label(course)
+	local text = table.concat(course.rooms, " > ")
+	if #text > 48 then text = string.sub(text, 1, 45) .. "..." end
+	return #course.rooms .. " rooms: " .. text
+end
+
+-- Every course you can pick: your saved slots, then the shared courses. {value, label}
+local function course_choices()
+	local choices = {}
+	for slot = 1, COURSE_SLOTS do
+		if #course_ids(slot) > 0 then
+			table.insert(choices, {tostring(slot), "slot " .. slot .. "  (" .. course_label(slot) .. ")"})
+		end
+	end
+	for _, course in ipairs(NOITA_RL_SHARED_COURSES or {}) do
+		table.insert(choices, {"shared:" .. course.name, "shared " .. course.name .. "  (" .. shared_label(course) .. ")"})
+	end
+	return choices
+end
+
+-- Click: next course. Right-click: previous.
 local function course_ui(mod_id, gui, in_main_menu, im_id, setting)
 	local key = mod_setting_get_id(mod_id, setting)
-	local slot = tonumber(ModSettingGetNextValue(key)) or 1
-	local clicked, right_clicked = GuiButton(gui, im_id, mod_setting_group_x_offset, 0,
-		setting.ui_name .. ": " .. slot .. "  (" .. course_label(slot) .. ")")
-	if clicked or right_clicked then
+	local value = tostring(ModSettingGetNextValue(key) or "1")
+	local choices = course_choices()
+	local current = nil
+	for i, choice in ipairs(choices) do
+		if choice[1] == value then current = i end
+	end
+	local label
+	if current then
+		label = choices[current][2]
+	elseif string.sub(value, 1, 7) == "shared:" then
+		label = string.sub(value, 8) .. "  (shared course not installed: run noita-rl install-mod)"
+	else
+		label = "slot " .. value .. "  (" .. course_label(tonumber(value) or 1) .. ")"
+	end
+	local clicked, right_clicked = GuiButton(gui, im_id, mod_setting_group_x_offset, 0, setting.ui_name .. ": " .. label)
+	if (clicked or right_clicked) and #choices > 0 then
 		local step = clicked and 1 or -1
-		local next_slot = slot
-		for _ = 1, COURSE_SLOTS do
-			next_slot = (next_slot - 1 + step) % COURSE_SLOTS + 1
-			if #course_ids(next_slot) > 0 then break end
-		end
-		ModSettingSetNextValue(key, tostring(next_slot), false)
+		local next_index = current and ((current - 1 + step) % #choices + 1) or 1
+		ModSettingSetNextValue(key, choices[next_index][1], false)
 	end
 	mod_setting_tooltip(mod_id, gui, in_main_menu, setting)
 end
@@ -63,7 +93,7 @@ mod_settings = {
 	{
 		id = "play_course",
 		ui_name = "Course to play",
-		ui_description = "Saved course for Human and RL agent modes.\n"
+		ui_description = "Saved or shared course for Human and RL agent modes.\n"
 			.. "Click for the next saved course, right-click for the previous one.",
 		value_default = "1",
 		ui_fn = course_ui,

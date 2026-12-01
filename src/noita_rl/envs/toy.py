@@ -6,6 +6,10 @@ exact sensor_vector the real env returns), the same actions (MOVEMENT_ACTIONS), 
 reward terms and the same episode endings. That makes "does my algorithm learn at all?"
 a matter of seconds and lets it run in tests, with Noita as the final check.
 
+Options mirror the live env: room_order ("course" or "random"), random_goals (a new goal
+position every attempt, so memorizing "the goal is over there" stops working) and
+hide_position (zero the absolute position in observations).
+
 Rooms (pick with layouts=[...], or reset(options={"room": N}) like the real course):
     flat  walk right to the goal
     step  a 2-tile block to jump over
@@ -40,7 +44,7 @@ DT = 1 / 60
 RUN_SPEED, JUMP_SPEED, GRAVITY, MAX_FALL = 80.0, 170.0, 600.0, 300.0
 LEVITATE_ACCEL, LEVITATE_SPEED, FLIGHT_SECONDS = 900.0, 90.0, 3.0
 # Same reward terms as the mod's reach-goal rooms (model.lua rewards + progress shaping).
-PER_FRAME, GOAL_BONUS, PROGRESS_PER_PIXEL = -0.001, 5.0, 0.01
+PER_FRAME, GOAL_BONUS, PROGRESS_PER_PIXEL, EMPTY_FLY = -0.001, 5.0, 0.01, 0.002
 
 
 def _base() -> np.ndarray:
@@ -72,7 +76,8 @@ class ToyCourseEnv(gym.Env):
     realtime = False
 
     def __init__(self, layouts: Sequence[str] = ("flat", "step", "gap", "wall"), room: int = 1,
-                 action_repeat: int = 4, time_limit_s: float = 30.0, random_rooms: bool = False) -> None:
+                 action_repeat: int = 4, time_limit_s: float = 30.0, room_order: str = "course",
+                 random_goals: bool = False, hide_position: bool = False) -> None:
         super().__init__()
         if not layouts:
             raise ValueError("ToyCourseEnv needs at least one layout")
@@ -83,7 +88,12 @@ class ToyCourseEnv(gym.Env):
         self.room = room
         self.action_repeat = int(action_repeat)
         self.max_frames = int(time_limit_s * 60)
-        self.random_rooms = random_rooms
+        if room_order not in ("course", "random"):
+            raise ValueError('room_order must be "course" or "random"')
+        self.room_order = room_order
+        self.random_goals = bool(random_goals)
+        self.hide_position = bool(hide_position)
+        self.goal_cells = GOAL_CELLS
         self.action_buttons = tuple(frozenset(b) for b in MOVEMENT_ACTIONS)
         self.action_space = gym.spaces.Discrete(len(self.action_buttons))
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(SENSOR_VECTOR_SIZE,), dtype=np.float32)
@@ -144,8 +154,31 @@ class ToyCourseEnv(gym.Env):
 
     # ----- task -------------------------------------------------------------------------
 
-    def _goal(self) -> tuple[float, float, float, float]:
+    def _random_goal(self) -> tuple[int, int, int, int]:
+        """Same rules as EditorModel.with_random_goal in the mod: same size as the default
+        goal, only air, touching a cell reachable from the spawn, at least 4 cells away."""
         x0, y0, x1, y1 = GOAL_CELLS
+        w, h = x1 - x0, y1 - y0
+        sx, sy = int(SPAWN[0] // CELL), int(SPAWN[1] // CELL)
+        open_ = ~self.solid
+        open_[18:, :] = False  # never inside the floor line (a pit there would be a death trap)
+        reach, stack = np.zeros_like(open_), [(sy, sx)]
+        while stack:
+            y, x = stack.pop()
+            if 0 <= y < ROWS and 0 <= x < COLS and open_[y, x] and not reach[y, x]:
+                reach[y, x] = True
+                stack += [(y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)]
+        candidates = []
+        for gy in range(ROWS - h):
+            for gx in range(COLS - w):
+                block = (slice(gy, gy + h + 1), slice(gx, gx + w + 1))
+                far = max(max(gx - sx, 0, sx - (gx + w)), max(gy - sy, 0, sy - (gy + h))) >= 4
+                if open_[block].all() and reach[block].any() and far:
+                    candidates.append((gx, gy, gx + w, gy + h))
+        return candidates[int(self.np_random.integers(len(candidates)))] if candidates else GOAL_CELLS
+
+    def _goal(self) -> tuple[float, float, float, float]:
+        x0, y0, x1, y1 = self.goal_cells
         return x0 * CELL, y0 * CELL, (x1 + 1) * CELL, (y1 + 1) * CELL
 
     def _in_goal(self) -> bool:
@@ -169,7 +202,7 @@ class ToyCourseEnv(gym.Env):
             reward=reward, episode_return=self.episode_return, x=self.x, y=self.y, vx=self.vx, vy=self.vy,
             hp=4.0, max_hp=4.0, gold=0, on_ground=self.on_ground, has_goal=True, in_goal=self._in_goal(),
             overlay=False, buttons=frozenset(self.buttons), aim_x=self.aim_x, aim_y=0.0,
-            mana=0, mana_max=0, goal_dx=gdx, goal_dy=gdy, goal_dist=math.hypot(gdx, gdy),
+            mana=0, mana_max=0, fly_left=max(self.flight, 0.0), fly_max=FLIGHT_SECONDS, goal_dx=gdx, goal_dy=gdy, goal_dist=math.hypot(gdx, gdy),
             enemies_alive=0, gold_left=0, rays=rays, liquid_rays=list(rays),
         )
 
@@ -190,7 +223,7 @@ class ToyCourseEnv(gym.Env):
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
         room = (options or {}).get("room")
-        if room is None and self.random_rooms:
+        if room is None and self.room_order == "random":
             room = int(self.np_random.integers(1, len(self.rooms) + 1))
         if room is not None:
             if not 1 <= room <= len(self.rooms):
@@ -199,6 +232,7 @@ class ToyCourseEnv(gym.Env):
                 self.attempts = 0
             self.room = room
         self.solid = self.rooms[self.room - 1]
+        self.goal_cells = self._random_goal() if self.random_goals else GOAL_CELLS
         self.x, self.y = SPAWN
         self.vx = self.vy = 0.0
         self.on_ground, self.flight, self.aim_x = True, FLIGHT_SECONDS, 1.0
@@ -209,7 +243,7 @@ class ToyCourseEnv(gym.Env):
         self.attempts += 1
         self._done = False
         packet = self._packet(0.0, False, Reason.NONE)
-        return sensor_vector(packet), self._info(packet)
+        return sensor_vector(packet, self.hide_position), self._info(packet)
 
     def step(self, action):
         if self._done:
@@ -226,6 +260,8 @@ class ToyCourseEnv(gym.Env):
             frames += 1
             distance = self._goal_distance()
             frame_reward = PER_FRAME + PROGRESS_PER_PIXEL * (self.last_distance - distance)
+            if "jump" in self.buttons and not self.on_ground and self.flight <= 0:
+                frame_reward -= EMPTY_FLY  # trying to fly on an empty meter (as in the mod)
             self.last_distance = distance
             if self._in_goal():
                 reason, frame_reward = Reason.SUCCESS, frame_reward + GOAL_BONUS
@@ -247,4 +283,4 @@ class ToyCourseEnv(gym.Env):
                     self.completed_courses += 1
                 self.room = self.room % len(self.rooms) + 1
                 self.attempts = 0
-        return sensor_vector(packet), float(reward), terminal and not truncated, truncated, self._info(packet, frames)
+        return sensor_vector(packet, self.hide_position), float(reward), terminal and not truncated, truncated, self._info(packet, frames)

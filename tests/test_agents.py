@@ -170,3 +170,36 @@ def test_toy_env_matches_the_live_env_interface():
     obs, info = toy.reset(options={"room": 3})
     assert info["room"] == 3 and info["room_count"] == 4 and obs.dtype == np.float32
     assert set(info) >= {"room", "reason", "is_success", "steps", "episode_return", "course_complete"}
+
+
+def test_toy_random_goals_random_order_and_hidden_position():
+    env = make_env("toy", {"random_goals": True, "room_order": "random", "hide_position": True})
+    goals, rooms = set(), set()
+    obs, info = env.reset(seed=0)
+    for _ in range(40):
+        goals.add(env.unwrapped.goal_cells)
+        rooms.add(info["room"])
+        x0, y0, x1, y1 = env.unwrapped.goal_cells
+        assert not env.unwrapped.solid[y0 : y1 + 1, x0 : x1 + 1].any()  # goal only covers air
+        assert obs[0] == 0 and obs[1] == 0
+        obs, info = env.reset()
+    assert len(goals) > 20 and rooms == {1, 2, 3, 4}
+
+
+def test_toy_charges_for_flying_on_an_empty_meter():
+    import copy
+
+    env = make_env("toy", {"layouts": ["flat"], "time_limit_s": 20})
+    env.reset(seed=0)
+    jump, nothing = 3, 0
+    obs = None
+    for _ in range(80):  # hold jump: rise, levitate until the meter is empty
+        obs, *_ = env.step(jump)
+        if obs[-1] == 0 and not env.unwrapped.on_ground:
+            break
+    assert obs[-1] == 0  # the meter is in the observation and runs out
+    # From the same mid-air, empty-meter state: pressing jump does nothing but costs extra.
+    pressing, idle = copy.deepcopy(env), copy.deepcopy(env)
+    _, r_press, *_ = pressing.step(jump)
+    _, r_idle, *_ = idle.step(nothing)
+    assert r_press == pytest.approx(r_idle - 4 * 0.002)  # 4 frames per step

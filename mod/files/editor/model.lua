@@ -174,8 +174,60 @@ function M.goal_distance(room, ox, oy, x, y)
     return math.sqrt(dx * dx + dy * dy)
 end
 
+-- Random goals (RL agent mode): the agent can't memorize "the goal is over there" for a room,
+-- so it has to follow its goal sensor. The new goal keeps the room's goal size, covers only
+-- air, touches a cell reachable from the spawn through air, and is at least
+-- M.random_goal_min_cells away from the spawn. random(n) returns an integer in 1..n.
+M.random_goal_min_cells = 4
+
+function M.with_random_goal(room, random)
+    local g = room.goal
+    if not g then return room end
+    local reach, stack = {}, {room.spawn}
+    while #stack > 0 do
+        local index = table.remove(stack)
+        if not reach[index] and room.tiles[index] == 1 then
+            reach[index] = true
+            local x, y = M.cell_xy(index)
+            if x > 0 then table.insert(stack, index - 1) end
+            if x < M.width - 1 then table.insert(stack, index + 1) end
+            if y > 0 then table.insert(stack, index - M.width) end
+            if y < M.height - 1 then table.insert(stack, index + M.width) end
+        end
+    end
+    local sx, sy = M.cell_xy(room.spawn)
+    local w, h = g.x1 - g.x0, g.y1 - g.y0
+    local candidates = {}
+    for y0 = 0, M.height - 1 - h do
+        for x0 = 0, M.width - 1 - w do
+            local ok, reachable = true, false
+            for y = y0, y0 + h do
+                for x = x0, x0 + w do
+                    local index = y * M.width + x + 1
+                    if room.tiles[index] ~= 1 then ok = false end
+                    if reach[index] then reachable = true end
+                end
+            end
+            local dx = math.max(x0 - sx, 0, sx - (x0 + w))
+            local dy = math.max(y0 - sy, 0, sy - (y0 + h))
+            if ok and reachable and math.max(dx, dy) >= M.random_goal_min_cells then
+                table.insert(candidates, {x0 = x0, y0 = y0, x1 = x0 + w, y1 = y0 + h})
+            end
+        end
+    end
+    if #candidates == 0 then return room end
+    local copy = {}
+    for key, value in pairs(room) do copy[key] = value end
+    copy.goal = candidates[random(#candidates)]
+    return copy
+end
+
 -- Agent-only progress shaping, in reward per pixel, for reach-goal rooms.
 M.goal_progress_scale = 0.01
+
+-- Agent-only penalty per frame for holding jump or up in mid-air with no levitation energy
+-- left: those inputs do nothing. Flying with energy left costs nothing extra. 0 disables it.
+M.empty_fly_penalty = 0.002
 
 function M.outside(ox, oy, x, y)
     return x < ox - 32 or x > ox + M.width * M.cell + 32 or y < oy - 32 or y > oy + M.height * M.cell + 32

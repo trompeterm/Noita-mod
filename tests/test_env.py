@@ -49,7 +49,7 @@ def test_reset_waits_for_command_ack_and_requested_room(env):
          packet(frame=102, episode=3, cmd_seq=0),  # wrong room
          packet(frame=103, episode=3, cmd_seq=0, room_index=2))
     obs, info = env.reset(seed=42, options={"room": 2})
-    env._input.send_agent_command.assert_called_once_with(2)
+    env._input.send_agent_command.assert_called_once_with(2, random_goal=False)
     assert env.observation_space.contains(obs)
     assert obs.dtype == np.float32
     assert info["room"] == 2 and info["episode_id"] == 3
@@ -117,7 +117,7 @@ def test_default_reset_returns_to_training_room(env):
          packet(frame=205, episode=4, cmd_seq=2))
     _, info = env.reset()
     assert info["room"] == 1
-    env._input.send_agent_command.assert_called_with(1)
+    env._input.send_agent_command.assert_called_with(1, random_goal=False)
 
 
 def reset_to_target(env, *, game_room=None):
@@ -202,3 +202,26 @@ def test_connect_attaches_without_launching(monkeypatch):
     env.close()
     controller.terminate.assert_not_called()
     keys.release_all.assert_called()
+
+
+def test_random_room_order_and_random_goals_are_requested_from_the_mod(monkeypatch):
+    env = NoitaRLEnv(settings=Settings(step_timeout_s=0.05, frame_wait_s=0.001),
+                     room_order="random", random_goals=True, hide_position=True)
+    env._input = Mock()
+    monkeypatch.setattr(env, "_connect", Mock())
+    sent = []
+    env._input.send_agent_command.side_effect = lambda room, random_goal: sent.append((room, random_goal))
+    for i in range(12):
+        before = packet(frame=10 * i, episode=2 * i, cmd_seq=i, room_count=3)
+        # First the packet before the command, then the new episode in the room that was asked for.
+        env._read_packet = Mock(side_effect=lambda before=before, i=i: (
+            before if len(sent) == i else
+            packet(frame=10 * i + 5, episode=2 * i + 1, cmd_seq=i + 1, room_count=3,
+                   room_index=sent[-1][0], x=100)))
+        obs, info = env.reset(seed=0 if i == 0 else None)
+        assert sent[-1][1] is True  # every reset asks the mod for a random goal
+        assert info["room"] == sent[-1][0]
+        assert obs[0] == 0 and obs[1] == 0  # absolute position hidden
+    assert {room for room, _ in sent} == {1, 2, 3}  # random order covers the whole course
+    with pytest.raises(ValueError, match="room_order"):
+        NoitaRLEnv(room_order="shuffled")

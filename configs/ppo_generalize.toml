@@ -1,0 +1,13 @@
+# PPO that has to follow its goal sensor instead of memorizing where each room's goal is:
+# rooms come in random order, the goal moves every attempt, and the absolute position is hidden.
+agent = "ppo"
+env = "noita"
+steps = 100000
+seed = 0
+checkpoint_every = 5000
+
+[env_params]
+action_repeat = 4
+room_order = "random"   # or "course": advance on success, retry on failure
+random_goals = true     # a new reachable goal position every attempt (reach-goal rooms)
+hide_position = true    # zero the x, y position so "walk to x = 230" can't work

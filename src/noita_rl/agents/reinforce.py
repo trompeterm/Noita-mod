@@ -122,7 +122,12 @@ class ReinforceAgent(Agent):
                          "optimizer": self.optimizer.state_dict()}, Path(directory) / WEIGHTS_FILE)
 
     def load_weights(self, directory: Path):
+        from noita_rl.agents.base import grow_inputs
+
         state = self.torch.load(Path(directory) / WEIGHTS_FILE, weights_only=True)
-        self.policy.load_state_dict(state["policy"])
-        self.value.load_state_dict(state["value"])
-        self.optimizer.load_state_dict(state["optimizer"])
+        policy, grown = grow_inputs(state["policy"], self.policy.state_dict())
+        value, grown_value = grow_inputs(state["value"], self.value.state_dict())
+        self.policy.load_state_dict(policy)
+        self.value.load_state_dict(value)
+        if not (grown or grown_value):  # Adam's saved moments only fit unchanged layers
+            self.optimizer.load_state_dict(state["optimizer"])

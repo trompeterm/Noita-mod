@@ -125,3 +125,28 @@ def test_any_agent_on_the_toy_env_from_the_command_line(tmp_path):
     config = json.loads((tmp_path / "toy" / "config.json").read_text())
     assert config["agent"] == "reinforce" and config["env_params"] == {"layouts": ["flat"]}
     assert not FakeCourse.instances  # the game was never touched
+
+
+def test_a_crash_mid_run_saves_the_real_step_count_and_resume_continues_it(tmp_path, monkeypatch):
+    """Regression: a run stopped by an error (e.g. the laptop slept and telemetry timed out)
+    saved "steps_done": 0, so resuming restarted the step count from zero."""
+    calls = {"n": 0}
+    original = FakeCourse.step
+
+    def flaky(self, action):
+        calls["n"] += 1
+        if calls["n"] == 13:
+            raise TimeoutError("No matching course telemetry arrived")
+        return original(self, action)
+
+    monkeypatch.setattr(FakeCourse, "step", flaky)
+    output = tmp_path / "crashed"
+    with pytest.raises(TimeoutError):
+        train.run(arguments(output))
+    saved = json.loads((output / "latest" / "agent.json").read_text())["steps_done"]
+    assert saved == sb3.PPO.load(output / "latest" / "model.zip").num_timesteps > 0
+
+    monkeypatch.setattr(FakeCourse, "step", original)
+    assert train.run(arguments(tmp_path / "resumed", "--resume", str(output))) == 0
+    resumed = json.loads((tmp_path / "resumed" / "latest" / "agent.json").read_text())["steps_done"]
+    assert resumed >= saved + 16

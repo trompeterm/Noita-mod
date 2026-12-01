@@ -344,7 +344,7 @@ def write_mod_settings(path: Path, settings: dict) -> None:
         if v is None:
             return 0, b""
         if isinstance(v, bool):
-            return 1, bytes([v])
+            return 1, struct.pack(">I", int(v))
         if isinstance(v, (int, float)):
             return 2, struct.pack(">d", v)
         data = v.encode("utf-8")
@@ -489,7 +489,7 @@ def test_human_mode_plays_the_chosen_course_and_loops(game):
 def test_human_mode_explains_an_empty_course(game):
     game.execute('settings["noita_rl.mode"] = "human"; settings["noita_rl.play_course"] = "7"; boot()')
     message = editor_message(game)
-    assert "Can't start course 7" in message and "empty" in message
+    assert "Can't start Course slot 7" in message and "empty" in message
 
 
 def test_mod_settings_course_picker_skips_empty_slots(lua):
@@ -524,7 +524,7 @@ def test_mod_settings_course_picker_skips_empty_slots(lua):
     assert lua.eval('next_values["noita_rl.play_course"]') == "6"
     lua.execute('mod_settings[2].ui_fn("noita_rl", 1, true, 1, mod_settings[2])')
     label = lua.eval("labels[#labels]")
-    assert label.startswith("Course to play: 6  (1 rooms: lesson_09") and "1 missing" in label
+    assert label.startswith("Course to play: slot 6  (1 rooms: lesson_09") and "1 missing" in label
     lua.execute('clicks = {"right"}; mod_settings[2].ui_fn("noita_rl", 1, true, 1, mod_settings[2])')
     assert lua.eval('next_values["noita_rl.play_course"]') == "3"
     modes = [lua.eval(f"mod_settings[1].values[{i}][1]") for i in (1, 2, 3)]

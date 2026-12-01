@@ -43,12 +43,13 @@ def is_realtime(env: gym.Env) -> bool:
 
 
 @register_env("noita")
-def _noita(action_repeat: int = 4, room: int = 1) -> gym.Env:
+def _noita(action_repeat: int = 4, room: int = 1, **options) -> gym.Env:
+    """options: room_order ("course" | "random"), random_goals, hide_position."""
     # Looked up at call time so tests can substitute noita_rl.env.NoitaRLEnv.
     from noita_rl import env as env_module
     from noita_rl.settings import Settings
 
-    return env_module.NoitaRLEnv(settings=Settings(action_repeat=action_repeat), room=room)
+    return env_module.NoitaRLEnv(settings=Settings(action_repeat=action_repeat), room=room, **options)
 
 
 @register_env("toy")

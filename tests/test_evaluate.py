@@ -69,3 +69,27 @@ def test_evaluate_real_checkpoint_without_learning(tmp_path, monkeypatch, fail):
         assert float(rows[0]["return"]) == -1
     assert course.closed
     assert hashlib.sha256(checkpoint.read_bytes()).digest() == before
+
+
+@pytest.mark.parametrize(("flags", "explore"), [([], True), (["--deterministic"], False)])
+def test_evaluate_samples_like_training_unless_deterministic(tmp_path, monkeypatch, flags, explore):
+    """Regression: evaluating with the single most likely action by default made a policy that
+    trained fine (but still relied on randomness) walk into a wall forever."""
+    import noita_rl.agents as agents_module
+
+    seen = []
+
+    class Recorder:
+        name = "recorder"
+
+        def act(self, obs, explore=True):
+            seen.append(explore)
+            return 0
+
+    checkpoint = tmp_path / "policy.zip"
+    checkpoint.write_bytes(b"")
+    monkeypatch.setattr(env_module, "NoitaRLEnv", lambda **kwargs: Course())
+    monkeypatch.setattr(agents_module, "load_agent", lambda *args: Recorder())
+    args = build_parser().parse_args(["evaluate", str(checkpoint), "--episodes", "2", *flags])
+    assert run(args) == 0
+    assert seen and all(value is explore for value in seen)

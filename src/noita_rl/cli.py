@@ -8,7 +8,21 @@ from pathlib import Path
 from noita_rl.settings import Settings
 
 
+def courses_dir(source: Path) -> Path:
+    """The repository's shared courses: courses/ next to the mod folder."""
+    return Path(source).resolve().parent / "courses"
+
+
+def bundled_courses(source: Path) -> str:
+    """files/shared_courses.lua as install-mod writes it (raises ValueError on a bad course)."""
+    from noita_rl.courses import load_courses, render_lua
+
+    return render_lua(load_courses(courses_dir(source)))
+
+
 def cmd_install_mod(args: argparse.Namespace) -> int:
+    from noita_rl.courses import SHARED_LUA
+
     settings = Settings()
     source = Path(args.source) if args.source else settings.mod_source
     dest = Path(args.dest) if args.dest else settings.mod_install
@@ -16,23 +30,40 @@ def cmd_install_mod(args: argparse.Namespace) -> int:
         print("Noita is running. Close it first: Noita only loads mod files at startup, and")
         print("replacing them while it runs can leave the old version active. (--force skips this check.)")
         return 1
+    try:
+        shared = bundled_courses(source)
+    except (OSError, ValueError, KeyError) as error:
+        print(f"Not installed: a shared course is invalid: {error}")
+        return 1
     if dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(source, dest)
-    print(f"Installed {source} -> {dest}")
+    (dest / SHARED_LUA).write_bytes(shared.encode("utf-8"))  # exact bytes: no CRLF translation
+    count = shared.count("{name = ")
+    print(f"Installed {source} -> {dest} ({count} shared course{'s' if count != 1 else ''})")
     return 0
 
 
 def stale_mod_files(source: Path, dest: Path) -> list[str]:
     """Files in the repo's mod folder that are missing or different in the installed copy."""
-    import filecmp
+    from noita_rl.courses import SHARED_LUA
 
     stale = []
     for path in sorted(source.rglob("*")):
         if path.is_file():
             relative = path.relative_to(source)
             installed = dest / relative
-            if not installed.is_file() or not filecmp.cmp(path, installed, shallow=False):
+            if relative == SHARED_LUA:  # generated at install time from courses/
+                try:
+                    expected = bundled_courses(source).encode("utf-8")
+                except (OSError, ValueError, KeyError):
+                    expected = None
+                if not installed.is_file() or installed.read_bytes() != expected:
+                    stale.append(relative.as_posix())
+                continue
+            # Compare contents directly: filecmp caches by (size, mtime), which can return a
+            # stale answer when a same-sized file is replaced within the same timestamp.
+            if not installed.is_file() or installed.read_bytes() != path.read_bytes():
                 stale.append(relative.as_posix())
     return stale
 
@@ -237,6 +268,66 @@ def cmd_configure_noita(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_courses_export(args: argparse.Namespace) -> int:
+    from noita_rl.courses import course_document, local_blueprints, local_courses, write_course
+    from noita_rl.modsettings import default_mod_settings_path, read_mod_settings
+
+    path = Path(args.settings) if args.settings else default_mod_settings_path()
+    try:
+        settings = read_mod_settings(path)
+    except (OSError, ValueError) as error:
+        print(f"Could not read Noita's mod settings at {path}: {error}")
+        return 1
+    slots = local_courses(settings)
+    if args.slot not in slots:
+        print(f"Course slot {args.slot} is empty. Saved slots: {', '.join(map(str, slots)) or 'none'}.")
+        print("If you just saved it, give Noita a moment (or close it) and try again.")
+        return 1
+    directory = Path(args.dir) if args.dir else courses_dir(Settings().mod_source)
+    target = directory / f"{args.name}.json"
+    if target.exists() and not args.overwrite:
+        print(f"{target} already exists. Use --overwrite to replace it, or pick another --name.")
+        return 1
+    try:
+        document = course_document(args.name, slots[args.slot], local_blueprints(settings), args.description)
+    except ValueError as error:
+        print(f"Not exported: {error}")
+        return 1
+    written = write_course(directory, document)
+    print(f"Wrote {written} ({len(document['rooms'])} rooms: {' > '.join(document['rooms'])}).")
+    print("Commit it, then everyone runs `uv run noita-rl install-mod` to get it in Noita.")
+    return 0
+
+
+def cmd_courses_list(args: argparse.Namespace) -> int:
+    from noita_rl.courses import load_course, local_courses
+    from noita_rl.modsettings import default_mod_settings_path, read_mod_settings
+
+    directory = Path(args.dir) if args.dir else courses_dir(Settings().mod_source)
+    print(f"Shared courses in {directory}:")
+    files = sorted(directory.glob("*.json")) if directory.is_dir() else []
+    for file in files:
+        try:
+            course = load_course(file)
+            print(f"  {course['name']:<20} {len(course['rooms'])} rooms: {' > '.join(course['rooms'])}"
+                  + (f"  ({course['description']})" if course["description"] else ""))
+        except (OSError, ValueError, KeyError) as error:
+            print(f"  {file.name:<20} INVALID: {error}")
+    if not files:
+        print("  none yet: `noita-rl courses export --slot N --name my_course`")
+    path = Path(args.settings) if args.settings else default_mod_settings_path()
+    try:
+        slots = local_courses(read_mod_settings(path))
+    except (OSError, ValueError):
+        slots = {}
+    print("Your saved course slots in Noita:")
+    for slot, rooms in slots.items():
+        print(f"  slot {slot}: {len(rooms)} rooms: {' > '.join(rooms)}")
+    if not slots:
+        print("  none")
+    return 0
+
+
 def cmd_agents(args: argparse.Namespace) -> int:
     from noita_rl.agents import agent_class, available_agents
     from noita_rl.envs import available_envs
@@ -283,6 +374,21 @@ def build_parser() -> argparse.ArgumentParser:
     configure.add_argument("--config", help="Path to Noita's config.xml (default: save_shared in LocalLow)")
     configure.add_argument("--undo", action="store_true", help="Restore the backup made the first time")
     configure.set_defaults(func=cmd_configure_noita)
+
+    courses = sub.add_parser("courses", help="Share courses through the repository (courses/*.json)")
+    courses_sub = courses.add_subparsers(dest="courses_command", required=True)
+    export = courses_sub.add_parser("export", help="Write a saved course slot to courses/<name>.json")
+    export.add_argument("--slot", type=int, required=True, help="Course slot (1-9) from the editor")
+    export.add_argument("--name", required=True, help="Course name: a-z, 0-9, _ (the file name)")
+    export.add_argument("--description", default="", help="One line about what the course teaches")
+    export.add_argument("--overwrite", action="store_true", help="Replace an existing course file")
+    export.add_argument("--settings", help="Path to mod_settings.bin (default: save00 in LocalLow)")
+    export.add_argument("--dir", help="Courses folder (default: courses/ in the repository)")
+    export.set_defaults(func=cmd_courses_export)
+    listing = courses_sub.add_parser("list", help="Show shared courses and your saved course slots")
+    listing.add_argument("--settings", help="Path to mod_settings.bin (default: save00 in LocalLow)")
+    listing.add_argument("--dir", help="Courses folder (default: courses/ in the repository)")
+    listing.set_defaults(func=cmd_courses_list)
 
     smoke = sub.add_parser("smoke-test", help="Reset and step a running RL-agent course")
     smoke.add_argument("--room", type=int, default=1, help="1-based course room (default: 1)")

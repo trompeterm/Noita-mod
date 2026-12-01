@@ -5,7 +5,7 @@ Layout (worked out from real files; little-endian header, big-endian body):
     unless both sizes are equal.
     body: u64 count, then per entry:
         u32 name_len, name, u32 current_type, u32 next_type, current value, next value
-    value types: 0 none (no bytes), 1 bool (1 byte), 2 number (f64), 3 string (u32 len + bytes)
+    value types: 0 none (no bytes), 1 bool (u32, 0 or 1), 2 number (f64), 3 string (u32 len + bytes)
 """
 
 from __future__ import annotations
@@ -87,8 +87,8 @@ def parse_mod_settings(raw: bytes) -> dict[str, Value]:
     def value(kind: int) -> Value:
         if kind == 0:
             return None
-        if kind == 1:
-            return take(1) != b"\0"
+        if kind == 1:  # 4 bytes, not 1: files with a bool setting (agent_overlay) prove it
+            return struct.unpack(">I", take(4))[0] != 0
         if kind == 2:
             return struct.unpack(">d", take(8))[0]
         if kind == 3:

@@ -46,10 +46,21 @@ class NoitaRLEnv(gym.Env):
         settings: Settings | None = None,
         auto_launch: bool = False,
         action_buttons: Sequence[Sequence[str]] = MOVEMENT_ACTIONS,
+        room_order: str = "course",
+        random_goals: bool = False,
+        hide_position: bool = False,
     ) -> None:
+        """room_order: "course" (advance on success, retry on failure) or "random" (any room,
+        uniformly, each reset). random_goals: the mod moves the goal to a random reachable spot
+        every attempt. hide_position: zero the absolute position in observations."""
         super().__init__()
         self.settings = settings or Settings()
         self._validate_room(room)
+        if room_order not in ("course", "random"):
+            raise ValueError('room_order must be "course" or "random"')
+        self.room_order = room_order
+        self.random_goals = bool(random_goals)
+        self.hide_position = bool(hide_position)
         if self.settings.action_repeat < 1:
             raise ValueError("action_repeat must be at least one game frame")
         if self.settings.step_timeout_s <= 0 or self.settings.frame_wait_s <= 0:
@@ -137,15 +148,19 @@ class NoitaRLEnv(gym.Env):
 
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
         super().reset(seed=seed)
-        room = (options or {}).get("room", self.room)
-        self._validate_room(room)
+        room = (options or {}).get("room")
+        if room is not None:
+            self._validate_room(room)
         self._needs_reset = True
         try:
             self._connect()
             before = self._wait_packet(lambda p: True, time.monotonic() + self.settings.step_timeout_s)
+            if room is None:
+                room = (int(self.np_random.integers(1, before.room_count + 1))
+                        if self.room_order == "random" else self.room)
             if room > before.room_count:
                 raise ValueError(f"Course has {before.room_count} rooms; requested room {room}")
-            self._input.send_agent_command(int(room))
+            self._input.send_agent_command(int(room), random_goal=self.random_goals)
             packet = self._wait_packet(
                 lambda p: p.cmd_seq == (before.cmd_seq + 1) % 256
                 and p.episode != before.episode and p.room_index == room and not p.terminal,
@@ -154,7 +169,7 @@ class NoitaRLEnv(gym.Env):
             self._packet = packet
             self.room = room
             self._needs_reset = False
-            return sensor_vector(packet), self._info(packet)
+            return sensor_vector(packet, self.hide_position), self._info(packet)
         except Exception:
             if self._input is not None:
                 self._input.release_all()
@@ -197,7 +212,7 @@ class NoitaRLEnv(gym.Env):
             else:
                 self.room = packet.room_index
             return (
-                sensor_vector(packet), reward, terminated, truncated,
+                sensor_vector(packet, self.hide_position), reward, terminated, truncated,
                 self._info(packet, packet.frame - previous.frame),
             )
         except Exception:

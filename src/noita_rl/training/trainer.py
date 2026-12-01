@@ -71,7 +71,10 @@ class Trainer:
             try:
                 self.env.close()
             finally:
-                self.agent.steps_done = self.step
+                if self.agent.owns_loop:
+                    self.step = self.agent.steps_done
+                else:
+                    self.agent.steps_done = self.step
                 self.agent.save(self.output / "latest")
                 self.logger.close()
                 print(f"Saved {self.output / 'latest'}", flush=True)
