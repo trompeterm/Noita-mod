@@ -146,3 +146,13 @@ def test_channel_waits_for_its_own_observation(tmp_path):
             channel.act(0, timeout_s=0.2)
     finally:
         game.stop.set()
+
+
+def test_gpu_auto_spreads_envs_over_visible_gpus(monkeypatch):
+    from noita_rl.envs import gpu_device
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2,3")
+    assert [gpu_device("auto", i) for i in range(6)] == ["egl0", "egl1", "egl2", "egl3", "egl0", "egl1"]
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")
+    assert gpu_device("auto", 5) == "egl"
+    assert gpu_device("", 3) == "" and gpu_device("egl1", 0) == "egl1"
