@@ -91,14 +91,15 @@ vanilla fixed pixel scenes. There are no procedural jungle rooms, terrain
 vegetation, or biome enemy spawns around the room. This replaces the previous
 approach of stamping a small cage into the regular game world.
 
-## Courses: several rooms in one map
+## Courses: several rooms in a row
 
-A course is an ordered list of saved rooms, up to 12. **Play course** places every
-room in the world in a row, 512 pixels apart: room 1 sits where the editor canvas is,
-room 2 starts at x = 512, and so on. You start in room 1. Each room is scored like a
-play test:
+A course is an ordered list of saved rooms, up to 12, played one after another. Every
+room is built in the same place, where the editor canvas is. (Rooms used to be laid out
+512 pixels apart, but Noita hadn't finished building rooms that far out when the player
+arrived: for the first second, walls could be missing.) You start in room 1. Each room
+is scored like a play test:
 
-- **Success** teleports you to the next room with a fresh loadout, full HP and its own timer.
+- **Success** builds the next room in its place, with a fresh loadout, full HP and its own timer.
 - **Failure** (death, timeout or leaving the room) rebuilds that room and restarts it.
   The HUD counts your attempts.
 - After the last room you see **COURSE COMPLETE** with the total time. **Skip room**
@@ -372,7 +373,44 @@ grants only to its private copy of the mod; the installed Windows mod stays sand
 uv run noita-rl export-course --slot 1 --out course.json   # a course from your editor saves
 ```
 
-Setup, the container image and the Slurm job are in `linux/rosie/README.md`. Once set
+Setup, the container image and the Slurm job are in `linux/rosie/README.md`.
+
+### Benchmark: scoring on rooms the agent never trained on
+
+Training rooms will change as the curriculum changes, so progress is measured on a
+frozen **benchmark suite** instead (`src/noita_rl/benchmark.py`):
+
+```bash
+noita-rl benchmark runs/<run>                  # suite movement_v1, 3 attempts per room
+noita-rl benchmark --scripted                  # check every room is solvable
+```
+
+It starts a headless Noita with only the suite's rooms and plays each one `--episodes`
+times without learning. It prints a table and writes the details to
+`runs/<run>/benchmarks/<suite>-<time>.json`. The **score** is the mean success rate over
+the held-out rooms; `flat` and `step`, which early runs trained on, are shown as controls
+(marked `*`) but don't count. A crashed attempt is replayed, not scored.
+
+`movement_v1` has 9 reach-the-goal rooms:
+
+| Room | Difficulty | Test |
+|---|---|---|
+| `flat` * | 0.0 | walk right |
+| `mv_left` | 0.1 | walk left |
+| `step` * | 0.2 | 2-tile step |
+| `mv_tunnel` | 0.2 | walk under a low ceiling |
+| `mv_wall3` | 0.3 | 3-tile wall |
+| `mv_wall3_left` | 0.35 | 3-tile wall, going left |
+| `mv_lava_gap` | 0.5 | jump a lava pit |
+| `mv_ledge` | 0.55 | levitate onto a 6-tile ledge |
+| `mv_wall7` | 0.7 | levitate over a 7-tile wall |
+
+The difficulties are hand-assigned tiers (an ordering, not a measured scale). Every room
+was solved in the real game by a scripted policy, so a 0% means the agent can't do it,
+not that it can't be done. Noita isn't deterministic: the same inputs took 3.7 s one time
+and 8 s the next, hence several attempts per room. A suite is frozen: its rooms are
+pinned by a hash in `tests/test_benchmark.py`, and changing a room means adding a new
+version (`movement_v2`), so scores stay comparable across runs. Once set
 up, a run on Rosie is one command:
 
 ```bash

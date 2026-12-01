@@ -361,6 +361,11 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate = sub.add_parser("evaluate", help="Watch and score a saved agent without training")
     add_evaluate_arguments(evaluate)
 
+    from noita_rl.benchmark import add_arguments as add_benchmark_arguments
+
+    benchmark = sub.add_parser("benchmark", help="Score a saved agent on frozen test rooms (headless Noita)")
+    add_benchmark_arguments(benchmark)
+
     from noita_rl.compare import add_arguments as add_compare_arguments
 
     compare = sub.add_parser("compare", help="Compare training runs side by side")
