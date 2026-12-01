@@ -105,6 +105,31 @@ job; the script's `#SBATCH` lines are only defaults. Follow a job with
 (it still saves). Afterwards `sacct -j <jobid> -o JobID,State,Elapsed,MaxRSS,TotalCPU`
 shows what it actually used.
 
+### Rendering on GPUs (recommended)
+
+Every `batch` node has 4 Tesla T4s. With `GPU=1` the games render on them instead of the
+CPU, and each one runs at Noita's full 60 frames/s instead of 16-25:
+
+```bash
+GPU=1 NUM_ENVS=32 sbatch --gres=gpu:t4:4 --cpus-per-task=64 --mem=96G linux/rosie/train.sbatch
+GPU=1 NUM_ENVS=16 sbatch --gres=gpu:t4:1 --cpus-per-task=32 --mem=48G linux/rosie/train.sbatch
+```
+
+The image needs VirtualGL (built in since Dec 2026: re-run `package.sh` and `setup.sh` if
+your `.sif` is older). Nothing else to set up: the first GPU job on a node with a new
+driver version downloads NVIDIA's installer for that version (~450 MB, about a minute)
+and unpacks its 32-bit libraries into `~/noita/nvidia32/<version>/`.
+
+How it works: Noita is a 32-bit Windows program, so it needs 32-bit OpenGL drivers, but
+the nodes only install NVIDIA's 64-bit ones. `gpu_setup.sh` takes the 32-bit libraries
+from NVIDIA's installer for the node's exact driver version (no root needed). VirtualGL
+then redirects the game's OpenGL from the virtual X display to the GPU (EGL) and copies
+each finished frame back. `gpu=auto` spreads the games round-robin over the job's GPUs.
+
+Rosie's nodes don't all run the same driver (610.43.02 on most, 595.71.05 and 595.58.03
+on some, Dec 2026). Libraries from a different version crash the game at start-up, which
+is why they're picked per node, at job start.
+
 ### Your own course
 
 By default the env trains on two generated rooms (`flat` and `step`). To train on a
@@ -134,8 +159,9 @@ watch the agent in the real game.
 
 - **Partitions.** `batch` (dh-node1-20, at most 2 days per job) is the default in
   `train.sbatch`. `teaching` (dh-node1-18) allows 7 days and `highmem` (dh-node19-20)
-  7 days too; pass `--partition=...`. The GPU partitions (`dgx`, `dgxh100`) don't help:
-  the policy is small and the games render on the CPU.
+  7 days too; pass `--partition=...`. Every node in them has 4 Tesla T4s for rendering
+  (`GPU=1`). The `dgx`/`dgxh100` partitions don't help: the policy is small, and the
+  games need CPU cores more than big GPUs.
 - **Nodes.** 72 hardware threads and about 366 GB of memory each, shared with other
   jobs, so ask Slurm for what you use. `/tmp` is node-local (about 49 GB); the job
   keeps Wine prefixes and game working directories there and deletes them at the end.
@@ -155,9 +181,25 @@ watch the agent in the real game.
 | Result | 75% success at the end | 100% success; time to goal ~22 s → ~5 s | both rooms learned |
 
 So plan for about **1.5-2 cores and 2 GB per game**, plus a few cores for PPO:
-`--cpus-per-task` ≈ 2 × `NUM_ENVS` + 4, `--mem` ≈ 2 GB × `NUM_ENVS` + 8 GB. One game
-renders at most 60 frames/s (about 34 alone, 25 with neighbours), so more games, not
-faster ones, is the way to scale. Rendering at a lower resolution doesn't help.
+`--cpus-per-task` ≈ 2 × `NUM_ENVS` + 4, `--mem` ≈ 2 GB × `NUM_ENVS` + 8 GB. Noita never
+runs faster than 60 frames/s, so more games, not faster ones, is the way to scale.
+
+**GPU vs CPU rendering** (`linux/fps.py`: game frames/s with random actions on one whole
+`batch` node, 72 threads, 4 T4s; 60 = real time):
+
+| Games | CPU rendering | GPU rendering |
+|---|---|---|
+| 1 | 18 | 57 |
+| 4 | 23 each, 93 total | 59.5 each, 238 total |
+| 8 (1 GPU) | | 55.7 each, 446 total, 15 cores busy |
+| 16 (1 GPU) | | 59.8 each, 956 total, 27 cores busy |
+| 32 (4 GPUs) | 16.2 each, 519 total, 64 cores busy | 55.2 each, **1,765 total**, 55 cores busy |
+| 48 (4 GPUs) | | 39.2 each, 1,879 total, 62 cores busy (CPU-bound) |
+
+With GPU rendering a node produces about 3.4× the game frames. One T4 easily handles 16
+games; the limit is then CPU, about 1.7 cores per game (game physics, Wine, copying
+frames back), so **about 32 games per node** is the sweet spot. Training 16 games for
+16,384 steps took 2 min 11 s on GPUs against 5 min 22 s on CPU, start-up included.
 
 ## If something goes wrong
 

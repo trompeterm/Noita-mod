@@ -87,6 +87,17 @@ def course_rooms(course: str | list[str] | None) -> list[str]:
     return [name.strip() for name in course.split(",") if name.strip()]
 
 
+def gpu_device(gpu: str, index: int) -> str:
+    """The VirtualGL device for env `index`: "auto" spreads envs round-robin over the GPUs
+    in CUDA_VISIBLE_DEVICES (as Slurm sets it) as egl0, egl1, ..."""
+    import os
+
+    if gpu != "auto":
+        return gpu
+    visible = [d for d in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if d.strip()]
+    return f"egl{index % len(visible)}" if len(visible) > 1 else "egl"
+
+
 @register_env("noita-headless")
 def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[str] = "flat,step",
                     action_repeat: int = 4, index: int = 0, room: int = 1, render_threads: int = 2,
@@ -95,8 +106,8 @@ def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[st
 
     game_dir: the Noita install (read-only is fine). workdir: scratch space; this env uses
     workdir/env<index>. course: a course JSON from `noita-rl export-course`, built-in
-    room names ("flat,step"), or a list of NRE2 blueprints. gpu: render on a GPU through
-    VirtualGL ("egl"; default $NOITA_GPU), or "" for software OpenGL.
+    room names ("flat,step"), or a list of NRE2 blueprints. gpu (default $NOITA_GPU): ""
+    for software OpenGL, "auto" to spread envs over the job's GPUs, or a VirtualGL device.
     """
     import os
 
@@ -112,7 +123,7 @@ def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[st
     return env_module.HeadlessNoitaEnv(
         game_dir=game_dir, workdir=Path(workdir) / f"env{index}", rooms=course_rooms(course),
         room=room, action_repeat=action_repeat, render_threads=render_threads, overlay=overlay,
-        gpu=gpu or os.environ.get("NOITA_GPU", ""))
+        gpu=gpu_device(gpu or os.environ.get("NOITA_GPU", ""), index))
 
 
 @register_env("toy")
