@@ -1,0 +1,185 @@
+# Training on Rosie (Slurm + Singularity)
+
+Train one agent on many headless Noita games at once on a Rosie CPU node. Tested on
+Rosie in November 2026 with up to 16 games on one node (see [Measured](#measured)).
+
+## How it works
+
+Each environment is a private headless Noita: the Windows game under 32-bit Wine, a
+virtual X display (Xvfb) and software OpenGL (Mesa llvmpipe), all inside one container
+image. The game always renders, because Noita can't run without rendering; it just
+renders to a virtual display.
+
+```
+Slurm job (one node)
+└─ singularity exec noita-headless.sif
+   └─ python -m noita_rl.cli train --num-envs N        PPO / A2C / DQN (Stable-Baselines3)
+      └─ SubprocVecEnv: one worker process per env
+         └─ HeadlessNoitaEnv  ──files──  Noita.exe (Wine, Xvfb :k, own Wine prefix)
+```
+
+- **Unattended start.** `NoitaInstance` (`src/noita_rl/platform/linux/instance.py`)
+  writes the game's `config.xml`, mod list and `mod_settings.bin` before launch (agent
+  mode, the course's rooms, low-quality rendering, no popups), then starts
+  `noita.exe -gamemode 4`, which goes straight into the mod's game mode with no menu.
+- **Lockstep.** The mod and Python exchange observations and actions through two files
+  (`src/noita_rl/channel.py`, `NoitaAgent.exchange` in `mod/files/agent/agent.lua`).
+  The game waits for every action, so a slow policy update or a busy node never makes it
+  run ahead of the agent. This needs Noita's unrestricted mod API, which is granted only
+  to the private copy of the mod each instance gets; your Windows install is unchanged.
+- **Isolation.** Every env gets its own working directory (`$SCRATCH/envs/env<i>`): a
+  Wine prefix copied from a shared template, a game directory of symlinks to the install,
+  its own saves and its own X display.
+- **Crashes.** A game that dies or stops answering is restarted, and its episode is
+  recorded as truncated (`reason = crash` in `episodes.csv`); the other envs keep going.
+- **Stopping.** Slurm stops a job with SIGTERM (time limit or `scancel`); training saves
+  `latest/` first, and the games die with the job.
+
+## One-time setup
+
+You need Docker Desktop on your Windows PC, and Noita installed (the Steam copy works;
+the Steam client is not needed on Rosie).
+
+1. **On your PC**, from the repo:
+
+   ```bash
+   bash linux/rosie/package.sh     # -> dist/noita-headless.tar.gz (~1 GB), dist/noita-game.tar.gz (~1.4 GB)
+   ```
+
+2. **Copy to Rosie** (login node `dh-mgmt1.hpc.msoe.edu`):
+
+   ```bash
+   ssh dh-mgmt1.hpc.msoe.edu 'mkdir -p ~/noita'
+   scp dist/* dh-mgmt1.hpc.msoe.edu:noita/
+   ssh dh-mgmt1.hpc.msoe.edu 'git clone -b linux-headless https://github.com/trompeterm/Noita-mod.git ~/noita/Noita-mod'
+   ```
+
+   Without GitHub access from Rosie, copy your working copy instead:
+   `git archive HEAD | ssh dh-mgmt1.hpc.msoe.edu 'mkdir -p ~/noita/Noita-mod && tar -x -C ~/noita/Noita-mod'`.
+
+3. **On Rosie**:
+
+   ```bash
+   CLEAN=1 bash ~/noita/Noita-mod/linux/rosie/setup.sh   # unpacks the game, builds noita-headless.sif
+   ```
+
+   This builds the `.sif` from the Docker archive in about 2 minutes, without root, and
+   prints the Wine version when the image works. `CLEAN=1` then deletes the uploaded
+   archives; the home filesystem is shared and nearly full.
+
+The result:
+
+```
+~/noita/
+├─ noita-headless.sif   the container (Wine, Xvfb, Mesa, Python, torch, SB3); no game or project code
+├─ game/                the Noita install, mounted read-only at /game
+└─ Noita-mod/           this repo, mounted at /repo; runs land in Noita-mod/runs/
+```
+
+Repeat steps 1-3 only when `linux/Dockerfile` or the game changes. For code changes,
+`git pull` in `~/noita/Noita-mod` (or re-run the `git archive` copy) is enough, since the
+container reads the code from the repo.
+
+## Run
+
+```bash
+cd ~/noita/Noita-mod
+NUM_ENVS=2 STEPS=2000 sbatch --cpus-per-task=8 --mem=16G --time=00:30:00 linux/rosie/train.sbatch   # smoke test, ~4 min
+sbatch linux/rosie/train.sbatch                                                                      # defaults: 14 games, 32 CPUs, 48 GB, 12 h
+NUM_ENVS=30 sbatch --cpus-per-task=64 --mem=80G --time=2-00:00:00 linux/rosie/train.sbatch           # a bigger run
+```
+
+`train.sbatch` takes these environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NUM_ENVS` | 14 | games (parallel environments) |
+| `STEPS` | from the config | total agent steps to train |
+| `CONFIG` | `configs/ppo_headless.toml` | experiment config, relative to the repo |
+| `EXTRA` | | more `noita-rl train` arguments, e.g. `--set agent_params.learning_rate=1e-4` |
+| `NOITA_HOME` | `~/noita` | where the `.sif`, `game/` and `Noita-mod/` live |
+
+Use `sbatch` options (`--cpus-per-task`, `--mem`, `--time`, `--partition`) to size the
+job; the script's `#SBATCH` lines are only defaults. Follow a job with
+`squeue -u $USER` and `tail -f noita-rl-<jobid>.out`; stop it with `scancel <jobid>`
+(it still saves). Afterwards `sacct -j <jobid> -o JobID,State,Elapsed,MaxRSS,TotalCPU`
+shows what it actually used.
+
+### Your own course
+
+By default the env trains on two generated rooms (`flat` and `step`). To train on a
+course you built in the editor, export it on Windows and put it in the repo on Rosie:
+
+```powershell
+uv run noita-rl export-course --slot 1 --out course.json
+scp course.json dh-mgmt1.hpc.msoe.edu:noita/Noita-mod/
+```
+
+```bash
+EXTRA='--set env_params.course="course.json"' sbatch linux/rosie/train.sbatch
+```
+
+### Resuming and results
+
+```bash
+EXTRA='--resume runs/<run>' sbatch linux/rosie/train.sbatch    # continue a run (any NUM_ENVS)
+```
+
+Runs are ordinary run directories (`config.json`, `episodes.csv`, checkpoints,
+`latest/`). Copy one back with `scp -r dh-mgmt1.hpc.msoe.edu:noita/Noita-mod/runs/<run> runs/`
+and use `noita-rl compare` or `noita-rl evaluate runs/<run> --env noita` on Windows to
+watch the agent in the real game.
+
+## Rosie
+
+- **Partitions.** `batch` (dh-node1-20, at most 2 days per job) is the default in
+  `train.sbatch`. `teaching` (dh-node1-18) allows 7 days and `highmem` (dh-node19-20)
+  7 days too; pass `--partition=...`. The GPU partitions (`dgx`, `dgxh100`) don't help:
+  the policy is small and the games render on the CPU.
+- **Nodes.** 72 hardware threads and about 366 GB of memory each, shared with other
+  jobs, so ask Slurm for what you use. `/tmp` is node-local (about 49 GB); the job
+  keeps Wine prefixes and game working directories there and deletes them at the end.
+- **Singularity** is `singularity-ce 3.10`. The job runs with `--cleanenv` and sets
+  `HOME` to scratch, so nothing from your shell or home directory leaks in.
+
+## Measured
+
+| | Rosie, 2 games | Rosie, 16 games | PC (Docker), 8 games |
+|---|---|---|---|
+| Job | 8 CPUs, 2,000 steps | 36 CPUs, 16,384 steps | 16 threads, 8,192 steps |
+| Wall time | 4 min 16 s | 5 min 22 s | 4 min 45 s |
+| Start-up (prefix + launch) | ~1.5 min | ~1.5 min | ~1 min |
+| Steady throughput | | ~58 agent steps/s | ~33 agent steps/s |
+| CPU used | ~3 cores | ~24 cores | |
+| Peak memory | 5.5 GB | 28.7 GB | |
+| Result | 75% success at the end | 100% success; time to goal ~22 s → ~5 s | both rooms learned |
+
+So plan for about **1.5-2 cores and 2 GB per game**, plus a few cores for PPO:
+`--cpus-per-task` ≈ 2 × `NUM_ENVS` + 4, `--mem` ≈ 2 GB × `NUM_ENVS` + 8 GB. One game
+renders at most 60 frames/s (about 34 alone, 25 with neighbours), so more games, not
+faster ones, is the way to scale. Rendering at a lower resolution doesn't help.
+
+## If something goes wrong
+
+- **The job log** (`noita-rl-<jobid>.out`) shows each game starting (`Started Noita on
+  display :k`) and every episode. Nothing after the "Started" lines for several minutes
+  means the games aren't answering.
+- **Per-game logs** are in `$SCRATCH/envs/env<i>/` on the node (`noita.log`, `xvfb.log`,
+  `game/logger.txt`); the job deletes scratch when it ends. To keep them, run with
+  `SCRATCH=$HOME/noita/scratch-debug` (slower, on the shared filesystem).
+- **Interactive debugging**: get a shell on a node and start one game that keeps running:
+
+  ```bash
+  srun -p batch -c 4 --mem=8G --time=1:00:00 --pty bash
+  cd ~/noita/Noita-mod
+  singularity exec --cleanenv --bind ~/noita/game:/game:ro,$PWD:/repo,/tmp:/scratch --pwd /repo \
+      ~/noita/noita-headless.sif env PYTHONPATH=/repo/src HOME=/scratch \
+      python -m noita_rl.cli headless --game-dir /game --workdir /scratch/debug
+  ```
+
+  It prints the game's telemetry every 10 s. In a second shell in the same container,
+  `python linux/shot.py :<display> shot.png` screenshots it.
+- **Tests inside the image**: `singularity exec ~/noita/noita-headless.sif env
+  PYTHONPATH=src python -m pytest` from the repo.
+- **Rebuild failures** in `setup.sh` usually mean `/tmp` on the login node is full;
+  set `SINGULARITY_TMPDIR` to another node-local directory.

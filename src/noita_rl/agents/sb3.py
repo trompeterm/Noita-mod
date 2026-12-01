@@ -11,6 +11,7 @@ register it. Requires: uv sync --extra training
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,14 @@ class SB3Agent(Agent):
     def learn(self, env, steps, trainer):
         from stable_baselines3.common.logger import configure
 
-        self.model.set_env(env)
+        if getattr(env, "num_envs", 1) != self.model.n_envs:
+            # set_env() refuses a different number of envs; load() accepts it.
+            buffer = io.BytesIO()
+            self.model.save(buffer)
+            buffer.seek(0)
+            self.model = _sb3(self.algorithm).load(buffer, env=env, device="cpu")
+        else:
+            self.model.set_env(env)
         self.model.set_logger(configure(str(trainer.output / "sb3"), ["csv"]))
         callback = _trainer_callback(trainer, reset_between_rollouts=self.on_policy and trainer.realtime)
         self.model.learn(steps, callback=callback, reset_num_timesteps=self.steps_done == 0)

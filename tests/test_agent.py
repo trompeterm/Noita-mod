@@ -296,3 +296,73 @@ def test_agent_command_keys():
     assert agent_command_keys(None) == [(0x0D, True)]
     with pytest.raises(ValueError):
         agent_command_keys(0)
+
+
+FFI_MOCK = '''
+sleeps = 0
+package.preload["ffi"] = function()
+    return {cdef = function() end, load = function() return {Sleep = function() sleeps = sleeps + 1 end} end}
+end
+'''
+
+
+def test_file_channel_runs_the_game_in_lockstep_with_python(game, tmp_path):  # noqa: F811
+    from noita_rl.channel import FileChannel, button_mask
+
+    game.execute(BIT)
+    game.execute(FFI_MOCK)
+    game.execute(AGENT.read_text())
+    game.execute(AGENT_MOCKS)
+    export_two_lessons(game)
+    game.execute(f'''
+        settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+        settings["noita_rl.mode"] = "agent"
+        settings["noita_rl.channel"] = [[{tmp_path}]]
+    ''')
+    game.execute((EDITOR / "editor.lua").read_text())
+    channel = FileChannel(tmp_path)
+    game.execute("frame = 100; boot()")
+    # Python's first action is waiting before the mod's first decision frame.
+    channel.send(button_mask({"right"}), repeat=4)
+    game.execute("frame = 101; noita_editor_update()")
+    seq, p = channel.read()
+    assert (seq, p.frame, p.room_index, p.episode) == (0, 101, 1, 1)  # tagged with the seq before
+    game.execute("held_keys = {[4] = true}; frame = 102; noita_editor_pre_update()")
+    # The buttons come from the action mask (right), not the keyboard (A = left).
+    assert game.eval("control.mButtonDownRight") is True and game.eval("control.mButtonDownLeft") is False
+    for frame in (102, 103, 104):  # between decisions the game runs without waiting
+        game.execute(f"frame = {frame}; noita_editor_update()")
+        assert channel.read()[1].frame == 101
+    channel.send(0, command=2, repeat=1)  # start course room 2
+    game.execute("frame = 105; noita_editor_update()")
+    seq, p = channel.read()
+    assert (seq, p.frame, p.buttons) == (1, 105, frozenset({"right"}))
+    channel.send(0, repeat=4)
+    game.execute("frame = 106; noita_editor_update()")  # the command takes effect, then a decision
+    seq, p = channel.read()
+    assert (seq, p.frame, p.room_index, p.episode, p.cmd_seq) == (2, 106, 2, 2, 1)
+    # An episode ending is a decision frame at once, whatever repeat said.
+    channel.send(0, repeat=4)
+    game.execute("frame = 107; hp = 0; noita_editor_update()")
+    seq, p = channel.read()
+    assert (seq, p.frame, p.terminal, p.reason) == (3, 107, True, Reason.DIED)
+    # Python goes quiet: after the timeout the game runs on, reporting every frame.
+    game.execute('''(function()
+        local i = 1
+        while true do
+            local name, value = debug.getupvalue(noita_editor_update, i)
+            if name == "E" then value.channel.timeout_ms = 5; return end
+            i = i + 1
+        end
+    end)()''')
+    game.execute("hp = 4; frame = 111; noita_editor_update(); frame = 112; noita_editor_update()")
+    seq, p = channel.read()
+    assert (seq, p.frame) == (4, 112) and game.eval("sleeps") >= 5
+
+
+def test_sandboxed_mod_has_no_channel(lua, tmp_path):  # noqa: F811
+    lua.execute(BIT)
+    lua.execute(AGENT.read_text())
+    assert lua.eval(f"NoitaAgent.open_channel([[{tmp_path}]])") is None  # no ffi
+    assert lua.eval("NoitaAgent.open_channel('', function() end)") is None
+    assert lua.eval(f"NoitaAgent.open_channel([[{tmp_path}]], function() end)") is not None

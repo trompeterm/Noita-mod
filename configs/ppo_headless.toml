@@ -1,0 +1,23 @@
+# PPO on N headless Noita instances in parallel (Linux: Docker locally, Singularity on Rosie).
+# Each instance is a separate Wine + Xvfb game running in lockstep with Python, so a slow
+# update never makes the game run ahead of the agent. Paths come from env_params or from
+# NOITA_GAME_DIR / NOITA_WORKDIR (set by linux/rosie/train.sbatch).
+#   noita-rl train --config configs/ppo_headless.toml --num-envs 16
+agent = "ppo"
+env = "noita-headless"
+num_envs = 4
+steps = 200000
+seed = 0
+checkpoint_every = 10000
+
+[agent_params]
+n_steps = 128        # per env: one rollout is n_steps * num_envs transitions
+batch_size = 128     # divides n_steps * num_envs
+n_epochs = 5
+learning_rate = 3e-4
+ent_coef = 0.01
+
+[env_params]
+course = "flat,step" # or a JSON from `noita-rl export-course --slot 1 --out course.json`
+action_repeat = 4
+render_threads = 2   # llvmpipe threads per game

@@ -1,4 +1,4 @@
-﻿# Noita Room Editor
+# Noita Room Editor
 
 An in-game visual room editor for Noita. Paint a room, place the player and enemies,
 save a blueprint, and play-test it without editing JSON. Chain rooms into courses, then
@@ -357,6 +357,32 @@ To wrap another Stable-Baselines3 algorithm, subclass `SB3Agent` in
 These policies control the player in the mod's saved courses; they aren't NPCs that can
 be placed in a vanilla Noita map.
 
+## Headless training on Linux (Rosie)
+
+`noita-headless` is a second way to run the game, for clusters. Python launches its own
+Noita copies under Wine with a virtual display (`src/noita_rl/platform/linux/`), one per
+environment, and trains one agent on all of them (`--num-envs`, Stable-Baselines3 agents).
+Instead of the screen strip and key presses, the mod and Python exchange observations and
+actions through files, and the game **waits for every action** (`src/noita_rl/channel.py`,
+`NoitaAgent.exchange` in `agent.lua`). Updates can take as long as they like, and envs
+never run ahead of the agent. This needs Noita's unrestricted mod API, which the launcher
+grants only to its private copy of the mod; the installed Windows mod stays sandboxed.
+
+```powershell
+uv run noita-rl export-course --slot 1 --out course.json   # a course from your editor saves
+```
+
+Setup, the container image and the Slurm job are in `linux/rosie/README.md`. Once set
+up, a run on Rosie is one command:
+
+```bash
+cd ~/noita/Noita-mod && NUM_ENVS=16 sbatch --cpus-per-task=36 --mem=48G linux/rosie/train.sbatch
+```
+
+On Rosie, 16 games trained PPO at about 58 agent steps/s and cleared both built-in rooms
+within 16,384 steps (about 5 minutes, start-up included). Plan on 1.5-2 cores and 2 GB
+per game.
+
 ## Scope and limitations
 
 This version is a bounded room editor, not an infinite-world paint tool. It offers
@@ -384,6 +410,10 @@ player behavior may interfere.
 - `src/noita_rl/agents/`: the `Agent` interface, registry, and the algorithms.
 - `src/noita_rl/training/`: experiment configs, the Trainer loop, run logging.
 - `src/noita_rl/train.py`, `evaluate.py`, `compare.py`: the `train`, `evaluate`, `compare` commands.
+- `src/noita_rl/platform/linux/instance.py`, `src/noita_rl/provision.py`,
+  `src/noita_rl/channel.py`: headless Noita under Wine, its pre-written settings, and
+  the lockstep file channel.
+- `linux/Dockerfile`, `linux/rosie/`: the container image and the Rosie scripts.
 
 ```powershell
 uv run pytest

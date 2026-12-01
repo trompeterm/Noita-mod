@@ -1,12 +1,14 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import gymnasium as gym
 import numpy as np
 
+from noita_rl.channel import NO_COMMAND, FileChannel, button_mask
 from noita_rl.settings import Settings
 from noita_rl.telemetry.agent_packet import (
     BUTTONS,
@@ -183,27 +185,31 @@ class NoitaRLEnv(gym.Env):
             packet = self._wait_packet(ready, time.monotonic() + self.settings.step_timeout_s)
             # Stop inputs during policy inference/updates and on all terminal paths.
             self._input.release_all()
-            reward = float(packet.episode_return - previous.episode_return)
-            truncated = bool(packet.terminal and packet.reason == Reason.TIMEOUT)
-            terminated = bool(packet.terminal and not truncated)
-            self._packet = packet
-            self._needs_reset = packet.terminal
-            # Update the target only from an ending actually returned to the learner.
-            # The game may auto-advance while PPO computes; reset must not advance twice.
-            if packet.terminal and packet.reason == Reason.SUCCESS:
-                self.room = packet.room_index % packet.room_count + 1
-                if packet.room_index == packet.room_count:
-                    self.completed_courses += 1
-            else:
-                self.room = packet.room_index
-            return (
-                sensor_vector(packet), reward, terminated, truncated,
-                self._info(packet, packet.frame - previous.frame),
-            )
+            return self._transition(previous, packet)
         except Exception:
             self._needs_reset = True
             self._input.release_all()
             raise
+
+    def _transition(self, previous: AgentPacket, packet: AgentPacket):
+        """The Gym step result between two packets of the same episode."""
+        reward = float(packet.episode_return - previous.episode_return)
+        truncated = bool(packet.terminal and packet.reason == Reason.TIMEOUT)
+        terminated = bool(packet.terminal and not truncated)
+        self._packet = packet
+        self._needs_reset = packet.terminal
+        # Update the target only from an ending actually returned to the learner.
+        # The game may auto-advance while PPO computes; reset must not advance twice.
+        if packet.terminal and packet.reason == Reason.SUCCESS:
+            self.room = packet.room_index % packet.room_count + 1
+            if packet.room_index == packet.room_count:
+                self.completed_courses += 1
+        else:
+            self.room = packet.room_index
+        return (
+            sensor_vector(packet), reward, terminated, truncated,
+            self._info(packet, packet.frame - previous.frame),
+        )
 
     def close(self) -> None:
         # Leave the user's game open; no process restart is needed for training.
@@ -213,3 +219,125 @@ class NoitaRLEnv(gym.Env):
         self._input = None
         self._window = None
         self._packet = None
+
+
+class HeadlessNoitaEnv(NoitaRLEnv):
+    """A Noita instance this env launches and owns (Linux: Wine + Xvfb), in lockstep.
+
+    The game waits for every action (noita_rl.channel.FileChannel), so the env is not
+    real time: slow updates, other envs in a VecEnv and Python pauses cost nothing but
+    wall-clock time. Same observations, actions, rewards and course progression as
+    NoitaRLEnv. If the game stops answering (a Wine crash), the instance is restarted
+    and the episode is returned as truncated, so one crash doesn't end a long run.
+    """
+
+    realtime = False
+
+    def __init__(self, *, game_dir: str | Path, workdir: str | Path, rooms: Sequence[str] = ("flat", "step"),
+                 room: int = 1, action_repeat: int = 4, action_buttons: Sequence[Sequence[str]] = MOVEMENT_ACTIONS,
+                 render_threads: int = 2, overlay: bool = False, step_timeout_s: float = 60.0,
+                 launch_timeout_s: float = 180.0, max_restarts: int = 20, instance=None) -> None:
+        super().__init__(room=room, settings=Settings(action_repeat=action_repeat),
+                         action_buttons=action_buttons)
+        if not rooms:
+            raise ValueError("rooms: give at least one course room")
+        if instance is None:
+            from noita_rl.platform.linux.instance import NoitaInstance
+
+            instance = NoitaInstance(Path(game_dir), Path(workdir), list(rooms),
+                                     render_threads=render_threads, overlay=overlay)
+        self.instance = instance
+        self.step_timeout_s = step_timeout_s
+        self.launch_timeout_s = launch_timeout_s
+        self.max_restarts = max_restarts
+        self.restarts = 0
+        self.channel = None
+        self._masks = tuple(button_mask(buttons) for buttons in self.action_buttons)
+
+    def _alive(self) -> bool:
+        return self.instance.running()
+
+    def _connect(self, restart: bool) -> None:
+        """(Re)start the game and attach to it, retrying a failed start."""
+        self.channel = None
+        while True:
+            if restart:
+                self.restarts += 1
+                if self.restarts > self.max_restarts:
+                    raise RuntimeError(f"Noita crashed {self.restarts} times in {self.instance.workdir}; giving up")
+                self.instance.restart()
+            else:
+                self.instance.start()
+            channel = FileChannel(self.instance.channel_dir)
+            try:
+                channel.sync(self.launch_timeout_s, alive=self._alive)
+            except TimeoutError as error:
+                print(f"Noita in {self.instance.workdir} did not start: {error}", flush=True)
+                restart = True
+                continue
+            self.channel = channel
+            return
+
+    def _act(self, mask: int, command: int, repeat: int):
+        return self.channel.act(mask, command, repeat, self.step_timeout_s, alive=self._alive)
+
+    def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
+        gym.Env.reset(self, seed=seed)
+        room = (options or {}).get("room", self.room)
+        self._validate_room(room)
+        self._needs_reset = True
+        for _ in range(3):  # a crash during the reset gets a restart and another try
+            try:
+                if self.channel is None:
+                    self._connect(restart=False)
+                elif not self._alive():
+                    self._connect(restart=True)
+                before = self.channel.read(self.channel.seq, self.step_timeout_s, alive=self._alive)[1]
+                if room > before.room_count:
+                    raise ValueError(f"Course has {before.room_count} rooms; requested room {room}")
+                packet = self._act(0, room, 1)
+                # The command takes effect on the next frame; step single frames until it has.
+                for _ in range(10):
+                    if packet.episode != before.episode and packet.room_index == room and not packet.terminal:
+                        break
+                    packet = self._act(0, NO_COMMAND, 1)
+                else:
+                    raise RuntimeError(f"Noita did not start room {room} (last packet: room "
+                                       f"{packet.room_index}, episode {packet.episode})")
+            except TimeoutError as error:
+                print(f"Noita in {self.instance.workdir} stopped answering during reset: {error}", flush=True)
+                self._connect(restart=True)
+                continue
+            self._packet, self.room, self._needs_reset = packet, room, False
+            return sensor_vector(packet), self._info(packet)
+        raise RuntimeError(f"Could not reset Noita in {self.instance.workdir}")
+
+    def _cut_short(self, previous: AgentPacket, reason: str):
+        self._needs_reset = True
+        info = self._info(previous)
+        info.update(reason=reason, is_success=False, course_complete=False)
+        return sensor_vector(previous), 0.0, False, True, info
+
+    def step(self, action: int):
+        if self._needs_reset:
+            raise gym.error.ResetNeeded("Call reset() before stepping or after an episode ends/errors.")
+        if not self.action_space.contains(action):
+            raise ValueError(f"Action {action!r} is outside {self.action_space}")
+        previous = self._packet
+        try:
+            packet = self._act(self._masks[int(action)], NO_COMMAND, self.settings.action_repeat)
+        except TimeoutError as error:
+            # The game died or stopped answering: restart it and end this episode as cut short.
+            print(f"Noita in {self.instance.workdir} stopped answering: {error}; restarting", flush=True)
+            self._connect(restart=True)
+            return self._cut_short(previous, "crash")
+        if packet.episode != previous.episode:
+            # Only possible if the game stopped waiting for us (its own timeout): cut the
+            # episode rather than return a transition across two attempts.
+            return self._cut_short(previous, "desync")
+        return self._transition(previous, packet)
+
+    def close(self) -> None:
+        self._needs_reset = True
+        self.channel = None
+        self.instance.close()

@@ -185,6 +185,7 @@ def test_step_requires_reset_and_valid_action(env):
 
 
 def test_connect_attaches_without_launching(monkeypatch):
+    pytest.importorskip("win32api")  # the Windows window/key backend
     from noita_rl.platform.windows import capture, input, process
 
     controller = Mock()

@@ -238,11 +238,15 @@ end
 ---------------------------------------------------------------------------
 -- Player control from action keys
 
--- Which action keys are held: a table name -> true, and the packed bit mask.
-function A.read_buttons()
+-- Which action keys are held: a table name -> true, and the packed bit mask. With a mask
+-- (from the file channel) the buttons come from it instead of the keyboard.
+function A.read_buttons(from_mask)
     local held, mask = {}, 0
     for i, button in ipairs(A.BUTTONS) do
-        if InputIsKeyDown(button.key) then
+        local down
+        if from_mask then down = math.floor(from_mask / 2 ^ (i - 1)) % 2 == 1
+        else down = InputIsKeyDown(button.key) end
+        if down then
             held[button.name] = true
             mask = mask + 2 ^ (i - 1)
         end
@@ -267,8 +271,8 @@ local PRESS_FRAME = {fire = "mButtonFrameFire", jump = "mButtonFrameJump", kick 
 -- Drive the player for this frame. The ControlsComponent must be disabled ("enabled" =
 -- false) so Noita doesn't overwrite these fields from the real keyboard and mouse.
 -- state remembers presses between frames. Returns the button mask and the aim.
-function A.apply_controls(player, controls, state)
-    local held, mask = A.read_buttons()
+function A.apply_controls(player, controls, state, from_mask)
+    local held, mask = A.read_buttons(from_mask)
     local frame = GameGetFrameNum()
     state.down = state.down or {}
     local function set(field, name, down)
@@ -331,6 +335,87 @@ function A.read_commands(input)
         return {room = room}
     end
     return nil
+end
+
+---------------------------------------------------------------------------
+-- Lockstep file channel (headless training on Linux; see src/noita_rl/channel.py)
+--
+-- The sandboxed mod can only talk through the screen and the keyboard, and the game never
+-- waits for Python. On machines Python controls, it can grant the unrestricted Lua API
+-- (io, ffi) and set the noita_rl.channel setting to a directory. Then the game waits for
+-- Python at every decision frame instead:
+--   mod -> Python  <dir>noita_rl_obs.bin  "NRCH", u32 seq, then the A.pack packet
+--   Python -> mod  <dir>noita_rl_act.txt  "seq mask command repeat"
+-- The mod writes an observation tagged with the last action seq it applied, then blocks
+-- until an action with a higher seq arrives. mask holds the action buttons (A.BUTTONS bit
+-- order) until the next decision; command is -1 (none), 0 (restart the current room) or a
+-- course room number; the next decision comes after `repeat` frames, or at once when the
+-- episode ends. If Python goes quiet for timeout_ms, the game runs on (still writing an
+-- observation every frame) until an action arrives again. The timeout is long: in a
+-- VecEnv, one env restarting a crashed game stalls the others for a minute or more, and
+-- they must still be waiting when it is back (Python kills its games if Python dies).
+
+A.OBS_FILE, A.ACT_FILE = "noita_rl_obs.bin", "noita_rl_act.txt"
+
+local function ms_sleeper()
+    local ok, ffi = pcall(require, "ffi")
+    if not ok then return nil end
+    pcall(ffi.cdef, "void Sleep(unsigned long ms);")
+    local loaded, kernel32 = pcall(ffi.load, "kernel32")
+    if not loaded then return nil end
+    return function(ms) kernel32.Sleep(ms) end
+end
+
+-- dir: the noita_rl.channel setting. Returns nil (screen + keys) unless it is set and the
+-- unrestricted API is available.
+function A.open_channel(dir, sleep)
+    if type(dir) ~= "string" or dir == "" or type(io) ~= "table" or not io.open then return nil end
+    if string.sub(dir, -1) ~= "/" and string.sub(dir, -1) ~= "\\" then dir = dir .. "/" end
+    sleep = sleep or ms_sleeper()
+    if not sleep then return nil end
+    return {obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
+            next_frame = nil, timeout_ms = 30 * 60 * 1000, lost = false}
+end
+
+local function read_action(ch)
+    local file = io.open(ch.act, "rb")
+    if not file then return nil end
+    local line = file:read("*l")
+    file:close()
+    local seq, mask, command, rep = string.match(line or "", "^(%d+) (%d+) (%-?%d+) (%d+)")
+    seq = tonumber(seq)
+    if not seq or seq <= ch.seq then return nil end
+    return {seq = seq, mask = tonumber(mask), command = tonumber(command), rep = math.max(1, tonumber(rep))}
+end
+
+local function write_observation(ch, bytes)
+    local seq, header = ch.seq, {78, 82, 67, 72}
+    for _ = 1, 4 do table.insert(header, seq % 256); seq = math.floor(seq / 256) end
+    local file = io.open(ch.obs, "wb")
+    if not file then return end
+    file:write(string.char(unpack(header)))
+    -- string.char takes a limited number of arguments: write the packet in chunks.
+    for i = 1, #bytes, 128 do file:write(string.char(unpack(bytes, i, math.min(i + 127, #bytes)))) end
+    file:close()
+end
+
+-- Call once per frame after the packet is built. Returns the action that arrived (or nil).
+-- Its command must be handled next frame; its mask drives the buttons from now on.
+function A.exchange(ch, bytes, frame, ended_now)
+    local due = ch.lost or ch.next_frame == nil or frame >= ch.next_frame or ended_now
+    if not due then return nil end
+    write_observation(ch, bytes)
+    local action, waited = read_action(ch), 0
+    while not action and not ch.lost do
+        if waited >= ch.timeout_ms then ch.lost = true; break end
+        ch.sleep(1)
+        waited = waited + 1
+        action = read_action(ch)
+    end
+    if not action then return nil end
+    ch.lost = false
+    ch.seq, ch.mask, ch.next_frame = action.seq, action.mask, frame + action.rep
+    return action
 end
 
 ---------------------------------------------------------------------------

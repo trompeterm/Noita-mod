@@ -365,7 +365,10 @@ local SETUP = {
         local mode = ModSettingGet("noita_rl.mode")
         E.agent = mode == "agent"
         E.human = mode == "human" or E.agent
-        if E.agent then E.input, E.control_state = NoitaAgent.new_input(), {} end
+        if E.agent then
+            E.input, E.control_state = NoitaAgent.new_input(), {}
+            E.channel = NoitaAgent.open_channel(ModSettingGet("noita_rl.channel"))
+        end
         if E.human then start_human() else enter_editor() end
     end},
 }
@@ -399,7 +402,8 @@ function noita_editor_pre_update()
         local control = component("ControlsComponent")
         if not control then return end
         if E.run and not E.run.done and GameGetFrameNum() > E.play_frame + 1 then
-            E.buttons, E.aim_x, E.aim_y = NoitaAgent.apply_controls(E.player, control, E.control_state)
+            E.buttons, E.aim_x, E.aim_y = NoitaAgent.apply_controls(E.player, control, E.control_state,
+                E.channel and E.channel.mask)
         else
             NoitaAgent.release_controls(control, E.control_state) -- frozen while a result is shown
             E.buttons, E.aim_x, E.aim_y = 0, 0, 0
@@ -497,6 +501,7 @@ end
 local function update_agent(gui)
     local A, run = NoitaAgent, E.run
     local command = A.read_commands(E.input)
+    if E.channel_command then command, E.channel_command = E.channel_command, nil end
     if E.input.toggle_overlay then E.input.toggle_overlay = nil; E.overlay = not E.overlay end
     if command then
         E.cmd_seq = E.cmd_seq + 1
@@ -531,12 +536,20 @@ local function update_agent(gui)
     s.max_steps = M.max_steps(room)
     s.reward, s.episode_return, s.overlay = reward, run.episode_return, E.overlay
     s.buttons, s.aim_x, s.aim_y = E.buttons or 0, E.aim_x or 0, E.aim_y or 0
-    local top = A.draw_strip(gui, A.pack(s))
+    local bytes = A.pack(s)
+    local top = A.draw_strip(gui, bytes)
     if E.overlay then
         local wx, wy = EntityGetTransform(E.player)
         A.draw_overlay(gui, s, wx, wy, top, {room = run.ids[run.index],
             objective = M.objectives[room.objective].label, reason = REASON_LABELS[s.reason],
             buttons = held_names(s.buttons)})
+    end
+    if E.channel then
+        -- Headless training: wait here for Python's next action (NoitaAgent.exchange).
+        local action = A.exchange(E.channel, bytes, now, run.done ~= nil and run.done.frame == now)
+        if action and action.command >= 0 then
+            E.channel_command = action.command > 0 and {room = action.command} or {}
+        end
     end
 end
 

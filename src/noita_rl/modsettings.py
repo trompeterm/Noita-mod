@@ -5,7 +5,7 @@ Layout (worked out from real files; little-endian header, big-endian body):
     unless both sizes are equal.
     body: u64 count, then per entry:
         u32 name_len, name, u32 current_type, u32 next_type, current value, next value
-    value types: 0 none (no bytes), 1 bool (1 byte), 2 number (f64), 3 string (u32 len + bytes)
+    value types: 0 none (no bytes), 1 bool (u32), 2 number (f64), 3 string (u32 len + bytes)
 """
 
 from __future__ import annotations
@@ -88,7 +88,7 @@ def parse_mod_settings(raw: bytes) -> dict[str, Value]:
         if kind == 0:
             return None
         if kind == 1:
-            return take(1) != b"\0"
+            return struct.unpack(">I", take(4))[0] != 0
         if kind == 2:
             return struct.unpack(">d", take(8))[0]
         if kind == 3:
@@ -109,3 +109,49 @@ def parse_mod_settings(raw: bytes) -> dict[str, Value]:
 
 def read_mod_settings(path: Path | None = None) -> dict[str, Value]:
     return parse_mod_settings((path or default_mod_settings_path()).read_bytes())
+
+
+def encode_mod_settings(settings: dict[str, Value]) -> bytes:
+    """Build a mod_settings.bin with each value as both the current and the next value.
+
+    The body is stored as FastLZ literal runs (see fastlz_literals).
+    Setting both values matters: on a new game, Noita copies a setting's next value
+    into its current one (MOD_SETTING_SCOPE_NEW_GAME).
+    """
+
+    def value(v: Value) -> tuple[int, bytes]:
+        if v is None:
+            return 0, b""
+        if isinstance(v, bool):
+            return 1, struct.pack(">I", int(v))
+        if isinstance(v, (int, float)):
+            return 2, struct.pack(">d", float(v))
+        data = str(v).encode("utf-8")
+        return 3, struct.pack(">I", len(data)) + data
+
+    body = bytearray(struct.pack(">Q", len(settings)))
+    for name, v in settings.items():
+        encoded = name.encode("utf-8")
+        kind, data = value(v)
+        body += struct.pack(">I", len(encoded)) + encoded + struct.pack(">II", kind, kind) + data + data
+    packed = fastlz_literals(bytes(body))
+    return struct.pack("<II", len(packed), len(body)) + packed
+
+
+def fastlz_literals(data: bytes) -> bytes:
+    """A valid FastLZ level-1 stream made only of literal runs (no actual compression).
+
+    Noita ignores a mod_settings.bin whose body is stored uncompressed, and a stream of
+    literal runs (a control byte n < 32, then n + 1 bytes) is the simplest one it accepts.
+    """
+    out = bytearray()
+    for start in range(0, len(data), 32):
+        chunk = data[start:start + 32]
+        out.append(len(chunk) - 1)
+        out += chunk
+    return bytes(out)
+
+
+def write_mod_settings(path: Path, settings: dict[str, Value]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(encode_mod_settings(settings))

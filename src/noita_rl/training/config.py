@@ -31,6 +31,7 @@ class ExperimentConfig:
     steps: int = 50_000
     seed: int = 0
     checkpoint_every: int = 5_000
+    num_envs: int = 1  # >1: that many envs in parallel processes (Stable-Baselines3 agents)
     name: str = ""
     agent_params: dict[str, Any] = field(default_factory=dict)
     env_params: dict[str, Any] = field(default_factory=dict)
@@ -54,7 +55,7 @@ class ExperimentConfig:
         return asdict(self)
 
     def validate(self) -> None:
-        for key in ("steps", "checkpoint_every"):
+        for key in ("steps", "checkpoint_every", "num_envs"):
             if not isinstance(getattr(self, key), int) or getattr(self, key) < 1:
                 raise ValueError(f"{key} must be a positive integer")
         for key in ("agent_params", "env_params"):

@@ -38,7 +38,28 @@ def make_env(name: str, params: dict[str, Any] | None = None) -> gym.Env:
     return factory(**(params or {}))
 
 
-def is_realtime(env: gym.Env) -> bool:
+def make_vec_env(name: str, params: dict[str, Any] | None, num_envs: int):
+    """num_envs copies of an env, each in its own process (Stable-Baselines3 SubprocVecEnv).
+
+    Each copy gets ``index`` = 0..num_envs-1 if its factory takes one (noita-headless uses
+    it to give every instance its own directory).
+    """
+    import functools
+    import inspect
+
+    from stable_baselines3.common.vec_env import SubprocVecEnv
+
+    if name not in _ENVS:
+        make_env(name, params)  # raises the "unknown env" error
+    takes_index = "index" in inspect.signature(_ENVS[name]).parameters
+    factories = [functools.partial(make_env, name, {**(params or {}), **({"index": i} if takes_index else {})})
+                 for i in range(num_envs)]
+    return SubprocVecEnv(factories)
+
+
+def is_realtime(env) -> bool:
+    if hasattr(env, "num_envs") and hasattr(env, "get_attr"):  # a VecEnv
+        return any(bool(value) for value in env.get_attr("realtime"))
     return bool(getattr(env.unwrapped, "realtime", False))
 
 
@@ -49,6 +70,47 @@ def _noita(action_repeat: int = 4, room: int = 1) -> gym.Env:
     from noita_rl.settings import Settings
 
     return env_module.NoitaRLEnv(settings=Settings(action_repeat=action_repeat), room=room)
+
+
+def course_rooms(course: str | list[str] | None) -> list[str]:
+    """Rooms for a headless course: a list of rooms, a JSON file from `noita-rl
+    export-course`, or comma-separated built-in room names ("flat,step")."""
+    import json
+    from pathlib import Path
+
+    if not course:
+        return ["flat", "step"]
+    if isinstance(course, (list, tuple)):
+        return list(course)
+    if course.endswith(".json"):
+        return list(json.loads(Path(course).read_text(encoding="utf-8"))["rooms"])
+    return [name.strip() for name in course.split(",") if name.strip()]
+
+
+@register_env("noita-headless")
+def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[str] = "flat,step",
+                    action_repeat: int = 4, index: int = 0, room: int = 1, render_threads: int = 2,
+                    overlay: bool = False) -> gym.Env:
+    """Linux: launch and own a headless Noita (Wine + Xvfb), stepped in lockstep.
+
+    game_dir: the Noita install (read-only is fine). workdir: scratch space; this env uses
+    workdir/env<index>. course: a course JSON from `noita-rl export-course`, built-in
+    room names ("flat,step"), or a list of NRE2 blueprints.
+    """
+    import os
+
+    from noita_rl import env as env_module
+
+    game_dir = game_dir or os.environ.get("NOITA_GAME_DIR", "")
+    workdir = workdir or os.environ.get("NOITA_WORKDIR", "")
+    if not game_dir or not workdir:
+        raise ValueError("noita-headless needs env_params.game_dir and env_params.workdir "
+                         "(or NOITA_GAME_DIR / NOITA_WORKDIR)")
+    from pathlib import Path
+
+    return env_module.HeadlessNoitaEnv(
+        game_dir=game_dir, workdir=Path(workdir) / f"env{index}", rooms=course_rooms(course),
+        room=room, action_repeat=action_repeat, render_threads=render_threads, overlay=overlay)
 
 
 @register_env("toy")

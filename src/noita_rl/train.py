@@ -25,6 +25,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--steps", type=positive_int, help="Additional environment steps to train")
     parser.add_argument("--seed", type=int, help="Agent RNG seed (does not reseed Noita)")
     parser.add_argument("--checkpoint-every", type=positive_int, help="Steps between checkpoints")
+    parser.add_argument("--num-envs", type=positive_int,
+                        help="Parallel environments (Stable-Baselines3 agents; e.g. noita-headless instances)")
     parser.add_argument("--action-repeat", type=positive_int, help="Game frames per action (env_params.action_repeat)")
     parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
                         help="Override any config value, e.g. agent_params.gamma=0.95 (repeatable)")
@@ -39,7 +41,7 @@ def build_config(args: argparse.Namespace):
 
     config = ExperimentConfig.from_toml(args.config) if args.config else ExperimentConfig()
     data = config.to_dict()
-    for key in ("agent", "env", "steps", "seed", "checkpoint_every"):
+    for key in ("agent", "env", "steps", "seed", "checkpoint_every", "num_envs"):
         value = getattr(args, key, None)
         if value is not None:
             data[key] = value
@@ -50,16 +52,22 @@ def build_config(args: argparse.Namespace):
 
 def run(args: argparse.Namespace) -> int:
     from noita_rl.agents import agent_class, load_agent, make_agent
-    from noita_rl.envs import make_env
+    from noita_rl.envs import make_env, make_vec_env
     from noita_rl.training import Trainer
 
     config = build_config(args)
     if args.resume is None:
         agent_class(config.agent).resolve_config(config.agent_params)  # fail on typos before anything starts
+    if config.num_envs > 1 and not agent_class(config.agent).owns_loop:
+        raise SystemExit(f"num_envs > 1 needs a Stable-Baselines3 agent (ppo, a2c, dqn); {config.agent} "
+                         "trains on one env")
     output = args.output or Path("runs") / f"{datetime.now():%Y%m%d-%H%M%S}-{config.agent}-{config.env}"
     output.mkdir(parents=True, exist_ok=False)
 
-    env = make_env(config.env, config.env_params)
+    if config.num_envs > 1:
+        env = make_vec_env(config.env, config.env_params, config.num_envs)
+    else:
+        env = make_env(config.env, config.env_params)
     try:
         if args.resume:
             agent = load_agent(args.resume, env.observation_space, env.action_space)
@@ -73,14 +81,22 @@ def run(args: argparse.Namespace) -> int:
         env.close()
         raise
 
+    import signal
+
+    def stop(signum, frame):  # Slurm (time limit, scancel) stops jobs with SIGTERM
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
     trainer = Trainer(agent, env, output, steps=config.steps, checkpoint_every=config.checkpoint_every,
                       quiet=args.quiet)
     record = config.to_dict()
     record["agent_params"] = agent.config  # with defaults filled in
     record["resumed_from"] = str(args.resume) if args.resume else None
-    record["actions"] = [sorted(buttons) for buttons in getattr(env.unwrapped, "action_buttons", ())]
+    buttons = env.get_attr("action_buttons")[0] if config.num_envs > 1 else getattr(env.unwrapped, "action_buttons", ())
+    record["actions"] = [sorted(b) for b in buttons]
     trainer.logger.write_config(record)
-    print(f"Training {agent.name} on {config.env} for {config.steps} steps; output: {output.resolve()}", flush=True)
+    envs = f"{config.num_envs} x {config.env}" if config.num_envs > 1 else config.env
+    print(f"Training {agent.name} on {envs} for {config.steps} steps; output: {output.resolve()}", flush=True)
     if trainer.realtime:
         print("Ctrl+C saves the agent and releases controls. Noita stays open.", flush=True)
     return trainer.run()

@@ -88,6 +88,69 @@ def cmd_debug_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export_course(args: argparse.Namespace) -> int:
+    """Write a saved course's rooms to JSON, for training on machines without your saves."""
+    import json
+
+    from noita_rl.modsettings import default_mod_settings_path, read_mod_settings
+
+    path = Path(args.settings) if args.settings else default_mod_settings_path()
+    settings = read_mod_settings(path)
+    ids = [i for i in str(settings.get(f"noita_rl.course_slot_{args.slot}") or "").split(",") if i]
+    if not ids:
+        print(f"Course slot {args.slot} is empty in {path}")
+        return 1
+    rooms = []
+    for room_id in ids:
+        blueprint = settings.get(f"noita_rl.room_{room_id}")
+        if not isinstance(blueprint, str):
+            print(f"Room {room_id} is missing: open it in the editor and click Save for courses")
+            return 1
+        rooms.append(blueprint)
+    text = json.dumps({"rooms": rooms}, indent=2) + "\n"
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+        print(f"Wrote {len(rooms)} rooms ({', '.join(ids)}) to {args.out}")
+    else:
+        print(text, end="")
+    return 0
+
+
+def cmd_headless(args: argparse.Namespace) -> int:
+    """Linux: launch one headless Noita and keep it running with idle actions (debugging)."""
+    import time
+
+    from noita_rl.envs import course_rooms
+    from noita_rl.platform.linux.instance import NoitaInstance
+
+    instance = NoitaInstance(Path(args.game_dir), Path(args.workdir), course_rooms(args.course),
+                             overlay=True, render_threads=args.render_threads)
+    from noita_rl.channel import FileChannel
+    from noita_rl.cli import describe_agent_packet
+
+    instance.start()
+    print(f"Running on DISPLAY=:{instance.display}; channel files in {instance.channel_dir}. Ctrl+C stops.")
+    try:
+        # The game waits for a controller at every decision frame: be one that does nothing.
+        channel = FileChannel(instance.channel_dir)
+        packet = channel.sync(180)
+        print(describe_agent_packet(packet), flush=True)
+        last = time.monotonic()
+        while instance.running():
+            packet = channel.act(0, repeat=4)
+            if packet.terminal:
+                packet = channel.act(0, command=0)  # restart the room
+            if time.monotonic() - last > 10:
+                print(describe_agent_packet(packet), flush=True)
+                last = time.monotonic()
+        print("Noita exited.")
+        return 1
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        instance.close()
+
+
 def describe_agent_packet(packet) -> str:
     done = f"  DONE ({packet.reason.name.lower()})" if packet.terminal else ""
     goal = f"{packet.goal_dist:.0f} px ({packet.goal_dx:+.0f},{packet.goal_dy:+.0f})" if packet.has_goal else "none"
@@ -302,6 +365,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     compare = sub.add_parser("compare", help="Compare training runs side by side")
     add_compare_arguments(compare)
+
+    export = sub.add_parser("export-course", help="Write a saved course's rooms to JSON (for headless training)")
+    export.add_argument("--slot", type=int, default=1, help="Course slot (default: 1)")
+    export.add_argument("--out", help="Output file (default: print)")
+    export.add_argument("--settings", help="Path to mod_settings.bin (default: save00 in LocalLow)")
+    export.set_defaults(func=cmd_export_course)
+
+    headless = sub.add_parser("headless", help="Linux: run one headless Noita instance (debugging)")
+    headless.add_argument("--game-dir", required=True, help="Noita install directory")
+    headless.add_argument("--workdir", required=True, help="Scratch directory for this instance")
+    headless.add_argument("--course", default="flat,step",
+                          help="Course JSON from export-course, or built-in rooms (default: flat,step)")
+    headless.add_argument("--render-threads", type=int, default=2)
+    headless.set_defaults(func=cmd_headless)
 
     agents = sub.add_parser("agents", help="List the available agents and their parameters")
     agents.set_defaults(func=cmd_agents)
