@@ -160,3 +160,13 @@ def test_random_order_mixes_rooms_whatever_the_outcome(tmp_path):
         env.close()
     with pytest.raises(ValueError, match="Unknown order"):
         HeadlessNoitaEnv(game_dir=tmp_path, workdir=tmp_path, instance=FakeInstance(tmp_path), order="best")
+
+
+def test_gpu_auto_spreads_envs_over_visible_gpus(monkeypatch):
+    from noita_rl.envs import gpu_device
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2,3")
+    assert [gpu_device("auto", i) for i in range(6)] == ["egl0", "egl1", "egl2", "egl3", "egl0", "egl1"]
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")
+    assert gpu_device("auto", 5) == "egl"
+    assert gpu_device("", 3) == "" and gpu_device("egl1", 0) == "egl1"
