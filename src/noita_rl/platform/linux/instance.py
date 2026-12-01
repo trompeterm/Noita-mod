@@ -13,6 +13,9 @@ runs with -always_store_userdata_in_workdir, so instances never touch each other
 Findings this relies on (Wine 9, Mesa llvmpipe, Ubuntu 24.04):
 * A Wine virtual desktop is needed: without one, a click on the window stops rendering.
 * llvmpipe sizes its thread pool from the host's CPUs, not the job's: set LP_NUM_THREADS.
+* GPU rendering (gpu="egl"): Noita is 32-bit, so it needs 32-bit NVIDIA GL libraries and
+  VirtualGL, which redirects its OpenGL from the virtual X display to the GPU via EGL.
+  See linux/rosie/README.md.
 * Noita shows release notes unless config.xml records the current version hash, and a mod
   disclaimer unless mods_disclaimer_accepted="1"; provision() writes both.
 """
@@ -39,13 +42,14 @@ class NoitaInstance:
     def __init__(self, game_dir: Path, workdir: Path, rooms: Sequence[Room | str], *,
                  width: int = 1280, height: int = 720, internal_size: tuple[int, int] | None = None,
                  render_threads: int = 2, overlay: bool = False, mod_source: Path = MOD_SOURCE,
-                 prefix_template: Path | None = None, log=print) -> None:
+                 prefix_template: Path | None = None, gpu: str = "", log=print) -> None:
         self.game_dir = Path(game_dir)
         self.workdir = Path(workdir)
         self.rooms = list(rooms)
         self.width, self.height, self.internal_size = width, height, internal_size
         self.render_threads = render_threads
         self.overlay = overlay
+        self.gpu = gpu  # "" = software OpenGL; else a VirtualGL device: "egl", "egl1", "/dev/dri/card1"
         self.mod_source = Path(mod_source)
         # Shared by the instances in one workdir parent: a Wine prefix template and a staged copy
         # of the mod. A directory of our own: Wine refuses a prefix whose parent isn't ours.
@@ -67,9 +71,13 @@ class NoitaInstance:
     def _wine_env(self) -> dict[str, str]:
         env = dict(os.environ)
         env.update(WINEPREFIX=str(self.prefix), WINEARCH="win32", WINEDEBUG="-all",
-                   WINEDLLOVERRIDES="mscoree,mshtml=", DISPLAY=f":{self.display}",
-                   LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe",
-                   LP_NUM_THREADS=str(self.render_threads))
+                   WINEDLLOVERRIDES="mscoree,mshtml=", DISPLAY=f":{self.display}")
+        if self.gpu:
+            env.pop("LIBGL_ALWAYS_SOFTWARE", None)
+            env.pop("GALLIUM_DRIVER", None)
+        else:
+            env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe",
+                       LP_NUM_THREADS=str(self.render_threads))
         return env
 
     def _ensure_prefix(self) -> None:
@@ -149,14 +157,16 @@ class NoitaInstance:
         self._build_game_dir()
         for stale in ("noita_rl_obs.bin", "noita_rl_act.txt"):
             (self.game / stale).unlink(missing_ok=True)
-        command = ["wine", "explorer", f"/desktop=noita,{self.width}x{self.height}", "noita.exe",
+        command = ["vglrun", "-d", self.gpu] if self.gpu else []
+        command += ["wine", "explorer", f"/desktop=noita,{self.width}x{self.height}", "noita.exe",
                    "-no_logo_splashes", "-always_store_userdata_in_workdir",
                    "-gamemode", str(GAMEMODE_INDEX)]
         self._wine = subprocess.Popen(command, cwd=self.game, env=self._wine_env(),
                                       stdout=open(self.workdir / "noita.log", "wb"),
                                       stderr=subprocess.STDOUT, start_new_session=True,
                                       preexec_fn=_die_with_parent)
-        self.log(f"Started Noita on display :{self.display} in {self.workdir}")
+        renderer = f"GPU {self.gpu}" if self.gpu else "software OpenGL"
+        self.log(f"Started Noita on display :{self.display} in {self.workdir} ({renderer})")
 
     def running(self) -> bool:
         return self._wine is not None and self._wine.poll() is None
