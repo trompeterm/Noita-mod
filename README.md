@@ -471,6 +471,26 @@ change the parameters, which are then sent to every env. `fixed` never changes t
 adaptive rule (raise the difficulty when the agent succeeds, Caleb's learned
 difficulty) only has to implement `observe()`.
 
+**Baselines (Dec 2026).** PPO, 16 games, 500k steps, 2 seeds per arm, then the
+benchmark (held-out rooms; sampled / greedy actions):
+
+| Trained on | Seed 0 | Seed 1 |
+|---|---|---|
+| course `flat,step` (the old setup) | 62% / 57% | 57% / 57% |
+| fixed difficulty 0.2 | 71% / 57% | 62% / 57% |
+| fixed difficulty 0.5 | 52% / 43% | 10% / 14% |
+| fixed difficulty 0.8 | 100% / 86% | 100% / 100% |
+| uniform over 0..1 | 100% / 100% | 100% / 100% |
+
+Generated rooms beat the old course once they're hard enough, and uniform is the
+baseline to beat. Difficulty 0.5 failed for reasons other than difficulty (found with
+`python linux/rosie/why.py runs/<run>`): seed 0 only learned to go left (97% on left
+rooms, 16% on right); seed 1 learned to die in lava. Dying costs only the damage penalty
+(-0.2), while a 30 s timeout costs -1.8 in per-step penalties, so jumping into lava is
+the cheapest way out of a room the agent can't solve yet. `noita-rl room --check` found
+a scripted solution for 257 of 264 sampled rooms (every one up to 0.5); the other 7
+(0.6-0.8) probably need a pause to refuel levitation, which the scripts never make.
+
 ```bash
 GPU=1 CONFIG=configs/ppo_curriculum.toml NUM_ENVS=16 EXTRA='--set curriculum.difficulty=0.6' \
   sbatch --gres=gpu:t4:1 --cpus-per-task=32 --mem=48G linux/rosie/train.sbatch
