@@ -444,19 +444,26 @@ noita-rl benchmark --scripted noop --suite world_smoke       # does world mode r
 Each episode is a **new game of the real world**: vanilla terrain, enemies, items and
 starting wands, from the normal start, with a frozen world seed. The mod's own world and
 rooms are switched off (mode `world`). The episode ends when the player dies or after
-the suite's time limit; the death screen never opens. `world_v1` is 16 seeds × 180 s of
-game time, one game per seed per action mode.
+the suite's time limit; the death screen never opens. `world_v1` is 16 seeds × 2 games
+× 180 s of game time, per action mode.
 
-- **Score: mean depth reached**, in world pixels below the spawn point (deepest point
-  over the episode, so dying deep still counts). Depth is the plainest measure of
-  progress in Noita: the Mines, the Holy Mountains and every later biome are further down.
-- Reported alongside, not scored: median depth, the share of games survived to the time
-  limit, seconds alive, gold, and the deepest biome reached. Survival and gold aren't the
-  score because standing still survives and keeps its gold; the `noop` baseline shows
-  how much that is worth.
+- **Score: mean underground depth**, in world pixels below the spawn point: the deepest
+  point the player reached outside the surface biome around the start (`_EMPTY_` in
+  Noita's biome map: the mountain, the slopes, the lake), or 0 if it never left it. Dying
+  deep still counts. Depth is the plainest measure of progress in Noita: the Mines, the
+  Holy Mountains and every later biome are further down. Walking down the mountain
+  outside also gains depth (a few hundred px) without entering the game, which is why
+  surface depth doesn't count.
+- Reported alongside, not scored: median depth, the share of games that got underground,
+  surface depth, the share survived to the time limit, seconds alive, gold, the deepest
+  biome, and how far apart the two games of the same seed landed (`repeats differ by`:
+  Noita isn't deterministic, so differences smaller than that are noise). Survival and
+  gold aren't the score because standing still survives and keeps its gold.
 - **Baselines** (`--scripted`): `noop` (do nothing), `random` (uniform random actions,
-  fixed seed), `hop_right` and `hop_left` (hop in one direction forever). An agent has
-  learned something about the game when it beats them.
+  seeded by the world), `hop_right` and `hop_left` (hop in one direction forever). An
+  agent has learned something about the game when it beats them.
+- The game reports the world seed it actually generated; a mismatch with the suite's seed
+  stops the benchmark rather than scoring the wrong world.
 
 The agent sees exactly the observation and actions it has in rooms, so any checkpoint can
 play. What changes: there is no goal (objective "survive", no goal marker); x and y are
@@ -470,8 +477,8 @@ several at once, one process each. The real world is much heavier than a room: s
 rendering managed about 15 game frames per second (a quarter of real time), so a 180 s
 game takes about 12 minutes on a CPU. Use the GPUs on Rosie (`GPU=1`, see
 `linux/rosie/README.md`). Results go to `runs/<run>/benchmarks/world_v1-<time>.json`.
-Like the room suites, `world_v1`'s seeds and time limit are pinned by a hash
-(`tests/test_world.py`): changing them means `world_v2`.
+Like the room suites, `world_v1`'s seeds, time limit, games per seed and score are pinned
+by a hash (`tests/test_world.py`): changing any of them means `world_v2`.
 
 First results on Rosie (16 games at once on 4 GPUs: about 40 game frames per second
 each, so a 180 s game takes about 5 minutes; the baselines took 25 minutes, an agent 12):

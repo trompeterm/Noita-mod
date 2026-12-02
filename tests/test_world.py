@@ -10,6 +10,7 @@ from noita_rl.telemetry.agent_packet import SENSOR_VECTOR_SIZE, Objective, Reaso
 from noita_rl.world import (
     WORLD_SUITES,
     WorldNoitaEnv,
+    check_seed,
     parse_stats,
     summarize_world,
     world_baselines,
@@ -22,7 +23,10 @@ WORLD = ROOT / "mod/files/agent/world.lua"
 
 WORLD_MOCKS = '''
 function BiomeMapGetName(x, y) if y > 100 then return "$biome_coalmine" end return "_EMPTY_" end
-function StatsGetValue(name) if name == "enemies_killed" then return "3" end end
+world_seed_stat = "7"
+function StatsGetValue(name)
+    if name == "enemies_killed" then return "3" elseif name == "world_seed" then return world_seed_stat end
+end
 enemies = {}
 function EntityGetInRadiusWithTag(x, y, r, tag) if tag == "enemy" then return enemies end return {} end
 '''
@@ -58,11 +62,16 @@ def test_world_mode_plays_the_real_world_until_death(game, tmp_path):  # noqa: F
     game.execute("frame = 102; noita_editor_pre_update()")
     assert game.eval("control.mButtonDownRight") is True and game.eval("enabled") is False
     channel.send(0, repeat=4)
+    # Down the surface first (biome "_EMPTY_" above y = 100): depth, but not underground.
+    game.execute("py = 15; frame = 103; noita_editor_pre_update(); noita_editor_update()")
+    stats = parse_stats((tmp_path / "noita_rl_world.txt").read_text())
+    assert stats["max_depth"] == 100 and stats["underground_depth"] == 0 and stats["deepest_biome"] == "_EMPTY_"
     game.execute("py = 215; px = 250; frame = 105; noita_editor_pre_update(); noita_editor_update()")
     _, p = channel.read()
     assert (p.x, p.y) == (23, 300)
     stats = parse_stats((tmp_path / "noita_rl_world.txt").read_text())
-    assert stats["max_depth"] == 300 and stats["deepest_biome"] == "$biome_coalmine" and stats["seed"] == 7
+    assert stats["max_depth"] == 300 and stats["underground_depth"] == 300
+    assert stats["deepest_biome"] == "$biome_coalmine" and stats["seed"] == 7 and stats["game_seed"] == 7
     assert stats["enemies_killed"] == 3 and stats["terminal"] == 0
     channel.send(0, repeat=4)
     game.execute("py = 0; hp = 0; frame = 106; noita_editor_update()")  # died: a decision at once
@@ -116,29 +125,48 @@ def test_parse_stats():
 
 def test_world_suites_are_frozen():
     # Changing a seed or the time limit makes a new suite (world_v2), never an edit.
-    assert world_suite_hash(WORLD_SUITES["world_v1"]) == "d2e8952a83794395"
+    assert world_suite_hash(WORLD_SUITES["world_v1"]) == "660c27cf45830172"
 
 
-def test_summary_scores_mean_depth_and_skips_crashed_games():
+def test_summary_scores_underground_depth_and_skips_crashed_games():
     episodes = [
-        {"seed": 1, "reason": "died", "seconds": 30, "depth": 400, "gold": 10, "deepest_biome": "a",
-         "infra_failures": 0},
-        {"seed": 2, "reason": "timeout", "seconds": 180, "depth": 0, "gold": 0, "deepest_biome": "b",
-         "infra_failures": 1},
+        {"seed": 1, "reason": "died", "seconds": 30, "depth": 400, "surface_depth": 450, "gold": 10,
+         "deepest_biome": "a", "infra_failures": 0},
+        {"seed": 2, "reason": "timeout", "seconds": 180, "depth": 0, "surface_depth": 300, "gold": 0,
+         "deepest_biome": "b", "infra_failures": 1},
+        {"seed": 1, "reason": "timeout", "seconds": 180, "depth": 300, "surface_depth": 300, "gold": 0,
+         "deepest_biome": "a", "infra_failures": 0},
         {"seed": 3, "reason": "infra", "infra_failures": 3},
     ]
     summary = summarize_world(episodes)
-    assert summary["score"] == 200 and summary["survived"] == 0.5 and summary["infra_failures"] == 4
-    assert summarize_world([episodes[2]])["score"] is None
+    assert summary["score"] == pytest.approx(700 / 3) and summary["underground"] == pytest.approx(2 / 3)
+    assert summary["mean_surface_depth"] == pytest.approx(350) and summary["repeat_spread"] == 100
+    assert summary["survived"] == pytest.approx(2 / 3) and summary["infra_failures"] == 4
+    assert summarize_world([episodes[3]])["score"] is None
+    assert summarize_world(episodes[:2])["repeat_spread"] is None
+
+
+def test_a_game_that_played_the_wrong_world_fails_loudly():
+    check_seed({"game_seed": 7.0}, 7)
+    check_seed({"game_seed": ""}, 7)  # a Noita without that stat: nothing to compare
+    with pytest.raises(RuntimeError, match="played seed 1"):
+        check_seed({"game_seed": 1.0}, 7)
 
 
 def test_baselines_have_distinct_names_and_random_is_repeatable():
     names = [p.name for p in world_baselines()]
     assert len(set(names)) == len(names) and "noop" in names and "random" in names
     random = next(p for p in world_baselines() if p.name == "random")
+    random.reset(11)
     first = [random.act(None) for _ in range(20)]
-    random.reset()
+    random.reset(11)
     assert [random.act(None) for _ in range(20)] == first
+    random.reset(23)
+    assert [random.act(None) for _ in range(20)] != first  # each world gets its own sequence
+
+
+class GameClosed(Exception):
+    pass
 
 
 class LuaWorldGame(threading.Thread):
@@ -147,9 +175,10 @@ class LuaWorldGame(threading.Thread):
 
     def __init__(self, directory, settings):
         super().__init__(daemon=True)
+        self.stop = threading.Event()
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute((EDITOR / "model.lua").read_text())
-        self.lua.globals().py_sleep = lambda ms: time.sleep(ms / 1000)
+        self.lua.globals().py_sleep = self.sleep
         self.lua.execute('''
             settings, alive, frame, hp, px, py, enabled = {}, {}, 1, 4, 227, -85, false
             function dofile_once() end
@@ -174,8 +203,12 @@ class LuaWorldGame(threading.Thread):
         for key, value in {**settings, "noita_rl.channel": str(directory)}.items():
             self.lua.globals().settings[key] = value
         self.lua.execute((EDITOR / "editor.lua").read_text())
-        self.stop = threading.Event()
         self.start()
+
+    def sleep(self, ms):
+        if self.stop.is_set():  # closed while waiting for Python: end the game thread
+            raise GameClosed
+        time.sleep(ms / 1000)
 
     def run(self):
         self.lua.execute("noita_editor_spawn(1)")
@@ -186,8 +219,11 @@ class LuaWorldGame(threading.Thread):
             if control.mButtonDownRight then px = px + 1 end
             noita_editor_update()
         end''')
-        while not self.stop.is_set():
-            step()
+        try:
+            while not self.stop.is_set():
+                step()
+        except Exception:  # GameClosed, raised through Lua
+            pass
 
 
 class FakeWorldInstance:
@@ -210,7 +246,8 @@ class FakeWorldInstance:
     def close(self):
         if self.game:
             self.game.stop.set()
-            self.game = None  # blocked in the channel wait: a daemon thread, left behind
+            self.game.join(5)
+            self.game = None
 
 
 def test_world_env_starts_a_new_game_per_episode_and_reports_depth(tmp_path):
@@ -232,6 +269,7 @@ def test_world_env_starts_a_new_game_per_episode_and_reports_depth(tmp_path):
             assert truncated and not terminated and info["reason"] == "timeout"
             world = info["world"]
             assert world["seed"] == expected_seed and world["max_depth"] == pytest.approx(60, abs=2)
+            assert world["underground_depth"] == 0  # the fake world is all surface
             assert world["max_x"] > 50 and 14 <= steps <= 16  # 60 frames, 4 per action
         obs, info = env.reset(options={"world_seed": 42})
         assert info["world_seed"] == 42 and instance.seeds == [5.0, 9.0, 42.0]

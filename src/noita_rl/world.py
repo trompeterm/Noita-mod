@@ -5,10 +5,12 @@
 
 Each episode is a new game of the real world (vanilla terrain, enemies and starting
 loadout) from the normal start, with a frozen world seed, played until the player dies or
-the time is up (mod/files/agent/world.lua). The headline score is the mean depth reached:
-how far below the spawn point the player got, in world pixels. Survival time and gold are
-reported alongside, but they don't score: standing still survives and keeps its gold
-(the noop baseline shows how much).
+the time is up (mod/files/agent/world.lua). The headline score is the mean underground
+depth: how far below the spawn point the player got, in world pixels, counting only
+places outside the surface biome around the start (0 for a game that never left it).
+Walking down the mountain outside is not progress; the Mines and everything after are.
+Raw depth (surface included), survival time and gold are reported alongside, but they
+don't score: standing still survives and keeps its gold (the noop baseline shows how much).
 
 The agent sees the same observation and actions as in rooms, so any checkpoint can play.
 What differs: there is no goal (objective "survive", no goal marker), x and y are relative
@@ -43,13 +45,14 @@ STATS_FILE = "noita_rl_world.txt"  # NoitaWorld.STATS_FILE
 class WorldSuite:
     seeds: tuple[int, ...]
     seconds: int  # game time per episode
+    games: int = 2  # per seed: games aren't deterministic, and two show how far apart they land
 
 
 WORLD_SUITES = {
     "world_v1": WorldSuite(seeds=(11, 23, 37, 41, 59, 67, 71, 83, 97, 101, 113, 127, 131, 149, 157, 163),
                            seconds=180),
     # Not a benchmark: a quick check that world mode runs on a machine (two short games).
-    "world_smoke": WorldSuite(seeds=(1, 2), seconds=30),
+    "world_smoke": WorldSuite(seeds=(1, 2), seconds=30, games=1),
 }
 
 
@@ -60,9 +63,12 @@ def world_suite(name: str) -> WorldSuite:
         raise ValueError(f"Unknown world suite {name!r}. Available: {', '.join(sorted(WORLD_SUITES))}") from None
 
 
+SCORE = "underground_depth"  # what the headline measures; part of a suite's fingerprint
+
+
 def world_suite_hash(suite: WorldSuite) -> str:
-    """Fingerprint of a world suite (pinned in tests/test_world.py)."""
-    text = f"{','.join(map(str, suite.seeds))}|{suite.seconds}"
+    """Fingerprint of a world suite and its score (pinned in tests/test_world.py)."""
+    text = f"{','.join(map(str, suite.seeds))}|{suite.seconds}|{suite.games}|{SCORE}"
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -158,7 +164,8 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
 
 
 class RandomPolicy:
-    """Uniformly random actions from a fixed seed (a baseline)."""
+    """Uniformly random actions (a baseline), seeded per world so every world gets its own
+    sequence and a replayed game gets the same one."""
 
     name = "random"
 
@@ -166,8 +173,8 @@ class RandomPolicy:
         self.seed = seed
         self.reset()
 
-    def reset(self) -> None:
-        self.rng = np.random.default_rng(self.seed)
+    def reset(self, seed: int | None = None) -> None:
+        self.rng = np.random.default_rng(self.seed if seed is None else seed)
 
     def act(self, obs, explore: bool = False) -> int:
         return int(self.rng.integers(len(MOVEMENT_ACTIONS)))
@@ -189,7 +196,9 @@ def play_world(env, policy, world_seed: int, explore: bool, max_tries: int = 3) 
     """One scored episode in the world with `world_seed`; a crashed one is replayed."""
     infra = 0
     for _ in range(max_tries):
-        if hasattr(policy, "reset"):
+        if isinstance(policy, RandomPolicy):
+            policy.reset(world_seed)
+        elif hasattr(policy, "reset"):
             policy.reset()
         obs, _ = env.reset(options={"world_seed": world_seed})
         while True:
@@ -198,13 +207,33 @@ def play_world(env, policy, world_seed: int, explore: bool, max_tries: int = 3) 
                 break
         if info["reason"] not in ("crash", "desync"):
             stats = info.get("world", {})
+            check_seed(stats, world_seed)
             return {"seed": world_seed, "reason": info["reason"], "seconds": info["steps"] / 60,
-                    "depth": stats.get("max_depth", 0.0), "gold": stats.get("gold", 0.0),
+                    "depth": stats.get("underground_depth", 0.0), "surface_depth": stats.get("max_depth", 0.0),
+                    "game_seed": stats.get("game_seed", ""), "gold": stats.get("gold", 0.0),
                     "hp": stats.get("hp", 0.0), "deepest_biome": stats.get("deepest_biome", "?"),
                     "biomes": sorted(stats.get("biomes", {})), "min_x": stats.get("min_x", 0.0),
                     "max_x": stats.get("max_x", 0.0), "infra_failures": infra}
         infra += 1
     return {"seed": world_seed, "reason": "infra", "infra_failures": infra}
+
+
+def check_seed(stats: dict, world_seed: int) -> None:
+    """The game must have played the world asked for: init.lua falls back to seed 1 if it
+    can't read the setting, which would quietly score every seed on the same world."""
+    game_seed = stats.get("game_seed", "")
+    if isinstance(game_seed, float) and int(game_seed) != int(world_seed):
+        raise RuntimeError(f"Asked for world seed {world_seed}, but the game played seed {int(game_seed)}")
+
+
+def repeat_spread(scored: list[dict]) -> float | None:
+    """Mean absolute difference in depth between two games of the same seed (games aren't
+    deterministic): how far apart two runs of the same policy can land."""
+    by_seed: dict[int, list[float]] = {}
+    for e in scored:
+        by_seed.setdefault(e["seed"], []).append(e["depth"])
+    gaps = [abs(d[0] - d[1]) for d in by_seed.values() if len(d) >= 2]
+    return float(np.mean(gaps)) if gaps else None
 
 
 def summarize_world(episodes: list[dict]) -> dict:
@@ -213,8 +242,11 @@ def summarize_world(episodes: list[dict]) -> dict:
         return {"score": None, "episodes": episodes}
     depths = [e["depth"] for e in scored]
     return {
-        "score": float(np.mean(depths)),  # mean depth reached, world px: the headline
+        "score": float(np.mean(depths)),  # mean underground depth, world px: the headline
         "median_depth": float(np.median(depths)),
+        "underground": sum(e["depth"] > 0 for e in scored) / len(scored),
+        "mean_surface_depth": float(np.mean([e.get("surface_depth", 0.0) for e in scored])),
+        "repeat_spread": repeat_spread(scored),
         "survived": sum(e["reason"] == "timeout" for e in scored) / len(scored),
         "mean_seconds": float(np.mean([e["seconds"] for e in scored])),
         "mean_gold": float(np.mean([e["gold"] for e in scored])),
@@ -225,18 +257,22 @@ def summarize_world(episodes: list[dict]) -> dict:
 
 
 def format_world(label: str, summary: dict) -> str:
-    lines = [label, f"  {'seed':>6}  {'depth':>7}  {'time':>6}  {'gold':>5}  end       deepest biome"]
+    lines = [label, f"  {'seed':>6}  {'depth':>7}  {'surface':>7}  {'time':>6}  {'gold':>5}  end       deepest biome"]
     for e in summary["episodes"]:
         if e["reason"] == "infra":
             lines.append(f"  {e['seed']:>6}  (the game crashed {e['infra_failures']} times: not scored)")
             continue
-        lines.append(f"  {e['seed']:>6}  {e['depth']:>7.0f}  {e['seconds']:>5.0f}s  {e['gold']:>5.0f}  "
+        lines.append(f"  {e['seed']:>6}  {e['depth']:>7.0f}  {e.get('surface_depth', 0):>7.0f}  "
+                     f"{e['seconds']:>5.0f}s  {e['gold']:>5.0f}  "
                      f"{e['reason']:<9} {e['deepest_biome']}")
     if summary["score"] is None:
         lines.append("  score: - (no episode finished)")
     else:
-        lines.append(f"  score (mean depth): {summary['score']:.0f} px   median {summary['median_depth']:.0f} px   "
-                     f"survived {summary['survived']:.0%}   mean gold {summary['mean_gold']:.0f}")
+        spread = summary["repeat_spread"]
+        lines.append(f"  score (mean underground depth): {summary['score']:.0f} px   median "
+                     f"{summary['median_depth']:.0f} px   underground {summary['underground']:.0%}   "
+                     f"survived {summary['survived']:.0%}   mean gold {summary['mean_gold']:.0f}"
+                     + ("" if spread is None else f"   repeats differ by {spread:.0f} px"))
     return "\n".join(lines)
 
 

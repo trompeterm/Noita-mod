@@ -22,6 +22,9 @@ W.NEARBY = 256          -- world px: enemies and gold this close are sensed
 W.STATS_FILE = "noita_rl_world.txt"
 W.BIOME_EVERY = 10      -- frames between biome samples
 W.DEFAULT_FRAMES = 5 * 60 * 60
+-- What Noita's biome map calls the open air around the start (the mountain, the lake):
+-- depth there is not progress, so the score only counts depth reached anywhere else.
+W.SURFACE = "_EMPTY_"
 
 local function first(entity, kind)
     return EntityGetFirstComponentIncludingDisabled(entity, kind)
@@ -62,6 +65,7 @@ function W.spawn(w, player)
     w.ox, w.oy = EntityGetTransform(player)
     w.start_frame = GameGetFrameNum()
     w.max_y, w.min_x, w.max_x = w.oy, w.ox, w.ox
+    w.underground_y = nil -- deepest y away from the surface biome (nil: never left it)
     w.deepest_biome = biome_at(w.ox, w.oy)
 end
 
@@ -80,7 +84,13 @@ end
 local function track(w, x, y, now)
     if y > w.max_y then
         w.max_y = y
-        w.deepest_biome = biome_at(x, y)
+    end
+    if not w.underground_y or y > w.underground_y then
+        local biome = biome_at(x, y)
+        if biome ~= W.SURFACE then
+            w.underground_y = y
+            w.deepest_biome = biome
+        end
     end
     if x < w.min_x then w.min_x = x end
     if x > w.max_x then w.max_x = x end
@@ -98,10 +108,11 @@ function W.write_stats(w, s)
     local visited = {}
     for _, biome in ipairs(w.biome_order) do table.insert(visited, biome .. "@" .. w.biomes[biome]) end
     local lines = {
-        "seed=" .. tostring(w.seed), "frame=" .. s.steps, "max_frames=" .. w.max_frames,
+        "seed=" .. tostring(w.seed), "game_seed=" .. stat("world_seed"), "frame=" .. s.steps, "max_frames=" .. w.max_frames,
         "terminal=" .. (w.done and 1 or 0), "reason=" .. s.reason,
         "spawn_x=" .. w.ox, "spawn_y=" .. w.oy, "x=" .. (w.x or w.ox), "y=" .. (w.y or w.oy),
-        "max_depth=" .. (w.max_y - w.oy), "min_x=" .. (w.min_x - w.ox), "max_x=" .. (w.max_x - w.ox),
+        "max_depth=" .. (w.max_y - w.oy),
+        "underground_depth=" .. (w.underground_y and math.max(0, w.underground_y - w.oy) or 0), "min_x=" .. (w.min_x - w.ox), "max_x=" .. (w.max_x - w.ox),
         "hp=" .. s.hp, "max_hp=" .. s.max_hp, "gold=" .. s.gold,
         "biome=" .. (w.biome or "?"), "deepest_biome=" .. w.deepest_biome,
         "biomes=" .. table.concat(visited, ","),

@@ -190,6 +190,11 @@ class NoitaInstance:
 
     def restart(self) -> None:
         self.log(f"Restarting Noita in {self.workdir}")
+        # The game folder is rebuilt on start: show why the game stopped while we still can.
+        log = self.game / "logger.txt"
+        if log.is_file():
+            tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]
+            self.log("Last lines of its logger.txt:\n  " + "\n  ".join(tail))
         self.start()
 
     def __enter__(self) -> NoitaInstance:

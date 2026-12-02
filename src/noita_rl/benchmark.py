@@ -213,7 +213,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         help=f"Test rooms: {', '.join(sorted(SUITES))}; the real game: {', '.join(sorted(WORLD_SUITES))}")
     parser.add_argument("--episodes", type=positive_int,
                         help="Attempts per room (default: 3; Noita isn't deterministic, so one can mislead), "
-                             "or games per seed in a world suite (default: 1)")
+                             "or games per seed in a world suite (default: the suite's, 2 for world_v1)")
     parser.add_argument("--jobs", type=positive_int, default=1,
                         help="World suites: games played at once, one process each (default: 1)")
     parser.add_argument("--scripted", nargs="?", const="all", metavar="NAMES",
@@ -314,9 +314,9 @@ def write_results(args: argparse.Namespace, checkpoint: Path | None, results: di
 
 def run_world_suite(args: argparse.Namespace, checkpoint: Path | None, action_repeat: int) -> int:
     """The real game (noita_rl.world): every policy plays every seed of the suite."""
-    from noita_rl.world import run_world, world_baselines
+    from noita_rl.world import run_world, world_baselines, world_suite
 
-    args.episodes = args.episodes or 1
+    args.episodes = args.episodes or world_suite(args.suite).games
     results = {"suite": args.suite, "action_repeat": action_repeat,
                "checkpoint": str(checkpoint) if checkpoint else None,
                "time": datetime.now().isoformat(timespec="seconds"), "policies": {}}
@@ -335,7 +335,7 @@ def run_world_suite(args: argparse.Namespace, checkpoint: Path | None, action_re
         headline = "sampled" if "sampled" in results["policies"] else modes[0]
         results["score"], results["score_actions"] = results["policies"][headline]["score"], headline
         scores = {mode: r["score"] for mode, r in results["policies"].items()}
-        print("Score (mean depth): " + ", ".join(f"{mode} {'-' if v is None else f'{v:.0f} px'}"
+        print("Score (mean underground depth): " + ", ".join(f"{mode} {'-' if v is None else f'{v:.0f} px'}"
                                                  for mode, v in scores.items()), flush=True)
     write_results(args, checkpoint, results)
     return 0
