@@ -143,6 +143,7 @@ def scripted_policies() -> list[ScriptedPolicy]:
             # Levitation: rise straight up, then drift sideways.
             ScriptedPolicy(f"climb_{side}", [(("jump",), 10), ((side,), 4)]),
             ScriptedPolicy(f"climb_high_{side}", [(("jump",), 20), ((side,), 10)]),
+            ScriptedPolicy(f"glide_{side}", [(jump, 24), ((side,), 4)]),  # long diagonal flights
         ]
     return policies
 
