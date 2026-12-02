@@ -136,6 +136,41 @@ def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[st
         gpu=gpu_device(gpu or os.environ.get("NOITA_GPU", ""), index))
 
 
+@register_env("noita-world")
+def _noita_world(game_dir: str = "", workdir: str = "", seconds: int = 120, action_repeat: int = 4,
+                 index: int = 0, render_threads: int = 2, overlay: bool = False, gpu: str = "",
+                 seeds: list[int] | None = None, seed: int = 0, prelaunch: bool = True,
+                 step_timeout_s: float = 20.0,
+                 reward_depth: float = 0.01, reward_explore: float = 0.001,
+                 reward_death: float = 5.0) -> gym.Env:
+    """Linux: Noita's real world (noita_rl.world), a new game every episode, for training.
+
+    seeds: the worlds to cycle through; default: random worlds (never the benchmark's),
+    different for every env (`seed` and `index` seed the draw). seconds: game time per
+    episode. prelaunch: start the next game while this one plays (two games per env).
+    step_timeout_s: a game silent this long is dropped (the episode is cut short, the next
+    reset starts a new world); a step is a fraction of a second, a freeze stalls every env.
+    reward_*: see WorldNoitaEnv. Same game_dir/workdir/gpu handling as noita-headless.
+    """
+    import os
+    from pathlib import Path
+
+    from noita_rl.world import WorldNoitaEnv
+
+    game_dir = game_dir or os.environ.get("NOITA_GAME_DIR", "")
+    workdir = workdir or os.environ.get("NOITA_WORKDIR", "")
+    if not game_dir or not workdir:
+        raise ValueError("noita-world needs env_params.game_dir and env_params.workdir "
+                         "(or NOITA_GAME_DIR / NOITA_WORKDIR)")
+    return WorldNoitaEnv(
+        game_dir=game_dir, workdir=Path(workdir) / f"env{index}", seeds=seeds, seconds=seconds,
+        action_repeat=action_repeat, render_threads=render_threads, overlay=overlay,
+        gpu=gpu_device(gpu or os.environ.get("NOITA_GPU", ""), index), prelaunch=prelaunch,
+        seed_rng=[seed, index], step_timeout_s=step_timeout_s, reward_depth=reward_depth,
+        reward_explore=reward_explore,
+        reward_death=reward_death)
+
+
 @register_env("toy")
 def _toy(**params) -> gym.Env:
     from noita_rl.envs.toy import ToyCourseEnv

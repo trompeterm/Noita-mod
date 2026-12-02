@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import time
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -35,10 +36,12 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 
+from noita_rl.channel import NO_COMMAND, FileChannel
 from noita_rl.env import MOVEMENT_ACTIONS, HeadlessNoitaEnv
 from noita_rl.telemetry.agent_packet import sensor_vector
 
 STATS_FILE = "noita_rl_world.txt"  # NoitaWorld.STATS_FILE
+TRAIN_SEEDS = (1000, 2**31 - 1)  # random training worlds; benchmark seeds stay below 1000
 
 
 @dataclass(frozen=True)
@@ -98,37 +101,106 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
     """Headless Noita in the real world (mode "world"): one game per episode.
 
     reset(options={"world_seed": N}) starts a new game with world seed N; without it, the
-    next of `seeds` in turn. The episode ends when the player dies (terminated) or after
-    `seconds` of game time (truncated); info["world"] then holds the mod's stats (depth,
-    biomes, gold, ...). A crashed game ends the episode with reason "crash", like rooms.
+    next of `seeds` in turn, or with seeds=None a random seed from TRAIN_SEEDS (never a
+    benchmark seed). The episode ends when the player dies (terminated) or after `seconds`
+    of game time (truncated); info["world"] then holds the mod's stats (depth, biomes, ...).
+    A crashed game ends the episode with reason "crash", like rooms.
+
+    The reward (world.lua, W.reward) pays `reward_depth` per px of new underground depth and
+    `reward_explore` per px of new ground covered sideways, and costs `reward_death` for dying.
+
+    prelaunch: start the next game as soon as this one starts, so it loads while this one
+    plays and a reset takes no time (in a VecEnv, one env's minute-long launch stalls all of
+    them). It runs two games per env; the waiting one sits paused at its first frame. The
+    game is started from this thread: games die with the thread that started them
+    (instance.py), so a helper thread would take its game with it.
     """
 
-    def __init__(self, *, game_dir: str | Path, workdir: str | Path, seeds: Sequence[int] = (1,),
+    def __init__(self, *, game_dir: str | Path, workdir: str | Path, seeds: Sequence[int] | None = (1,),
                  seconds: int = 180, action_repeat: int = 4,
                  action_buttons: Sequence[Sequence[str]] = MOVEMENT_ACTIONS, render_threads: int = 2,
                  overlay: bool = False, gpu: str = "", step_timeout_s: float = 60.0,
-                 launch_timeout_s: float = 240.0, max_restarts: int = 20, instance=None) -> None:
-        if not seeds:
-            raise ValueError("seeds: give at least one world seed")
+                 launch_timeout_s: float = 240.0, max_restarts: int = 20, instance=None,
+                 make_instance=None, prelaunch: bool = False, seed_rng: int | Sequence[int] = 0,
+                 reward_depth: float = 0.01, reward_explore: float = 0.001, reward_death: float = 5.0) -> None:
+        if seeds is not None and not seeds:
+            raise ValueError("seeds: give at least one world seed, or None for random training seeds")
         if seconds < 1:
             raise ValueError("seconds must be positive")
-        if instance is None:
-            from noita_rl.platform.linux.instance import NoitaInstance
+        if make_instance is None:
+            if instance is not None:
+                slots = [instance]
+                make_instance = lambda slot: slots[slot]  # noqa: E731
+            else:
+                from noita_rl.platform.linux.instance import NoitaInstance
 
-            instance = NoitaInstance(Path(game_dir), Path(workdir), ["flat"], render_threads=render_threads,
-                                     overlay=overlay, gpu=gpu)
+                def make_instance(slot: int):
+                    # With prelaunch, each of the two games gets its own folder (and display).
+                    folder = Path(workdir) / f"slot{slot}" if prelaunch else Path(workdir)
+                    return NoitaInstance(Path(game_dir), folder, ["flat"], render_threads=render_threads,
+                                         overlay=overlay, gpu=gpu)
+        self._slots = [make_instance(0), make_instance(1) if prelaunch else None]
         super().__init__(game_dir=game_dir, workdir=workdir, action_repeat=action_repeat,
                          action_buttons=action_buttons, step_timeout_s=step_timeout_s,
-                         launch_timeout_s=launch_timeout_s, max_restarts=max_restarts, instance=instance)
-        self.seeds = [int(s) for s in seeds]
+                         launch_timeout_s=launch_timeout_s, max_restarts=max_restarts,
+                         instance=self._slots[0])
+        self.seeds = None if seeds is None else [int(s) for s in seeds]
         self.seconds = int(seconds)
+        self.rewards = {"depth": float(reward_depth), "explore": float(reward_explore), "death": float(reward_death)}
+        self.prelaunch = prelaunch
+        self._rng = np.random.default_rng(seed_rng)
         self._next = 0
+        self._spare = None  # (thread, result dict) of the game starting in the background
         self.world_seed: int | None = None
         self.room_names = []
 
     def _settings(self, seed: int) -> dict[str, Any]:
-        return {"noita_rl.mode": "world", "noita_rl.world_seed": float(seed),
-                "noita_rl.world_frames": float(self.seconds * 60)}
+        settings = {"noita_rl.mode": "world", "noita_rl.world_seed": float(seed),
+                    "noita_rl.world_frames": float(self.seconds * 60)}
+        settings.update({f"noita_rl.world_reward_{k}": v for k, v in self.rewards.items()})
+        return settings
+
+    def _next_seed(self) -> int:
+        if self.seeds is None:
+            return int(self._rng.integers(*TRAIN_SEEDS))
+        seed = self.seeds[self._next % len(self.seeds)]
+        self._next += 1
+        return seed
+
+    def _launch(self, instance, seed: int) -> FileChannel:
+        """Start a game of world `seed` on `instance` and attach to it, retrying a failed start."""
+        instance.settings.update(self._settings(seed))
+        for _ in range(3):
+            instance.start()  # closes any game it was running
+            channel = FileChannel(instance.channel_dir)
+            try:
+                channel.sync(self.launch_timeout_s, alive=instance.running)
+                return channel
+            except TimeoutError as error:
+                print(f"Noita in {instance.workdir} did not start: {error}", flush=True)
+        raise RuntimeError(f"Noita in {instance.workdir} did not start 3 times")
+
+    def _start_spare(self) -> None:
+        """Start the next game now (it loads while this one plays); attach to it at reset."""
+        instance = self._slots[1] if self._slots[0] is self.instance else self._slots[0]
+        seed = self._next_seed()
+        instance.settings.update(self._settings(seed))
+        instance.start()
+        self._spare = (instance, seed, time.monotonic())
+
+    def _take_spare(self) -> tuple[Any, FileChannel, int] | None:
+        """The prelaunched game, once it is ready; None if it failed to start."""
+        instance, seed, started = self._spare
+        self._spare = None
+        channel = FileChannel(instance.channel_dir)
+        try:
+            left = max(5.0, self.launch_timeout_s - (time.monotonic() - started))
+            channel.sync(left, alive=instance.running)
+        except TimeoutError as error:
+            print(f"The next game in {instance.workdir} did not start ({error}); starting one now", flush=True)
+            instance.close()
+            return None
+        return instance, channel, seed
 
     def stats(self) -> dict[str, Any]:
         try:
@@ -145,22 +217,50 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
         gym.Env.reset(self, seed=seed)
         world_seed = (options or {}).get("world_seed")
-        if world_seed is None:
-            world_seed = self.seeds[self._next % len(self.seeds)]
-            self._next += 1
-        self.world_seed = int(world_seed)
-        self.instance.settings.update(self._settings(self.world_seed))
         self._needs_reset = True
-        self._connect(restart=False)  # a new game: start() closes the old one first
+        channel = None
+        if world_seed is None and self._spare is not None:
+            spare = self._take_spare()
+            if spare is not None:
+                self.instance.close()
+                self.instance, channel, world_seed = spare
+        if channel is None:
+            world_seed = self._next_seed() if world_seed is None else int(world_seed)
+            channel = self._launch(self.instance, world_seed)
+        self.channel, self.world_seed = channel, int(world_seed)
         packet = self.channel.read(self.channel.seq, self.step_timeout_s, alive=self._alive)[1]
         self._packet, self._needs_reset = packet, False
+        if self.prelaunch:
+            self._start_spare()
         return sensor_vector(packet), self._info(packet)
 
     def step(self, action: int):
-        obs, reward, terminated, truncated, info = super().step(action)
+        if self._needs_reset:
+            raise gym.error.ResetNeeded("Call reset() before stepping or after an episode ends/errors.")
+        if not self.action_space.contains(action):
+            raise ValueError(f"Action {action!r} is outside {self.action_space}")
+        previous = self._packet
+        try:
+            packet = self._act(self._masks[int(action)], NO_COMMAND, self.settings.action_repeat)
+        except TimeoutError as error:
+            # A frozen or crashed game: end the episode as cut short and drop the game. Unlike
+            # rooms, there is nothing to restart: the next reset starts (or takes) a new world.
+            print(f"Noita in {self.instance.workdir} stopped answering: {error}; dropping that game", flush=True)
+            self.instance.close()
+            self.channel = None
+            obs, reward, terminated, truncated, info = self._cut_short(previous, "crash")
+            info["world"] = {}
+            return obs, reward, terminated, truncated, info
+        obs, reward, terminated, truncated, info = self._transition(previous, packet)
         if terminated or truncated:
-            info["world"] = self.stats() if info.get("reason") not in ("crash", "desync") else {}
+            info["world"] = self.stats()
         return obs, reward, terminated, truncated, info
+
+    def close(self) -> None:
+        if self._spare is not None:
+            self._spare[0].close()
+            self._spare = None
+        super().close()
 
 
 class RandomPolicy:

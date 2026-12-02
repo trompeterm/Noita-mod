@@ -18,7 +18,9 @@ from typing import Any
 EPISODE_FIELDS = ["episode", "step", "room", "room_count", "reason", "is_success", "return",
                   "length", "game_seconds", "completed_courses",
                   # what was played: the room, and with a curriculum the task it came from
-                  "room_name", "track", "difficulty", "task_seed", "curriculum_version"]
+                  "room_name", "track", "difficulty", "task_seed", "curriculum_version",
+                  # the real world (noita-world): underground depth (the benchmark's score), all depth
+                  "depth", "surface_depth", "biome"]
 
 
 def read_rows(path: Path) -> list[dict[str, str]]:
@@ -84,10 +86,16 @@ class RunLogger:
             **{key: info.get(key, "") for key in ("room_name", "track", "difficulty", "task_seed",
                                                   "curriculum_version")},
         }
+        world = info.get("world")
+        if world:
+            row["depth"] = round(float(world.get("underground_depth", 0.0)), 1)
+            row["surface_depth"] = round(float(world.get("max_depth", 0.0)), 1)
+            row["biome"] = world.get("deepest_biome", "")
         self._episodes.write([[row.get(field, "") for field in self._fields]])
         if not self.quiet:
             rate = sum(self.recent) / len(self.recent)
             where = (f"{row['room_name']} (d {row['difficulty']:.2f})" if row["track"] != ""
+                     else f"{row['room_name']} depth {row['depth']:.0f}" if world
                      else f"room {row['room']}/{row['room_count']}")
             print(f"step {step} | {where} | episode {self.episodes}: "
                   f"{row['reason']} | return {episode_return:.3f} | game time {row['game_seconds']:.1f}s | "

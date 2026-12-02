@@ -11,7 +11,10 @@
 --                about +-3276 px; the real depth is in the stats file)
 --   objective    "survive" and no goal: the real game has no goal marker
 --   enemies/gold the nearest ones within NEARBY px, found by tag
---   reward       always 0: world mode is for scoring, not (yet) for training
+--   reward       for training (W.reward): + per px of new underground depth (the benchmark's
+--                score), + a little per px of new ground covered sideways (to find the way
+--                in at all), - a fixed amount for dying, so dying always costs more than
+--                running out of time. Scales: noita_rl.world_reward_{depth,explore,death}.
 -- What the benchmark scores goes to a stats file in the channel directory, rewritten at
 -- every decision frame before the observation (key=value lines, see W.write_stats).
 NoitaWorld = {}
@@ -25,6 +28,7 @@ W.DEFAULT_FRAMES = 5 * 60 * 60
 -- What Noita's biome map calls the open air around the start (the mountain, the lake):
 -- depth there is not progress, so the score only counts depth reached anywhere else.
 W.SURFACE = "_EMPTY_"
+W.REWARD = {depth = 0.01, explore = 0.001, death = 5}
 
 local function first(entity, kind)
     return EntityGetFirstComponentIncludingDisabled(entity, kind)
@@ -50,7 +54,12 @@ end
 
 function W.new(channel)
     local frames = math.floor(tonumber(ModSettingGet("noita_rl.world_frames")) or W.DEFAULT_FRAMES)
+    local scales = {}
+    for key, default in pairs(W.REWARD) do
+        scales[key] = tonumber(ModSettingGet("noita_rl.world_reward_" .. key)) or default
+    end
     return {channel = channel, max_frames = math.max(1, frames), seed = ModSettingGet("noita_rl.world_seed"),
+            scales = scales, episode_return = 0,
             control_state = {}, biomes = {}, biome_order = {}, buttons = 0, aim_x = 0, aim_y = 0,
             overlay = ModSettingGet("noita_rl.agent_overlay") ~= false}
 end
@@ -117,11 +126,22 @@ function W.write_stats(w, s)
         "biome=" .. (w.biome or "?"), "deepest_biome=" .. w.deepest_biome,
         "biomes=" .. table.concat(visited, ","),
         "enemies_killed=" .. stat("enemies_killed"), "damage_taken=" .. stat("damage_taken"),
+        "episode_return=" .. w.episode_return,
     }
     local file = io.open(w.channel.dir .. W.STATS_FILE, "wb")
     if not file then return end
     file:write(table.concat(lines, "\n") .. "\n")
     file:close()
+end
+
+-- This frame's reward, from what track() just measured (before/after of the extents).
+function W.reward(w, before, died)
+    local sc = w.scales
+    local depth = w.underground_y and math.max(0, w.underground_y - w.oy) or 0
+    local width = w.max_x - w.min_x
+    local reward = sc.depth * (depth - before.depth) + sc.explore * (width - before.width)
+    if died then reward = reward - sc.death end
+    return reward
 end
 
 local function blank_sense(w)
@@ -139,6 +159,7 @@ function W.update(w, gui)
     local now = GameGetFrameNum()
     local alive = EntityGetIsAlive(w.player)
     local s
+    local before = {depth = w.underground_y and math.max(0, w.underground_y - w.oy) or 0, width = w.max_x - w.min_x}
     if alive then
         s = A.sense({player = w.player, room = {}, ox = w.ox, oy = w.oy, nearby = W.NEARBY, model = EditorModel})
         local x, y = EntityGetTransform(w.player)
@@ -148,19 +169,22 @@ function W.update(w, gui)
     else
         s = blank_sense(w)
     end
+    local reward = 0
     if not w.done then
         local steps = now - w.start_frame
         local reason
         if not alive or s.hp <= 0.04 then reason = A.REASON.died
         elseif steps >= w.max_frames then reason = A.REASON.timeout end
         if reason then w.done = {reason = reason, frame = now, steps = steps} end
+        reward = W.reward(w, before, reason == A.REASON.died)
+        w.episode_return = w.episode_return + reward
     end
     s.frame, s.episode, s.cmd_seq = now, 1, 0
     s.room_index, s.room_count, s.attempt, s.objective = 1, 1, 1, 4 -- objective: survive
     s.terminal, s.reason = w.done ~= nil, w.done and w.done.reason or 0
     s.steps = w.done and w.done.steps or (now - w.start_frame)
     s.max_steps = w.max_frames
-    s.reward, s.episode_return, s.overlay = 0, 0, w.overlay
+    s.reward, s.episode_return, s.overlay = reward, w.episode_return, w.overlay
     s.buttons, s.aim_x, s.aim_y = w.buttons or 0, w.aim_x or 0, w.aim_y or 0
     local bytes = A.pack(s)
     local top = A.draw_strip(gui, bytes)

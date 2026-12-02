@@ -69,6 +69,9 @@ def test_world_mode_plays_the_real_world_until_death(game, tmp_path):  # noqa: F
     game.execute("py = 215; px = 250; frame = 105; noita_editor_pre_update(); noita_editor_update()")
     _, p = channel.read()
     assert (p.x, p.y) == (23, 300)
+    # Reward: 0.01 per px of underground depth (surface depth earns nothing) + 0.001 per px
+    # of new ground covered sideways.
+    assert p.episode_return == pytest.approx(0.01 * 300 + 0.001 * 23, abs=0.002)
     stats = parse_stats((tmp_path / "noita_rl_world.txt").read_text())
     assert stats["max_depth"] == 300 and stats["underground_depth"] == 300
     assert stats["deepest_biome"] == "$biome_coalmine" and stats["seed"] == 7 and stats["game_seed"] == 7
@@ -77,6 +80,7 @@ def test_world_mode_plays_the_real_world_until_death(game, tmp_path):  # noqa: F
     game.execute("py = 0; hp = 0; frame = 106; noita_editor_update()")  # died: a decision at once
     _, p = channel.read()
     assert p.terminal and p.reason == Reason.DIED and p.steps == 6
+    assert p.reward == pytest.approx(-5) and p.episode_return == pytest.approx(3.023 - 5, abs=0.002)
     stats = parse_stats((tmp_path / "noita_rl_world.txt").read_text())
     assert stats["terminal"] == 1 and stats["max_depth"] == 300 and stats["reason"] == Reason.DIED
     assert game.eval("settings['noita_rl.debug_stage']") == "world_spawn"
@@ -93,6 +97,7 @@ def test_world_mode_ends_on_time_and_when_the_player_is_gone(game, tmp_path):  #
     game.execute("frame = 110; noita_editor_update()")
     _, p = channel.read()
     assert p.terminal and p.reason == Reason.TIMEOUT and p.steps == 10
+    assert p.episode_return == 0  # running out of time costs nothing; dying costs 5
     # A player that stops existing (polymorph, ...) ends the episode as a death, and the game
     # keeps answering instead of going silent.
     second = tmp_path / "second"
@@ -263,7 +268,7 @@ def test_world_env_starts_a_new_game_per_episode_and_reports_depth(tmp_path):
             while True:
                 obs, reward, terminated, truncated, info = env.step(2)  # right
                 steps += 1
-                assert reward == 0
+                assert reward >= 0  # moving right covers new ground; the fake world has no underground
                 if terminated or truncated:
                     break
             assert truncated and not terminated and info["reason"] == "timeout"
@@ -273,5 +278,81 @@ def test_world_env_starts_a_new_game_per_episode_and_reports_depth(tmp_path):
             assert world["max_x"] > 50 and 14 <= steps <= 16  # 60 frames, 4 per action
         obs, info = env.reset(options={"world_seed": 42})
         assert info["world_seed"] == 42 and instance.seeds == [5.0, 9.0, 42.0]
+    finally:
+        env.close()
+
+
+def test_reward_scales_come_from_the_env(tmp_path):
+    instance = FakeWorldInstance(tmp_path)
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=1, instance=instance,
+                        step_timeout_s=5, launch_timeout_s=10, reward_explore=0.5)
+    try:
+        env.reset()
+        assert instance.settings["noita_rl.world_reward_explore"] == 0.5
+        assert instance.settings["noita_rl.world_reward_death"] == 5.0
+        _, reward, *_ = env.step(2)  # right: 1 px per frame for 4 frames
+        assert reward == pytest.approx(0.5 * 4, abs=0.6)
+    finally:
+        env.close()
+
+
+def test_prelaunch_starts_the_next_game_while_this_one_plays(tmp_path):
+    folders = [tmp_path / "slot0", tmp_path / "slot1"]
+    for folder in folders:
+        folder.mkdir()
+    instances = [FakeWorldInstance(folder) for folder in folders]
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=None, seconds=1, prelaunch=True,
+                        make_instance=lambda slot: instances[slot], seed_rng=[0, 3],
+                        step_timeout_s=5, launch_timeout_s=10)
+    try:
+        seen = []
+        for _ in range(3):
+            _, info = env.reset()
+            seen.append((env.instance, info["world_seed"]))
+            assert env._spare is not None  # the next game is already on its way
+            while True:
+                *_, terminated, truncated, info = env.step(0)
+                if terminated or truncated:
+                    break
+            assert info["world"]["seed"] == seen[-1][1]  # stats from the game that was played
+        # The two games take turns, and every world is a fresh training world.
+        assert [s[0] for s in seen] == [instances[0], instances[1], instances[0]]
+        seeds = [s[1] for s in seen]
+        assert len(set(seeds)) == 3 and all(seed >= 1000 for seed in seeds)
+    finally:
+        env.close()
+    assert not any(instance.running() for instance in instances)
+
+
+def test_training_logs_depth_per_world_episode(tmp_path, capsys):
+    from noita_rl.training.logger import RunLogger, read_rows
+
+    logger = RunLogger(tmp_path)
+    info = {"reason": "died", "steps": 600, "room_name": "world_s1234",
+            "world": {"underground_depth": 312.46, "max_depth": 400.0, "deepest_biome": "$biome_coalmine"}}
+    logger.episode(info, -1.9, 150, 600)
+    row = read_rows(tmp_path / "episodes.csv")[0]
+    assert (row["room_name"], row["depth"], row["surface_depth"], row["biome"]) == ("world_s1234", "312.5", "400.0", "$biome_coalmine")
+    assert "world_s1234 depth 312" in capsys.readouterr().out
+
+
+def test_a_frozen_game_is_dropped_and_the_next_world_takes_over(tmp_path):
+    folders = [tmp_path / "slot0", tmp_path / "slot1"]
+    for folder in folders:
+        folder.mkdir()
+    instances = [FakeWorldInstance(folder) for folder in folders]
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=None, seconds=1, prelaunch=True,
+                        make_instance=lambda slot: instances[slot], step_timeout_s=5, launch_timeout_s=10)
+    try:
+        _, first = env.reset()
+        env.step(0)
+        env.instance.game.stop.set()  # the game dies mid-episode
+        *_, terminated, truncated, info = env.step(0)
+        assert truncated and not terminated and info["reason"] == "crash" and info["world"] == {}
+        assert env.restarts == 0  # nothing relaunched in the middle of a step
+        _, second = env.reset()  # the prelaunched world, at once
+        assert second["world_seed"] != first["world_seed"] and env.instance is instances[1]
+        *_, info = env.step(0)
+        assert info["reason"] == "none"
     finally:
         env.close()
