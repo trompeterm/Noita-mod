@@ -24,6 +24,7 @@ def game(lua):
     lua.execute('''
         settings, stamps, killed = {}, {}, {}
         buttons, frame, hp, money, px, py, enabled = {}, 1, 4, 0, 28, 132, false
+        fly_left = 3
         alive = {}
         GUI_OPTION = {NonInteractive = 1}
         function dofile_once() end
@@ -43,10 +44,12 @@ def game(lua):
         function EntityGetFirstComponentIncludingDisabled(_, kind) return kind end
         function ComponentSetValue2(_, key, value)
             if key == "hp" then hp = value elseif key == "money" then money = value
-            elseif key == "enabled" then enabled = value end
+            elseif key == "enabled" then enabled = value
+            elseif key == "mFlyingTimeLeft" then fly_left = value end
         end
         function ComponentGetValue2(_, key)
-            if key == "hp" then return hp elseif key == "money" then return money end
+            if key == "hp" then return hp elseif key == "money" then return money
+            elseif key == "fly_time_max" then return 3 end
         end
         function EntitySetComponentIsEnabled() error("never disable player components") end
         -- Spawn, then run the one-step-per-frame setup until the editor is ready.
@@ -418,8 +421,9 @@ def test_course_builds_each_room_at_the_origin(game):
     assert game.eval("px") == 28  # player in room 1
     game.execute("frame = 130; px, py = 230, 130; noita_editor_update()")  # reach goal 1
     assert game.eval("px") == 28  # teleported to room 2
-    game.execute("frame = 140; hp = 0; noita_editor_update()")  # die in room 2 -> restart
+    game.execute("frame = 140; hp = 0; fly_left = 0; noita_editor_update()")  # die in room 2 -> restart
     assert game.eval("px") == 28 and game.eval("hp") == 4
+    assert game.eval("fly_left") == 3  # levitation refilled: no fuel carried over between attempts
     game.execute("frame = 150; px, py = 230, 130; noita_editor_update()")
     assert editor_message(game).startswith("COURSE COMPLETE: 2 rooms")
     assert game.eval("px") == 28  # back in the editor

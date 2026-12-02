@@ -86,7 +86,13 @@ local function teleport(room, ox, oy)
     local x, y = M.position(room.spawn)
     EntitySetTransform(E.player, ox + x, oy + y)
     local character = component("CharacterDataComponent")
-    if character then ComponentSetValue2(character, "mVelocity", 0, 0) end
+    if character then
+        ComponentSetValue2(character, "mVelocity", 0, 0)
+        -- Full levitation for every attempt. Otherwise fuel spent in the last attempt
+        -- carries over (it only refills after standing on the ground for a while), and the
+        -- player can barely lift off: hidden state the agent can't see.
+        ComponentSetValue2(character, "mFlyingTimeLeft", ComponentGetValue2(character, "fly_time_max"))
+    end
 end
 
 local function controls(enabled)

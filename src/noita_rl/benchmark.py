@@ -112,8 +112,9 @@ def suite_hash(rooms: list[BenchRoom]) -> str:
 class ScriptedPolicy:
     """Repeats a fixed rhythm of actions, e.g. 6 steps of right+jump then 4 of right.
 
-    Used to show a room is solvable, not to play well. Holding right+jump only hops once
-    (it doesn't levitate); jump alone levitates straight up. So climbing needs a rhythm.
+    Used to show a room is solvable, not to play well. Holding jump (with or without a
+    direction) levitates until the fuel runs out, and holding it doesn't re-jump on landing,
+    so hopping and climbing need a rhythm.
     """
 
     def __init__(self, name: str, pattern: list[tuple[tuple[str, ...], int]]) -> None:
@@ -139,7 +140,7 @@ def scripted_policies() -> list[ScriptedPolicy]:
         policies += [
             ScriptedPolicy(f"walk_{side}", [((side,), 1)]),
             ScriptedPolicy(f"hop_{side}", [(jump, 6), ((side,), 4)]),  # short jumps
-            # Levitation: jump alone rises (side+jump only hops), then drift sideways.
+            # Levitation: rise straight up, then drift sideways.
             ScriptedPolicy(f"climb_{side}", [(("jump",), 10), ((side,), 4)]),
             ScriptedPolicy(f"climb_high_{side}", [(("jump",), 20), ((side,), 10)]),
         ]
