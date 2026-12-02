@@ -250,7 +250,12 @@ def _worker(job: tuple) -> tuple[str, dict]:
     env = WorldNoitaEnv(**{**env_params, "workdir": Path(env_params["workdir"]) / f"world{os.getpid()}"})
     try:
         if checkpoint is not None:
+            import warnings
+
             from noita_rl.agents import load_agent
+
+            # Loading a PPO run's settings with one env warns about its batch size, once per game.
+            warnings.filterwarnings("ignore", message="You have specified a mini-batch size")
 
             policy = load_agent(Path(checkpoint), env.observation_space, env.action_space)
         else:

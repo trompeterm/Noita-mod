@@ -473,6 +473,26 @@ game takes about 12 minutes on a CPU. Use the GPUs on Rosie (`GPU=1`, see
 Like the room suites, `world_v1`'s seeds and time limit are pinned by a hash
 (`tests/test_world.py`): changing them means `world_v2`.
 
+First results on Rosie (16 games at once on 4 GPUs: about 40 game frames per second
+each, so a 180 s game takes about 5 minutes; the baselines took 25 minutes, an agent 12):
+
+| Policy | Mean depth (score) | Median | Deepest | Survived | Reached the Mines |
+|---|---|---|---|---|---|
+| `noop` | 7 px | 7 px | 7 px | 100% | 0 / 16 |
+| `random` | 53 px | 53 px | 53 px | 100% | 0 / 16 |
+| `hop_left` | 158 px | 152 px | 254 px | 94% | 0 / 16 |
+| `hop_right` | **336 px** | 271 px | 800 px | 75% | **15 / 16** |
+| `uniform-s0` (best room agent), sampled | 188 px | 198 px | 279 px | 69% | 0 / 16 |
+| `uniform-s0`, greedy | 214 px | 214 px | 447 px | 69% | 0 / 16 |
+
+The best room-trained agent (100% on `movement_v1`) never gets into the Mines. It beats
+noop and random, but it gets its depth from the hillside outside, and it loses to
+"hop right forever", which falls into the Mines entrance in 15 of 16 worlds. That is the
+gap this benchmark exists to show. Read the score together with the deepest biome:
+walking downhill outside (`hop_left`) scores some depth without entering the game proper.
+`_EMPTY_` is what Noita's biome map calls the surface. Results:
+`runs/world/baselines.json` and `runs/baseline/uniform-s0/benchmarks/world_v1-*.json`.
+
 ### Generated rooms and the curriculum
 
 Instead of a fixed course, headless training can play a new room every episode, made by
