@@ -480,24 +480,28 @@ game takes about 12 minutes on a CPU. Use the GPUs on Rosie (`GPU=1`, see
 Like the room suites, `world_v1`'s seeds, time limit, games per seed and score are pinned
 by a hash (`tests/test_world.py`): changing any of them means `world_v2`.
 
-First results on Rosie (16 games at once on 4 GPUs: about 40 game frames per second
-each, so a 180 s game takes about 5 minutes; the baselines took 25 minutes, an agent 12):
+Results on Rosie (16 games at once on 4 GPUs: about 40 game frames per second each, so a
+180 s game takes about 5 minutes; the baselines took 35 minutes, an agent 20). 32 games
+per policy:
 
-| Policy | Mean depth (score) | Median | Deepest | Survived | Reached the Mines |
+| Policy | Score (underground depth) | Deepest | Got underground | Surface depth | Survived |
 |---|---|---|---|---|---|
-| `noop` | 7 px | 7 px | 7 px | 100% | 0 / 16 |
-| `random` | 53 px | 53 px | 53 px | 100% | 0 / 16 |
-| `hop_left` | 158 px | 152 px | 254 px | 94% | 0 / 16 |
-| `hop_right` | **336 px** | 271 px | 800 px | 75% | **15 / 16** |
-| `uniform-s0` (best room agent), sampled | 188 px | 198 px | 279 px | 69% | 0 / 16 |
-| `uniform-s0`, greedy | 214 px | 214 px | 447 px | 69% | 0 / 16 |
+| `noop` | 0 px | 0 px | 0 / 32 | 7 px | 100% |
+| `random` | 0 px | 0 px | 0 / 32 | 46 px | 100% |
+| `hop_left` | 0 px | 0 px | 0 / 32 | 161 px | 91% |
+| `hop_right` | **266 px** (repeats differ by 22 px) | 342 px | **32 / 32** | 280 px | 78% |
+| `uniform-s0` (best room agent), sampled | 0 px | 0 px | 0 / 32 | 183 px | 84% |
+| `uniform-s0`, greedy | 0 px | 0 px | 0 / 32 | 214 px | 69% |
 
-The best room-trained agent (100% on `movement_v1`) never gets into the Mines. It beats
-noop and random, but it gets its depth from the hillside outside, and it loses to
-"hop right forever", which falls into the Mines entrance in 15 of 16 worlds. That is the
-gap this benchmark exists to show. Read the score together with the deepest biome:
-walking downhill outside (`hop_left`) scores some depth without entering the game proper.
-`_EMPTY_` is what Noita's biome map calls the surface. Results:
+The best room-trained agent (100% on `movement_v1`) never gets underground. It moves with
+purpose (it levitates and covers 700-1,700 px) but always heads left, down the mountain
+toward the lake, and never finds the Mines entrance. "Hop right forever" falls into the
+Mines in every world. That is the gap this benchmark exists to show: the room agent
+learned to reach a goal it is shown, and the real game shows no goal. The first number
+to beat is `hop_right`'s 266 px.
+
+Three of the 128 baseline games froze mid-game (the game stopped answering; `logger.txt`
+showed nothing). Each was restarted and replayed, and every game was scored. Results:
 `runs/world/baselines.json` and `runs/baseline/uniform-s0/benchmarks/world_v1-*.json`.
 
 ### Generated rooms and the curriculum
