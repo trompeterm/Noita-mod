@@ -28,9 +28,10 @@ fi
 
 echo "node $(hostname)  cpus ${SLURM_CPUS_PER_TASK:-?}  gpus ${CUDA_VISIBLE_DEVICES:-none}  scratch $SCRATCH"
 
+# ENVS_DIR: the games' folder under scratch; give runs that share a job different ones.
 noita_rl() {
     singularity exec --cleanenv "${NV[@]}" \
         --bind "$BINDS" --pwd /repo "$SIF" \
-        env PYTHONPATH=/repo/src NOITA_GAME_DIR=/game NOITA_WORKDIR=/scratch/envs HOME=/scratch/home \
+        env PYTHONPATH=/repo/src NOITA_GAME_DIR=/game NOITA_WORKDIR="/scratch/${ENVS_DIR:-envs}" HOME=/scratch/home \
         NOITA_GPU="$NOITA_GPU" python -m noita_rl.cli "$@"
 }
