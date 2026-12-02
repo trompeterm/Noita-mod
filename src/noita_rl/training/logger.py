@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import Any
 
 EPISODE_FIELDS = ["episode", "step", "room", "room_count", "reason", "is_success", "return",
-                  "length", "game_seconds", "completed_courses"]
+                  "length", "game_seconds", "completed_courses",
+                  # what was played: the room, and with a curriculum the task it came from
+                  "room_name", "track", "difficulty", "task_seed", "curriculum_version"]
 
 
 class RunLogger:
@@ -26,8 +28,13 @@ class RunLogger:
         self.quiet = quiet
         self.episodes = 0
         self.recent = deque(maxlen=window)
-        self._episodes_file = (self.output / "episodes.csv").open("a", newline="", encoding="utf-8")
-        self._episodes = csv.DictWriter(self._episodes_file, fieldnames=EPISODE_FIELDS)
+        path = self.output / "episodes.csv"
+        fields = EPISODE_FIELDS
+        if path.is_file() and path.stat().st_size:  # resuming: keep the columns it already has
+            with path.open(newline="", encoding="utf-8") as existing:
+                fields = next(csv.reader(existing), EPISODE_FIELDS)
+        self._episodes_file = path.open("a", newline="", encoding="utf-8")
+        self._episodes = csv.DictWriter(self._episodes_file, fieldnames=fields, extrasaction="ignore")
         if self._episodes_file.tell() == 0:
             self._episodes.writeheader()
         self._metrics_file = (self.output / "metrics.csv").open("a", newline="", encoding="utf-8")
@@ -48,15 +55,19 @@ class RunLogger:
             "is_success": success, "return": round(float(episode_return), 6), "length": length,
             "game_seconds": round(info.get("steps", 0) / 60, 3),
             "completed_courses": info.get("completed_courses", ""),
+            **{key: info.get(key, "") for key in ("room_name", "track", "difficulty", "task_seed",
+                                                  "curriculum_version")},
         }
         self._episodes.writerow(row)
         self._episodes_file.flush()
         if not self.quiet:
             rate = sum(self.recent) / len(self.recent)
-            print(f"step {step} | room {row['room']}/{row['room_count']} | episode {self.episodes}: "
+            where = (f"{row['room_name']} (d {row['difficulty']:.2f})" if row["track"] != ""
+                     else f"room {row['room']}/{row['room_count']}")
+            print(f"step {step} | {where} | episode {self.episodes}: "
                   f"{row['reason']} | return {episode_return:.3f} | game time {row['game_seconds']:.1f}s | "
                   f"success {rate:.0%} over last {len(self.recent)}", flush=True)
-            if info.get("course_complete"):
+            if info.get("course_complete") and row["track"] == "":  # a curriculum has no course to finish
                 print(f"Course completed {info.get('completed_courses')} time(s); back to room 1.", flush=True)
 
     def metrics(self, step: int, values: dict[str, Any]) -> None:

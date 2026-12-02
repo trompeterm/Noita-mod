@@ -30,19 +30,28 @@ def available_envs() -> list[str]:
     return sorted(_ENVS)
 
 
-def make_env(name: str, params: dict[str, Any] | None = None) -> gym.Env:
+def make_env(name: str, params: dict[str, Any] | None = None, curriculum: dict[str, Any] | None = None,
+             seed: int = 0) -> gym.Env:
+    """An env by name. curriculum: sampling parameters (Curriculum.params()) to play a
+    generated room every episode (noita_rl.curriculum.CurriculumEnv)."""
     try:
         factory = _ENVS[name]
     except KeyError:
         raise ValueError(f"Unknown env {name!r}. Available: {', '.join(available_envs())}") from None
-    return factory(**(params or {}))
+    env = factory(**(params or {}))
+    if curriculum:
+        from noita_rl.curriculum import CurriculumEnv
+
+        env = CurriculumEnv(env, curriculum, seed=seed, index=(params or {}).get("index", 0))
+    return env
 
 
-def make_vec_env(name: str, params: dict[str, Any] | None, num_envs: int):
+def make_vec_env(name: str, params: dict[str, Any] | None, num_envs: int,
+                 curriculum: dict[str, Any] | None = None, seed: int = 0):
     """num_envs copies of an env, each in its own process (Stable-Baselines3 SubprocVecEnv).
 
     Each copy gets ``index`` = 0..num_envs-1 if its factory takes one (noita-headless uses
-    it to give every instance its own directory).
+    it to give every instance its own directory, the curriculum to seed its sampler).
     """
     import functools
     import inspect
@@ -52,7 +61,8 @@ def make_vec_env(name: str, params: dict[str, Any] | None, num_envs: int):
     if name not in _ENVS:
         make_env(name, params)  # raises the "unknown env" error
     takes_index = "index" in inspect.signature(_ENVS[name]).parameters
-    factories = [functools.partial(make_env, name, {**(params or {}), **({"index": i} if takes_index else {})})
+    factories = [functools.partial(make_env, name, {**(params or {}), **({"index": i} if takes_index else {})},
+                                   curriculum, seed)
                  for i in range(num_envs)]
     return SubprocVecEnv(factories)
 

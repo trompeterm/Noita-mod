@@ -25,7 +25,7 @@ class Trainer:
     slow_update_s = 0.05
 
     def __init__(self, agent: Agent, env: gym.Env, output: Path, *, steps: int,
-                 checkpoint_every: int = 5_000, quiet: bool = False) -> None:
+                 checkpoint_every: int = 5_000, quiet: bool = False, curriculum=None) -> None:
         self.agent = agent
         self.env = env
         self.output = Path(output)
@@ -36,11 +36,31 @@ class Trainer:
         self.step = agent.steps_done
         self._next_checkpoint = self.step + checkpoint_every
         self.episode_resets = 0  # resets forced by slow updates (real-time envs only)
+        self.curriculum = curriculum  # noita_rl.curriculum.Curriculum, or None
+        if curriculum:
+            self._log_curriculum()
 
     # ----- hooks for agents and callbacks -------------------------------------------------
 
     def record_episode(self, info: dict, episode_return: float, length: int, step: int | None = None) -> None:
         self.logger.episode(info, episode_return, length, self.step if step is None else step)
+        from noita_rl.curriculum import INFRA_REASONS
+
+        if self.curriculum and info.get("reason") not in INFRA_REASONS and self.curriculum.observe(info):
+            self.push_curriculum()
+
+    def push_curriculum(self) -> None:
+        """Send the rule's current parameters to every env's sampler."""
+        params = self.curriculum.params()
+        if hasattr(self.env, "env_method"):  # a VecEnv: one call per env process
+            self.env.env_method("set_curriculum", params)
+        else:
+            self.env.get_wrapper_attr("set_curriculum")(params)
+        self._log_curriculum()
+
+    def _log_curriculum(self) -> None:
+        params = self.curriculum.params()
+        self.logger.metrics(self.step, {f"curriculum/{k}": v for k, v in params.items() if k != "track"})
 
     def log_metrics(self, step: int, values: dict) -> None:
         self.logger.metrics(step, values)
