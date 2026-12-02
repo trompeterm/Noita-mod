@@ -144,6 +144,38 @@ scp course.json dh-mgmt1.hpc.msoe.edu:noita/Noita-mod/
 EXTRA='--set env_params.course="course.json"' sbatch linux/rosie/train.sbatch
 ```
 
+### Generated rooms, benchmarks and other commands
+
+Training on generated rooms (a curriculum, see the main README) is just another config:
+
+```bash
+GPU=1 CONFIG=configs/ppo_curriculum.toml NUM_ENVS=16 BENCHMARK=1 OUTPUT=runs/fixed-0.5 \
+  EXTRA='--set curriculum.difficulty=0.5' sbatch --gres=gpu:t4:1 -c 32 --mem=48G linux/rosie/train.sbatch
+```
+
+`train.sbatch` also takes `OUTPUT` (the run directory) and `BENCHMARK=1` (score the agent
+on the benchmark rooms when training ends). Any other `noita-rl` command runs in the same
+container with `run.sbatch`:
+
+```bash
+sbatch linux/rosie/run.sbatch benchmark runs/<run>
+GPU=1 sbatch --gres=gpu:t4:4 -c 64 --mem=96G linux/rosie/run.sbatch \
+  room movement 0 --check --difficulties 0,0.5,1 --count 12 --jobs 32 --output runs/checks/sweep.json
+```
+
+**At most 4 jobs per user run at once** (the `normal` QOS); the rest wait. To compare
+several settings, put two runs in one job with `arms.sbatch` (each `"name|train flags"`;
+16 games each on 2 GPUs fills about 60 of a node's 72 threads):
+
+```bash
+CONFIG=configs/ppo_curriculum.toml NUM_ENVS=16 STEPS=500000 GPU=1 \
+  sbatch --gres=gpu:t4:2 -c 64 --mem=96G linux/rosie/arms.sbatch \
+  "fixed-0.2-s1|--set curriculum.difficulty=0.2 --seed 1" "uniform-s1|--set curriculum.spread=0.5 --seed 1"
+```
+
+Each run lands in `runs/baseline/<name>/` (set `RUNS`), with its log next to it as
+`<name>.out`.
+
 ### Resuming and results
 
 ```bash
