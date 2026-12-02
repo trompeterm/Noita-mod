@@ -482,14 +482,19 @@ benchmark (held-out rooms; sampled / greedy actions):
 | fixed difficulty 0.8 | 100% / 86% | 100% / 100% |
 | uniform over 0..1 | 100% / 100% | 100% / 100% |
 
-Generated rooms beat the old course once they're hard enough, and uniform is the
-baseline to beat. Difficulty 0.5 failed for reasons other than difficulty (found with
+Generated rooms beat the old course once they're hard enough. `uniform` also succeeded
+on 90% or more of its own rooms in every difficulty band, so the generated rooms are
+learnable at every level (`noita-rl room --check` found a scripted solution for 257 of
+264 sampled rooms; the scripts never pause to refuel levitation). Both `uniform` and
+`fixed 0.8` max out `movement_v1` at 500k steps, so this benchmark can no longer tell
+better rules apart at that budget: compare them earlier in training, or add a harder
+`movement_v2`.
+
+Difficulty 0.5 failed for reasons other than difficulty (found with
 `python linux/rosie/why.py runs/<run>`): seed 0 only learned to go left (97% on left
-rooms, 16% on right); seed 1 learned to die in lava. Dying costs only the damage penalty
-(-0.2), while a 30 s timeout costs -1.8 in per-step penalties, so jumping into lava is
-the cheapest way out of a room the agent can't solve yet. `noita-rl room --check` found
-a scripted solution for 257 of 264 sampled rooms (every one up to 0.5); the other 7
-(0.6-0.8) probably need a pause to refuel levitation, which the scripts never make.
+rooms, 16% on right); seed 1 kept dying in lava. Damage costs -0.2 on every frame the
+player loses HP, and every frame costs -0.001; in that run deaths averaged -5.7 and
+timeouts -12.6, so dying was the cheaper way out of a room it couldn't solve.
 
 ```bash
 GPU=1 CONFIG=configs/ppo_curriculum.toml NUM_ENVS=16 EXTRA='--set curriculum.difficulty=0.6' \

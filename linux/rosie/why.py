@@ -21,7 +21,7 @@ def features(room) -> dict[str, str]:
     cells = {(x, y): room.tiles[y * WIDTH + x] for y in range(1, 18) for x in range(1, WIDTH - 1)}
     walls = [x for (x, y), m in cells.items() if m == STEEL]
     wall_height = max((sum(1 for y in range(1, 18) if cells[(x, y)] == STEEL) for x in set(walls)), default=0)
-    raised = any(cells[(x, 17)] == ROCK for x in (1, 30))
+    raised = room.spawn[1] < 16  # pits sink into a raised floor, which lifts the spawn
     tunnel = any(cells[(x, 1)] == ROCK for x in range(1, WIDTH - 1))
     goal_floor = room.goal[3]
     return {
