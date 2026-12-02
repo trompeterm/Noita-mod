@@ -86,3 +86,11 @@ def test_room_command_prints_rooms(capsys):
     assert args.func(args) == 0
     out = capsys.readouterr().out
     assert "gmv_d050_s0" in out and "gmv_d050_s1" in out and "NRE2:" in out
+
+
+def test_room_names_give_back_their_arguments():
+    from noita_rl.generator import parse_room_name
+
+    assert parse_room_name(make_room("movement", 0.6, 14).name) == ("movement", 0.6, 14)
+    with pytest.raises(ValueError):
+        parse_room_name("flat")

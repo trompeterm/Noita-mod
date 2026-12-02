@@ -144,6 +144,17 @@ def room_name(track: str, difficulty: float, seed: int) -> str:
     return f"g{TRACK_CODES[track]}_d{round(difficulty * 100):03d}_s{seed}"
 
 
+def parse_room_name(name: str) -> tuple[str, float, int]:
+    """(track, difficulty, seed) back from a generated room's name (difficulty to 0.01)."""
+    import re
+
+    match = re.fullmatch(r"g([a-z]+)_d(\d{3})_s(\d+)", name)
+    tracks = {code: track for track, code in TRACK_CODES.items()}
+    if not match or match[1] not in tracks:
+        raise ValueError(f"{name!r} is not a generated room name")
+    return tracks[match[1]], int(match[2]) / 100, int(match[3])
+
+
 def make_room(track: str, difficulty: float, seed: int) -> Room:
     """A playable room for `track` at `difficulty` (0..1); the same arguments give the same room."""
     if track not in TRACKS:
@@ -195,6 +206,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
                         help="Play each room in headless Noita with the scripted policies (needs "
                              "NOITA_GAME_DIR and NOITA_WORKDIR) and report which solve it")
     parser.add_argument("--difficulties", help="With --check: comma-separated difficulties instead of one")
+    parser.add_argument("--names", help="Exactly these generated rooms, e.g. gmv_d060_s14,gmv_d090_s1")
     parser.add_argument("--jobs", type=int, default=1, help="With --check: games in parallel")
     parser.add_argument("--output", help="With --check: write the results as JSON")
     parser.set_defaults(func=run)
@@ -252,19 +264,25 @@ def run(args: argparse.Namespace) -> int:
     if args.check:
         import json
 
-        levels = [float(d) for d in args.difficulties.split(",")] if args.difficulties else [args.difficulty]
-        rooms = [make_room(args.track, d, args.seed + i) for d in levels for i in range(max(1, args.count))]
+        if args.names:
+            rooms = [make_room(*parse_room_name(name)) for name in args.names.split(",")]
+        else:
+            levels = [float(d) for d in args.difficulties.split(",")] if args.difficulties else [args.difficulty]
+            rooms = [make_room(args.track, d, args.seed + i) for d in levels for i in range(max(1, args.count))]
         results = check(rooms, args.jobs)
         by_level: dict[str, list[bool]] = {}
         for room, row in zip(rooms, results):
-            row["difficulty"] = float(room.name.split("_d")[1][:3]) / 100
+            row["difficulty"] = parse_room_name(room.name)[1]
             by_level.setdefault(f"{row['difficulty']:.2f}", []).append(row["solved_by"] is not None)
         for level, solved in sorted(by_level.items()):
             print(f"difficulty {level}: {sum(solved)}/{len(solved)} solved by a scripted policy", flush=True)
         if args.output:
             Path(args.output).write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         return 0
-    rooms = [make_room(args.track, args.difficulty, args.seed + i) for i in range(max(1, args.count))]
+    if args.names:
+        rooms = [make_room(*parse_room_name(name)) for name in args.names.split(",")]
+    else:
+        rooms = [make_room(args.track, args.difficulty, args.seed + i) for i in range(max(1, args.count))]
     for start in range(0, len(rooms), 3):  # three rooms side by side
         group = rooms[start:start + 3]
         print("   ".join(f"{r.name:<{WIDTH}}" for r in group))

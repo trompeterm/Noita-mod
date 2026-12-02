@@ -277,7 +277,9 @@ are checked, so a typo like `learnig_rate` stops training before it starts.
 Each run gets a new `runs/<time>-<agent>-<env>/` directory:
 
 - `config.json`: the resolved config, including every default.
-- `episodes.csv`: one row per room attempt (room, result, return, length, game time).
+- `episodes.csv`: one row per room attempt (room, result, return, length, game time), and
+  what was played: `room_name`, plus with a curriculum `track`, `difficulty`, `task_seed`
+  and `curriculum_version` (the parameters the task was drawn under).
 - `metrics.csv`: whatever the agent's `update()` reported (loss, entropy, ...).
 - `checkpoints/step_N/` and `latest/`: saved agents. `evaluate`, `--resume` and `compare`
   accept a run directory and use its latest checkpoint.
@@ -426,6 +428,54 @@ cd ~/noita/Noita-mod && NUM_ENVS=16 sbatch --cpus-per-task=36 --mem=48G linux/ro
 On Rosie, 16 games trained PPO at about 58 agent steps/s and cleared both built-in rooms
 within 16,384 steps (about 5 minutes, start-up included). Plan on 1.5-2 cores and 2 GB
 per game.
+
+### Generated rooms and the curriculum
+
+Instead of a fixed course, headless training can play a new room every episode, made by
+`make_room(track, difficulty, seed)` (`src/noita_rl/generator.py`). Difficulty runs from 0
+to 1; the seed picks the layout and whether the goal is left or right. The same three
+values always give the same room, and a generated room is never a benchmark room.
+
+```bash
+noita-rl room movement 0.6 --count 6            # look at rooms as text (P spawn, G goal, = steel, # rock, ^ lava)
+noita-rl room movement 0 --check --difficulties 0,0.5,1 --count 12 --jobs 8   # play them with scripted policies
+```
+
+The movement track unlocks obstacles as difficulty rises: walls from 0.1 (1 cell high, up
+to 9 at 1.0; above about 3 you must levitate), low tunnels from 0.2, lava pits from 0.4,
+the goal on a ledge from 0.5. The goal moves from near the spawn to the far end of the
+room by 0.35, and the number of obstacles grows from 0 to 3. The numbers are design
+choices, not a measured scale: `--check` and the training logs show how hard a level
+really is.
+
+Rooms reach a running game without a restart: `reset(options={"blueprint": room})` on a
+`noita-headless` env sends the room's NRE2 blueprint with the reset command on the file
+channel, and the mod swaps it into the course. A room the mod can't play starts nothing,
+so the reset fails loudly.
+
+The **curriculum** (`src/noita_rl/curriculum.py`) decides which room each episode plays.
+A `[curriculum]` table in the config turns it on (see `configs/ppo_curriculum.toml`):
+
+```toml
+[curriculum]
+rule = "fixed"       # the baseline: never changes
+track = "movement"
+difficulty = 0.3     # mean difficulty
+spread = 0.0         # difficulty ~ uniform(mean - spread, mean + spread); 0.5 at mean 0.5 = all levels
+```
+
+Each env draws a task (track, difficulty, seed) at every reset from its own seeded
+generator, so every game plays different rooms and a rerun plays the same ones. The rule
+lives in the training process: it sees every finished episode (crashes excluded) and may
+change the parameters, which are then sent to every env. `fixed` never changes them; an
+adaptive rule (raise the difficulty when the agent succeeds, Caleb's learned
+difficulty) only has to implement `observe()`.
+
+```bash
+GPU=1 CONFIG=configs/ppo_curriculum.toml NUM_ENVS=16 EXTRA='--set curriculum.difficulty=0.6' \
+  sbatch --gres=gpu:t4:1 --cpus-per-task=32 --mem=48G linux/rosie/train.sbatch
+sbatch linux/rosie/run.sbatch benchmark runs/<run>     # then score it on the held-out rooms
+```
 
 ## Scope and limitations
 
