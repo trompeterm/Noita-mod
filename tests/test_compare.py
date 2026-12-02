@@ -28,3 +28,11 @@ def test_damaged_episode_logs_still_read(tmp_path):
                      + b",-1\n3,30,1,False,-1\n")  # the hole overwrote "0,1,False"
     rows = read_rows(path)
     assert [r["episode"] for r in rows] == ["1", "3"]  # the row the hole cut is dropped
+
+
+def test_success_by_difficulty():
+    from noita_rl.compare import by_difficulty
+
+    rows = [{"difficulty": d, "is_success": s} for d, s in
+            [("0.05", "True"), ("0.08", "False"), ("0.5", "True"), ("1.0", "True"), ("", "True")]]
+    assert by_difficulty(rows) == {0.0: (1, 2), 0.5: (1, 1), 0.9: (1, 1)}

@@ -19,6 +19,8 @@ from noita_rl.training.logger import read_rows
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("runs", type=Path, nargs="+", help="Run directories")
     parser.add_argument("--last", type=int, default=100, help="Window for the 'recent' columns (default: 100)")
+    parser.add_argument("--by-difficulty", action="store_true",
+                        help="Also: success rate by difficulty over each curriculum run's last --last episodes")
     parser.set_defaults(func=run)
 
 
@@ -76,4 +78,32 @@ def run(args: argparse.Namespace) -> int:
               f"{s['success']:>8.1%} {s['recent_success']:>8.1%} {s['recent_return']:>7.2f} {s['bench']:>12}")
     print(f"\n'last {args.last}': success rate over each run's last {args.last} episodes (on its own rooms); "
           "'return': their mean return; 'bench': held-out benchmark score, sampled / greedy actions.")
+    if args.by_difficulty:
+        print_by_difficulty([path for path in args.runs if path.is_dir()], args.last)
     return 0
+
+
+def by_difficulty(rows: list[dict], width: float = 0.1) -> dict[float, tuple[int, int]]:
+    """{bin start: (successes, episodes)} over rows that carry a difficulty."""
+    bins: dict[float, list[int]] = {}
+    for row in rows:
+        if row.get("difficulty") in (None, ""):
+            continue
+        start = round(min(float(row["difficulty"]) // width * width, 1 - width), 2)
+        tally = bins.setdefault(start, [0, 0])
+        tally[0] += row["is_success"] == "True"
+        tally[1] += 1
+    return {start: (wins, total) for start, (wins, total) in sorted(bins.items())}
+
+
+def print_by_difficulty(runs: list[Path], last: int) -> None:
+    starts = [round(i / 10, 1) for i in range(10)]
+    print(f"\nSuccess by difficulty, last {last} episodes (episodes in brackets):")
+    print(f"{'run':<24} " + " ".join(f"{f'{s:.1f}-{s + 0.1:.1f}':>11}" for s in starts))
+    for run in runs:
+        rows = read_rows(run / "episodes.csv")[-last:] if (run / "episodes.csv").is_file() else []
+        bins = by_difficulty(rows)
+        if not bins:
+            continue
+        cells = [f"{bins[s][0] / bins[s][1]:>5.0%} ({bins[s][1]:>3})" if s in bins else f"{'':>11}" for s in starts]
+        print(f"{run.name[:24]:<24} " + " ".join(cells))
