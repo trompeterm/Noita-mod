@@ -4,10 +4,12 @@ Unlike the screen strip, the game waits here for Python at every decision frame,
 policy update or a slow neighbour never makes the game run ahead of the agent:
 
     mod -> Python  noita_rl_obs.bin  b"NRCH", u32 seq (LE), then the telemetry packet
-    Python -> mod  noita_rl_act.txt  "seq mask command repeat"
+    Python -> mod  noita_rl_act.txt  "seq mask command repeat [blueprint]"
 
 An observation is tagged with the seq of the last action the mod applied. send() writes
-the next action; read(seq) waits for the observation that follows it.
+the next action; read(seq) waits for the observation that follows it. A command that
+starts course room N may carry an NRE2 blueprint: the mod puts that room in place of room N
+first, so a running game can be handed new rooms.
 """
 
 from __future__ import annotations
@@ -74,10 +76,14 @@ class FileChannel:
         self.seq, packet = self.read(None, timeout_s, alive)
         return packet
 
-    def send(self, mask: int, command: int = NO_COMMAND, repeat: int = 1) -> int:
+    def send(self, mask: int, command: int = NO_COMMAND, repeat: int = 1, blueprint: str | None = None) -> int:
+        if blueprint is not None and (command < 1 or not blueprint.startswith("NRE2:")
+                                      or any(c.isspace() for c in blueprint)):
+            raise ValueError("A blueprint goes with a room number and is an NRE2 string without spaces")
         self.seq += 1
         tmp = self.act_path.with_name(ACT_FILE + ".tmp")
-        tmp.write_text(f"{self.seq} {int(mask)} {int(command)} {max(1, int(repeat))}\n", encoding="ascii")
+        line = f"{self.seq} {int(mask)} {int(command)} {max(1, int(repeat))}" + (f" {blueprint}" if blueprint else "")
+        tmp.write_text(line + "\n", encoding="ascii")
         for attempt in range(200):  # the mod never sees a half-written action
             try:
                 os.replace(tmp, self.act_path)
@@ -89,6 +95,6 @@ class FileChannel:
         return self.seq
 
     def act(self, mask: int, command: int = NO_COMMAND, repeat: int = 1,
-            timeout_s: float = 30.0, alive=None) -> AgentPacket:
+            timeout_s: float = 30.0, alive=None, blueprint: str | None = None) -> AgentPacket:
         """Send an action and return the observation at the next decision frame."""
-        return self.read(self.send(mask, command, repeat), timeout_s, alive)[1]
+        return self.read(self.send(mask, command, repeat, blueprint), timeout_s, alive)[1]

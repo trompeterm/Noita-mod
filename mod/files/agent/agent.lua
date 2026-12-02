@@ -345,12 +345,14 @@ end
 -- (io, ffi) and set the noita_rl.channel setting to a directory. Then the game waits for
 -- Python at every decision frame instead:
 --   mod -> Python  <dir>noita_rl_obs.bin  "NRCH", u32 seq, then the A.pack packet
---   Python -> mod  <dir>noita_rl_act.txt  "seq mask command repeat"
+--   Python -> mod  <dir>noita_rl_act.txt  "seq mask command repeat [blueprint]"
 -- The mod writes an observation tagged with the last action seq it applied, then blocks
 -- until an action with a higher seq arrives. mask holds the action buttons (A.BUTTONS bit
 -- order) until the next decision; command is -1 (none), 0 (restart the current room) or a
 -- course room number; the next decision comes after `repeat` frames, or at once when the
--- episode ends. If Python goes quiet for timeout_ms, the game runs on (still writing an
+-- episode ends. A room number may carry an NRE2 blueprint (no spaces): that room of the
+-- course is replaced by it before it starts, so Python can hand the game new rooms (a
+-- curriculum) without restarting it. If Python goes quiet for timeout_ms, the game runs on (still writing an
 -- observation every frame) until an action arrives again. The timeout is long: in a
 -- VecEnv, one env restarting a crashed game stalls the others for a minute or more, and
 -- they must still be waiting when it is back (Python kills its games if Python dies).
@@ -382,10 +384,11 @@ local function read_action(ch)
     if not file then return nil end
     local line = file:read("*l")
     file:close()
-    local seq, mask, command, rep = string.match(line or "", "^(%d+) (%d+) (%-?%d+) (%d+)")
+    local seq, mask, command, rep, blueprint = string.match(line or "", "^(%d+) (%d+) (%-?%d+) (%d+) ?(%S*)")
     seq = tonumber(seq)
     if not seq or seq <= ch.seq then return nil end
-    return {seq = seq, mask = tonumber(mask), command = tonumber(command), rep = math.max(1, tonumber(rep))}
+    return {seq = seq, mask = tonumber(mask), command = tonumber(command), rep = math.max(1, tonumber(rep)),
+            blueprint = blueprint ~= "" and blueprint or nil}
 end
 
 local function write_observation(ch, bytes)

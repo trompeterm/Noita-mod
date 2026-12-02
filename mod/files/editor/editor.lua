@@ -502,6 +502,21 @@ local function update_agent(gui)
     local command = A.read_commands(E.input)
     if E.channel_command then command, E.channel_command = E.channel_command, nil end
     if E.input.toggle_overlay then E.input.toggle_overlay = nil; E.overlay = not E.overlay end
+    if command and command.blueprint then
+        -- A room from Python (file channel) replaces that course room. A bad one starts no
+        -- episode, so Python's reset fails loudly instead of training on the wrong room.
+        local loaded = M.decode(command.blueprint)
+        local problem = not loaded and "not a valid blueprint" or M.problem(loaded)
+        if not problem and not (command.room and command.room >= 1 and command.room <= #run.rooms) then
+            problem = "no course room " .. tostring(command.room)
+        end
+        if problem then
+            print("noita_rl: ignored a room from Python: " .. problem)
+            command = nil
+        else
+            run.rooms[command.room], run.ids[command.room] = loaded, loaded.name
+        end
+    end
     if command then
         E.cmd_seq = E.cmd_seq + 1
         if command.room and command.room >= 1 and command.room <= #run.rooms then
@@ -547,7 +562,7 @@ local function update_agent(gui)
         -- Headless training: wait here for Python's next action (NoitaAgent.exchange).
         local action = A.exchange(E.channel, bytes, now, run.done ~= nil and run.done.frame == now)
         if action and action.command >= 0 then
-            E.channel_command = action.command > 0 and {room = action.command} or {}
+            E.channel_command = action.command > 0 and {room = action.command, blueprint = action.blueprint} or {}
         end
     end
 end

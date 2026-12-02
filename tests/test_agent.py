@@ -366,3 +366,54 @@ def test_sandboxed_mod_has_no_channel(lua, tmp_path):  # noqa: F811
     assert lua.eval(f"NoitaAgent.open_channel([[{tmp_path}]])") is None  # no ffi
     assert lua.eval("NoitaAgent.open_channel('', function() end)") is None
     assert lua.eval(f"NoitaAgent.open_channel([[{tmp_path}]], function() end)") is not None
+
+
+def test_file_channel_loads_rooms_from_python(game, tmp_path):  # noqa: F811
+    from noita_rl.channel import FileChannel
+    from noita_rl.generator import make_room
+    from noita_rl.provision import Room
+
+    game.execute(BIT)
+    game.execute(FFI_MOCK)
+    game.execute(AGENT.read_text())
+    game.execute(AGENT_MOCKS)
+    export_two_lessons(game)
+    game.execute(f'''
+        settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+        settings["noita_rl.mode"] = "agent"
+        settings["noita_rl.channel"] = [[{tmp_path}]]
+        printed = {{}}
+        function print(line) table.insert(printed, line) end
+    ''')
+    game.execute((EDITOR / "editor.lua").read_text())
+    game.execute('''function run_ids()
+        local i = 1
+        while true do
+            local name, value = debug.getupvalue(noita_editor_update, i)
+            if name == "E" then return value.run.ids[1] .. "," .. value.run.ids[2] end
+            i = i + 1
+        end
+    end''')
+    channel = FileChannel(tmp_path)
+    game.execute("frame = 100; boot()")
+    channel.send(0, repeat=1)
+    game.execute("frame = 101; noita_editor_update()")
+    episode = channel.read()[1].episode
+    room = make_room("movement", 0.7, 5)
+    channel.send(0, command=2, blueprint=room.encode())
+    game.execute("frame = 102; noita_editor_update()")
+    channel.send(0, repeat=1)
+    game.execute("frame = 103; noita_editor_update()")  # the command takes effect
+    p = channel.read()[1]
+    assert (p.room_index, p.episode) == (2, episode + 1)
+    assert game.eval("run_ids()") == f"lesson_01,{room.name}"
+    assert game.eval("px") == room.spawn[0] * 8 + 4  # spawned where the new room says
+    # A room the mod can't play (spawn inside a wall) starts nothing and says why.
+    bad = Room("bad_room", spawn=(3, 18))
+    channel.send(0, command=1, blueprint=bad.encode())
+    game.execute("frame = 104; noita_editor_update()")
+    channel.send(0, repeat=1)
+    game.execute("frame = 105; noita_editor_update()")
+    p = channel.read()[1]
+    assert (p.room_index, p.episode) == (2, episode + 1)
+    assert "ignored a room from Python" in game.eval("printed[1]")

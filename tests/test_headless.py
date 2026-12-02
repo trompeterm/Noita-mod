@@ -24,6 +24,7 @@ class FakeGame(threading.Thread):
         self.lua.execute(AGENT.read_text())
         self.frame, self.episode, self.cmd_seq, self.room, self.x = 100, 1, 0, 1, 28.0
         self.ret, self.terminal, self.seq = 0.0, False, 0
+        self.loaded = []  # (room, name) of each blueprint Python sent
         self.frozen = threading.Event()  # set: stop answering (a crashed game)
         self.stop = threading.Event()
         self.start()
@@ -47,7 +48,8 @@ class FakeGame(threading.Thread):
         while not self.stop.is_set():
             try:
                 parts = (self.dir / ACT_FILE).read_text().split()
-                seq, mask, command, repeat = map(int, parts)
+                seq, mask, command, repeat = map(int, parts[:4])
+                blueprint = parts[4] if len(parts) > 4 else None
             except (OSError, ValueError):
                 time.sleep(0.001)
                 continue
@@ -55,6 +57,8 @@ class FakeGame(threading.Thread):
                 time.sleep(0.001)
                 continue
             self.seq = seq
+            if blueprint:
+                self.loaded.append((command, blueprint.rsplit(":", 1)[-1]))
             if command >= 0:  # takes effect next frame, as in the mod
                 self.frame += 1
                 self.episode, self.cmd_seq, self.x, self.ret, self.terminal = (
@@ -156,3 +160,38 @@ def test_gpu_auto_spreads_envs_over_visible_gpus(monkeypatch):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2")
     assert gpu_device("auto", 5) == "egl"
     assert gpu_device("", 3) == "" and gpu_device("egl1", 0) == "egl1"
+
+
+def test_reset_loads_a_new_room_without_restarting_the_game(env):
+    from noita_rl.generator import make_room
+    from noita_rl.provision import Room
+
+    room = make_room("movement", 0.3, 1)
+    _, info = env.reset(options={"blueprint": room})
+    assert env.instance.game.loaded == [(1, room.name)] and info["room"] == 1
+    assert info["room_name"] == room.name and env.instance.starts == 1
+    _, info = env.reset(options={"room": 2, "blueprint": room.encode()})
+    assert info["room_name"] == room.name and env.instance.game.loaded[-1] == (2, room.name)
+    with pytest.raises(ValueError):
+        env.reset(options={"blueprint": Room("bad", spawn=(3, 18))})  # caught before sending
+    with pytest.raises(ValueError):
+        env.reset(options={"blueprint": "flat"})
+
+
+def test_a_room_is_resent_after_a_crash_during_reset(env):
+    from noita_rl.generator import make_room
+
+    env.reset()
+    env.instance.game.frozen.set()
+    room = make_room("movement", 0.5, 2)
+    _, info = env.reset(options={"blueprint": room})  # the restarted game gets the room too
+    assert env.instance.starts == 2 and env.instance.game.loaded == [(1, room.name)]
+    assert info["room_name"] == room.name
+
+
+def test_built_in_course_rooms_are_named():
+    class Named:
+        rooms = ["flat", "step"]
+
+    env = HeadlessNoitaEnv(game_dir=".", workdir=".", instance=Named())
+    assert env.room_names == ["flat", "step"]
