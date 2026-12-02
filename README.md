@@ -488,7 +488,16 @@ learnable at every level (`noita-rl room --check` found a scripted solution for 
 264 sampled rooms; the scripts never pause to refuel levitation). Both `uniform` and
 `fixed 0.8` max out `movement_v1` at 500k steps, so this benchmark can no longer tell
 better rules apart at that budget: compare them earlier in training, or add a harder
-`movement_v2`.
+`movement_v2`. Earlier in training they do differ (seed 0, sampled score of each 50k
+checkpoint, from `linux/rosie/curve.sbatch`):
+
+| Trained on | 50k | 100k | 150k | 200k | 300k | 350k | 500k |
+|---|---|---|---|---|---|---|---|
+| course `flat,step` | 38% | 67% | 71% | 67% | 71% | 57% | 62% |
+| fixed 0.8 | 33% | 71% | 71% | 71% | 86% | 100% | 100% |
+| uniform | 71% | 71% | 62% | 100% | 100% | 100% | 100% |
+
+So the number for a new rule to beat is steps-to-100%: about 200k for uniform.
 
 Difficulty 0.5 failed for reasons other than difficulty (found with
 `python linux/rosie/why.py runs/<run>`): seed 0 only learned to go left (97% on left
