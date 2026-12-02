@@ -18,3 +18,13 @@ def test_compare_shows_curriculum_and_benchmark_scores(tmp_path, capsys):
     assert args.func(args) == 0
     out = capsys.readouterr().out
     assert "fixed 0.5+-0.5" in out and "50% / 25%" in out and "flat,step" in out
+
+
+def test_damaged_episode_logs_still_read(tmp_path):
+    from noita_rl.training.logger import read_rows
+
+    path = tmp_path / "episodes.csv"
+    path.write_bytes(b"episode,step,room,is_success,return\n1,10,1,True,5\n2,2" + b"\x00" * 500
+                     + b",-1\n3,30,1,False,-1\n")  # the hole overwrote "0,1,False"
+    rows = read_rows(path)
+    assert [r["episode"] for r in rows] == ["1", "3"]  # the row the hole cut is dropped

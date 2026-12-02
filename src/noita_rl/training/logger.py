@@ -21,6 +21,37 @@ EPISODE_FIELDS = ["episode", "step", "room", "room_count", "reason", "is_success
                   "room_name", "track", "difficulty", "task_seed", "curriculum_version"]
 
 
+def read_rows(path: Path) -> list[dict[str, str]]:
+    """episodes.csv rows, tolerating damage: NUL bytes (holes a shared NFS home directory
+    can leave in a file being appended to) are dropped, and rows they cut are skipped."""
+    text = Path(path).read_text(encoding="utf-8", errors="replace").replace("\x00", "")
+    rows = list(csv.DictReader(text.splitlines()))
+    good = []
+    for row in rows:
+        try:
+            int(row.get("step") or "")
+        except ValueError:
+            continue
+        if None not in row and row.get("is_success") in ("True", "False"):
+            good.append(row)
+    return good
+
+
+class _AppendCsv:
+    """Each write opens, appends and closes the file. A handle held open for hours on an NFS
+    home directory (Rosie) has left runs of zero bytes in place of rows; open-to-close
+    writes get NFS's close-to-open consistency."""
+
+    def __init__(self, path: Path, header: list[str]) -> None:
+        self.path = path
+        if not path.is_file() or path.stat().st_size == 0:
+            self.write([header])
+
+    def write(self, rows: list[list[Any]]) -> None:
+        with self.path.open("a", newline="", encoding="utf-8") as file:
+            csv.writer(file).writerows(rows)
+
+
 class RunLogger:
     def __init__(self, output: Path, *, quiet: bool = False, window: int = 100) -> None:
         self.output = Path(output)
@@ -33,14 +64,9 @@ class RunLogger:
         if path.is_file() and path.stat().st_size:  # resuming: keep the columns it already has
             with path.open(newline="", encoding="utf-8") as existing:
                 fields = next(csv.reader(existing), EPISODE_FIELDS)
-        self._episodes_file = path.open("a", newline="", encoding="utf-8")
-        self._episodes = csv.DictWriter(self._episodes_file, fieldnames=fields, extrasaction="ignore")
-        if self._episodes_file.tell() == 0:
-            self._episodes.writeheader()
-        self._metrics_file = (self.output / "metrics.csv").open("a", newline="", encoding="utf-8")
-        self._metrics = csv.writer(self._metrics_file)
-        if self._metrics_file.tell() == 0:
-            self._metrics.writerow(["step", "key", "value"])
+        self._fields = fields
+        self._episodes = _AppendCsv(path, fields)
+        self._metrics = _AppendCsv(self.output / "metrics.csv", ["step", "key", "value"])
 
     def write_config(self, config: dict[str, Any]) -> None:
         (self.output / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
@@ -58,8 +84,7 @@ class RunLogger:
             **{key: info.get(key, "") for key in ("room_name", "track", "difficulty", "task_seed",
                                                   "curriculum_version")},
         }
-        self._episodes.writerow(row)
-        self._episodes_file.flush()
+        self._episodes.write([[row.get(field, "") for field in self._fields]])
         if not self.quiet:
             rate = sum(self.recent) / len(self.recent)
             where = (f"{row['room_name']} (d {row['difficulty']:.2f})" if row["track"] != ""
@@ -71,15 +96,12 @@ class RunLogger:
                 print(f"Course completed {info.get('completed_courses')} time(s); back to room 1.", flush=True)
 
     def metrics(self, step: int, values: dict[str, Any]) -> None:
-        for key, value in sorted(values.items()):
-            if isinstance(value, (int, float)):
-                self._metrics.writerow([step, key, value])
-        self._metrics_file.flush()
+        self._metrics.write([[step, key, value] for key, value in sorted(values.items())
+                             if isinstance(value, (int, float))])
 
     @property
     def success_rate(self) -> float:
         return sum(self.recent) / len(self.recent) if self.recent else 0.0
 
     def close(self) -> None:
-        self._episodes_file.close()
-        self._metrics_file.close()
+        pass  # nothing held open

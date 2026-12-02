@@ -10,9 +10,10 @@ sampled / greedy actions, on rooms no run trains on.
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 from pathlib import Path
+
+from noita_rl.training.logger import read_rows
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -25,10 +26,7 @@ def summarize(run: Path, last: int) -> dict:
     config = {}
     if (run / "config.json").is_file():
         config = json.loads((run / "config.json").read_text(encoding="utf-8"))
-    rows = []
-    if (run / "episodes.csv").is_file():
-        with (run / "episodes.csv").open(newline="", encoding="utf-8") as file:
-            rows = list(csv.DictReader(file))
+    rows = read_rows(run / "episodes.csv") if (run / "episodes.csv").is_file() else []
     recent = rows[-last:]
 
     def rate(items):
