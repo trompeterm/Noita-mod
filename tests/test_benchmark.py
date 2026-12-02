@@ -98,3 +98,35 @@ def test_benchmark_needs_exactly_one_policy_source():
     args = build_parser().parse_args(["benchmark"])
     with pytest.raises(SystemExit):
         args.func(args)
+
+
+def test_agent_is_scored_sampled_and_greedy(tmp_path, monkeypatch, capsys):
+    import noita_rl.agents as agents
+    import noita_rl.agents.registry as registry
+    import noita_rl.evaluate as evaluate
+
+    class Agent:
+        name, steps_done = "fake", 7
+
+        def __init__(self):
+            self.explore = []
+
+        def act(self, obs, explore=False):
+            self.explore.append(explore)
+            return 0
+
+    agent = Agent()
+    monkeypatch.setattr(env_module, "HeadlessNoitaEnv", Suite)
+    monkeypatch.setattr(registry, "resolve_checkpoint", lambda path: path)
+    monkeypatch.setattr(evaluate, "run_config", lambda checkpoint: {})
+    monkeypatch.setattr(agents, "load_agent", lambda *a: agent)
+    output = tmp_path / "result.json"
+    args = build_parser().parse_args(["benchmark", str(tmp_path), "--game-dir", "g", "--workdir", "w",
+                                      "--episodes", "1", "--output", str(output)])
+    assert args.func(args) == 0
+    result = json.loads(output.read_text())
+    assert list(result["policies"]) == ["sampled", "greedy"]
+    assert result["score_actions"] == "sampled"
+    assert result["score"] == result["policies"]["sampled"]["score"]
+    assert True in agent.explore and False in agent.explore
+    assert "Score: sampled" in capsys.readouterr().out

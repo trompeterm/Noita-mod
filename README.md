@@ -391,6 +391,12 @@ times without learning. It prints a table and writes the details to
 the held-out rooms; `flat` and `step`, which early runs trained on, are shown as controls
 (marked `*`) but don't count. A crashed attempt is replayed, not scored.
 
+An agent is scored twice: **sampled**, picking actions at random from its policy as in
+training (the headline score), and **greedy**, always taking its most likely action. Both
+are printed and saved; `--actions sampled` or `--actions greedy` runs only one. The gap
+matters: the first 16-game Rosie agent scored 67% sampled but 14% greedy, because its
+most likely action is never "jump".
+
 `movement_v1` has 9 reach-the-goal rooms:
 
 | Room | Difficulty | Test |

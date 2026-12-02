@@ -16,6 +16,11 @@ hand-assigned tiers (0 easiest .. 1 hardest), an ordering rather than a calibrat
 Rooms marked `trained` are the rooms the early runs trained on (flat, step): they are
 reported as controls and left out of the score, which is the mean success rate over the
 held-out rooms.
+
+An agent is scored twice: with actions sampled from its policy, as in training (`sampled`,
+the headline score), and with its most likely action every step (`greedy`). Many policies
+only succeed sampled: a greedy PPO agent that rarely prefers "jump" never jumps. The gap
+between the two shows how much the agent relies on randomness.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ from noita_rl.train import positive_int
 
 ROCK, LAVA = 2, 6  # EditorModel.materials (1-based): air, rock, wood, steel, water, lava, snow, gold
 MAX_COURSE = 12  # EditorModel.max_course: the mod ignores rooms beyond this
+ACTION_MODES = {"sampled": True, "greedy": False}  # mode -> explore
 INFRA_REASONS = ("crash", "desync")  # the game failed, not the agent: retried, not scored
 
 
@@ -204,7 +210,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--scripted", nargs="?", const="all", metavar="NAMES",
                         help="Score simple hold-one-action policies instead (shows each room is solvable); "
                              "optionally only these, comma-separated (e.g. hop_right)")
-    parser.add_argument("--stochastic", action="store_true", help="Sample actions instead of the most likely one")
+    parser.add_argument("--actions", choices=["both", *ACTION_MODES], default="both",
+                        help="Agent action choice: sampled as in training (the headline score), greedy "
+                             "(most likely action), or both (default)")
     parser.add_argument("--action-repeat", type=positive_int, help="Game frames per action (default: the run's, or 4)")
     parser.add_argument("--game-dir", default="", help="Noita install (default: $NOITA_GAME_DIR)")
     parser.add_argument("--workdir", default="", help="Scratch directory (default: $NOITA_WORKDIR)")
@@ -230,15 +238,15 @@ def run(args: argparse.Namespace) -> int:
     env = make_env("noita-headless", {"game_dir": args.game_dir, "workdir": args.workdir,
                                       "course": [r.room.encode() for r in rooms], "action_repeat": action_repeat})
     results = {"suite": args.suite, "suite_hash": suite_hash(rooms), "episodes_per_room": args.episodes,
-               "action_repeat": action_repeat, "stochastic": args.stochastic,
+               "action_repeat": action_repeat,
                "checkpoint": str(checkpoint) if checkpoint else None,
                "time": datetime.now().isoformat(timespec="seconds"), "policies": {}}
     try:
-        if args.scripted:
-            policies = scripted_policies()
+        if args.scripted:  # scripted policies ignore the action mode: play them once
+            policies = [(p.name, p, False) for p in scripted_policies()]
             if args.scripted != "all":
                 wanted = args.scripted.split(",")
-                policies = [p for p in policies if p.name in wanted]
+                policies = [entry for entry in policies if entry[0] in wanted]
                 if len(policies) != len(wanted):
                     raise SystemExit(f"Unknown scripted policy in {args.scripted!r}: use "
                                      + ", ".join(p.name for p in scripted_policies()))
@@ -246,15 +254,21 @@ def run(args: argparse.Namespace) -> int:
             from noita_rl.agents import load_agent
 
             agent = load_agent(checkpoint, env.observation_space, env.action_space)
-            policies = [agent]
+            modes = list(ACTION_MODES) if args.actions == "both" else [args.actions]
+            policies = [(mode, agent, ACTION_MODES[mode]) for mode in modes]
             results["agent"], results["steps_done"] = agent.name, agent.steps_done
-        for policy in policies:
-            label = getattr(policy, "name", "agent")
-            attempts = [[play(env, policy, index, args.stochastic) for _ in range(args.episodes)]
+        for label, policy, explore in policies:
+            attempts = [[play(env, policy, index, explore) for _ in range(args.episodes)]
                         for index in range(1, len(rooms) + 1)]
             rows = summarize(rooms, attempts)
             results["policies"][label] = {"score": score(rows), "rooms": rows}
             print(format_table(f"{label} on {args.suite}", rows), flush=True)
+        if not args.scripted:
+            headline = "sampled" if "sampled" in results["policies"] else modes[0]
+            results["score"], results["score_actions"] = results["policies"][headline]["score"], headline
+            scores = {mode: r["score"] for mode, r in results["policies"].items()}
+            print("Score: " + ", ".join(f"{mode} {'-' if v is None else f'{v:.0%}'}" for mode, v in scores.items()),
+                  flush=True)
     finally:
         env.close()
     if args.scripted:
