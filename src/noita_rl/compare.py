@@ -89,7 +89,8 @@ def by_difficulty(rows: list[dict], width: float = 0.1) -> dict[float, tuple[int
     for row in rows:
         if row.get("difficulty") in (None, ""):
             continue
-        start = round(min(float(row["difficulty"]) // width * width, 1 - width), 2)
+        bands = round(1 / width)  # int() with a nudge: 0.5 // 0.1 is 4.0 in floating point
+        start = round(min(int(float(row["difficulty"]) / width + 1e-9), bands - 1) * width, 2)
         tally = bins.setdefault(start, [0, 0])
         tally[0] += row["is_success"] == "True"
         tally[1] += 1
