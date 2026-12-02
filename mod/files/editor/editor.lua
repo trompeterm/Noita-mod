@@ -1,6 +1,7 @@
 dofile_once("mods/noita_rl/files/editor/model.lua")
 dofile_once("mods/noita_rl/files/editor/loadout.lua")
 dofile_once("mods/noita_rl/files/agent/agent.lua")
+dofile_once("mods/noita_rl/files/agent/world.lua")
 local M = EditorModel
 local ROOT = "mods/noita_rl/files/editor/"
 -- Rooms saved for courses are mod settings: noita_rl.room_<id> holds the blueprint.
@@ -372,7 +373,16 @@ local SETUP = {
     end},
 }
 
+-- Mode "world": the agent plays the real world (files/agent/world.lua); no editor at all.
+local WORLD_MODE = ModSettingGet("noita_rl.mode") == "world"
+
 function noita_editor_spawn(player)
+    if WORLD_MODE then
+        trace("world_spawn")
+        E.world = E.world or NoitaWorld.new(NoitaAgent.open_channel(ModSettingGet("noita_rl.channel")))
+        NoitaWorld.spawn(E.world, player)
+        return
+    end
     if E.player == player then return end
     trace("spawn")
     E.player = player
@@ -380,6 +390,7 @@ function noita_editor_spawn(player)
 end
 
 function noita_editor_pre_update()
+    if E.world then NoitaWorld.pre_update(E.world); return end
     if not E.player or not EntityGetIsAlive(E.player) then return end
     if E.setup then
         local step = SETUP[E.setup]
@@ -678,6 +689,12 @@ local function draw_editor(gui)
 end
 
 function noita_editor_update()
+    if E.world then
+        if not E.gui then E.gui = GuiCreate() end
+        GuiStartFrame(E.gui)
+        NoitaWorld.update(E.world, E.gui)
+        return
+    end
     if not E.player or not EntityGetIsAlive(E.player) or E.setup then return end
     if not E.gui then E.gui = GuiCreate() end
     trace("update")

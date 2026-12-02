@@ -1,0 +1,285 @@
+"""The world benchmark: score any agent on Noita's real game, not on our rooms.
+
+    noita-rl benchmark runs/<run> --suite world_v1          # an agent
+    noita-rl benchmark --scripted --suite world_v1          # the baselines (noop, random, ...)
+
+Each episode is a new game of the real world (vanilla terrain, enemies and starting
+loadout) from the normal start, with a frozen world seed, played until the player dies or
+the time is up (mod/files/agent/world.lua). The headline score is the mean depth reached:
+how far below the spawn point the player got, in world pixels. Survival time and gold are
+reported alongside, but they don't score: standing still survives and keeps its gold
+(the noop baseline shows how much).
+
+The agent sees the same observation and actions as in rooms, so any checkpoint can play.
+What differs: there is no goal (objective "survive", no goal marker), x and y are relative
+to the spawn point (clamped at about +-3276 px), and enemies and gold are the nearest ones
+within 256 px. Every episode starts a new game (one game is one episode), which costs a
+launch: games run in parallel with --jobs.
+
+A suite is a list of seeds and a time limit, versioned like the room suites: changing
+either makes a new suite (world_v2), never an edit, so scores stay comparable.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import gymnasium as gym
+import numpy as np
+
+from noita_rl.env import MOVEMENT_ACTIONS, HeadlessNoitaEnv
+from noita_rl.telemetry.agent_packet import sensor_vector
+
+STATS_FILE = "noita_rl_world.txt"  # NoitaWorld.STATS_FILE
+
+
+@dataclass(frozen=True)
+class WorldSuite:
+    seeds: tuple[int, ...]
+    seconds: int  # game time per episode
+
+
+WORLD_SUITES = {
+    "world_v1": WorldSuite(seeds=(11, 23, 37, 41, 59, 67, 71, 83, 97, 101, 113, 127, 131, 149, 157, 163),
+                           seconds=180),
+    # Not a benchmark: a quick check that world mode runs on a machine (two short games).
+    "world_smoke": WorldSuite(seeds=(1, 2), seconds=30),
+}
+
+
+def world_suite(name: str) -> WorldSuite:
+    try:
+        return WORLD_SUITES[name]
+    except KeyError:
+        raise ValueError(f"Unknown world suite {name!r}. Available: {', '.join(sorted(WORLD_SUITES))}") from None
+
+
+def world_suite_hash(suite: WorldSuite) -> str:
+    """Fingerprint of a world suite (pinned in tests/test_world.py)."""
+    text = f"{','.join(map(str, suite.seeds))}|{suite.seconds}"
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def parse_stats(text: str) -> dict[str, Any]:
+    """The mod's stats file (NoitaWorld.write_stats): key=value lines; numbers become floats,
+    `biomes` becomes {biome: first frame seen}."""
+    stats: dict[str, Any] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if not sep:
+            continue
+        if key == "biomes":
+            visited = {}
+            for item in filter(None, value.split(",")):
+                name, _, frame = item.rpartition("@")
+                visited[name] = int(frame) if frame.isdigit() else 0
+            stats[key] = visited
+            continue
+        try:
+            stats[key] = float(value)
+        except ValueError:
+            stats[key] = value
+    return stats
+
+
+class WorldNoitaEnv(HeadlessNoitaEnv):
+    """Headless Noita in the real world (mode "world"): one game per episode.
+
+    reset(options={"world_seed": N}) starts a new game with world seed N; without it, the
+    next of `seeds` in turn. The episode ends when the player dies (terminated) or after
+    `seconds` of game time (truncated); info["world"] then holds the mod's stats (depth,
+    biomes, gold, ...). A crashed game ends the episode with reason "crash", like rooms.
+    """
+
+    def __init__(self, *, game_dir: str | Path, workdir: str | Path, seeds: Sequence[int] = (1,),
+                 seconds: int = 180, action_repeat: int = 4,
+                 action_buttons: Sequence[Sequence[str]] = MOVEMENT_ACTIONS, render_threads: int = 2,
+                 overlay: bool = False, gpu: str = "", step_timeout_s: float = 60.0,
+                 launch_timeout_s: float = 240.0, max_restarts: int = 20, instance=None) -> None:
+        if not seeds:
+            raise ValueError("seeds: give at least one world seed")
+        if seconds < 1:
+            raise ValueError("seconds must be positive")
+        if instance is None:
+            from noita_rl.platform.linux.instance import NoitaInstance
+
+            instance = NoitaInstance(Path(game_dir), Path(workdir), ["flat"], render_threads=render_threads,
+                                     overlay=overlay, gpu=gpu)
+        super().__init__(game_dir=game_dir, workdir=workdir, action_repeat=action_repeat,
+                         action_buttons=action_buttons, step_timeout_s=step_timeout_s,
+                         launch_timeout_s=launch_timeout_s, max_restarts=max_restarts, instance=instance)
+        self.seeds = [int(s) for s in seeds]
+        self.seconds = int(seconds)
+        self._next = 0
+        self.world_seed: int | None = None
+        self.room_names = []
+
+    def _settings(self, seed: int) -> dict[str, Any]:
+        return {"noita_rl.mode": "world", "noita_rl.world_seed": float(seed),
+                "noita_rl.world_frames": float(self.seconds * 60)}
+
+    def stats(self) -> dict[str, Any]:
+        try:
+            return parse_stats((Path(self.instance.channel_dir) / STATS_FILE).read_text(encoding="utf-8"))
+        except OSError:
+            return {}
+
+    def _info(self, packet, elapsed_frames: int = 0) -> dict[str, Any]:
+        info = super()._info(packet, elapsed_frames)
+        info["room_name"] = f"world_s{self.world_seed}"
+        info["world_seed"] = self.world_seed
+        return info
+
+    def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
+        gym.Env.reset(self, seed=seed)
+        world_seed = (options or {}).get("world_seed")
+        if world_seed is None:
+            world_seed = self.seeds[self._next % len(self.seeds)]
+            self._next += 1
+        self.world_seed = int(world_seed)
+        self.instance.settings.update(self._settings(self.world_seed))
+        self._needs_reset = True
+        self._connect(restart=False)  # a new game: start() closes the old one first
+        packet = self.channel.read(self.channel.seq, self.step_timeout_s, alive=self._alive)[1]
+        self._packet, self._needs_reset = packet, False
+        return sensor_vector(packet), self._info(packet)
+
+    def step(self, action: int):
+        obs, reward, terminated, truncated, info = super().step(action)
+        if terminated or truncated:
+            info["world"] = self.stats() if info.get("reason") not in ("crash", "desync") else {}
+        return obs, reward, terminated, truncated, info
+
+
+class RandomPolicy:
+    """Uniformly random actions from a fixed seed (a baseline)."""
+
+    name = "random"
+
+    def __init__(self, seed: int = 0) -> None:
+        self.seed = seed
+        self.reset()
+
+    def reset(self) -> None:
+        self.rng = np.random.default_rng(self.seed)
+
+    def act(self, obs, explore: bool = False) -> int:
+        return int(self.rng.integers(len(MOVEMENT_ACTIONS)))
+
+
+def world_baselines() -> list:
+    """Policies that show what the score means without any learning."""
+    from noita_rl.benchmark import ScriptedPolicy
+
+    return [
+        ScriptedPolicy("noop", [((), 1)]),
+        RandomPolicy(),
+        ScriptedPolicy("hop_right", [(("right", "jump"), 6), (("right",), 4)]),
+        ScriptedPolicy("hop_left", [(("left", "jump"), 6), (("left",), 4)]),
+    ]
+
+
+def play_world(env, policy, world_seed: int, explore: bool, max_tries: int = 3) -> dict:
+    """One scored episode in the world with `world_seed`; a crashed one is replayed."""
+    infra = 0
+    for _ in range(max_tries):
+        if hasattr(policy, "reset"):
+            policy.reset()
+        obs, _ = env.reset(options={"world_seed": world_seed})
+        while True:
+            obs, _, terminated, truncated, info = env.step(policy.act(obs, explore=explore))
+            if terminated or truncated:
+                break
+        if info["reason"] not in ("crash", "desync"):
+            stats = info.get("world", {})
+            return {"seed": world_seed, "reason": info["reason"], "seconds": info["steps"] / 60,
+                    "depth": stats.get("max_depth", 0.0), "gold": stats.get("gold", 0.0),
+                    "hp": stats.get("hp", 0.0), "deepest_biome": stats.get("deepest_biome", "?"),
+                    "biomes": sorted(stats.get("biomes", {})), "min_x": stats.get("min_x", 0.0),
+                    "max_x": stats.get("max_x", 0.0), "infra_failures": infra}
+        infra += 1
+    return {"seed": world_seed, "reason": "infra", "infra_failures": infra}
+
+
+def summarize_world(episodes: list[dict]) -> dict:
+    scored = [e for e in episodes if e["reason"] != "infra"]
+    if not scored:
+        return {"score": None, "episodes": episodes}
+    depths = [e["depth"] for e in scored]
+    return {
+        "score": float(np.mean(depths)),  # mean depth reached, world px: the headline
+        "median_depth": float(np.median(depths)),
+        "survived": sum(e["reason"] == "timeout" for e in scored) / len(scored),
+        "mean_seconds": float(np.mean([e["seconds"] for e in scored])),
+        "mean_gold": float(np.mean([e["gold"] for e in scored])),
+        "deepest_biomes": dict(Counter(e["deepest_biome"] for e in scored)),
+        "infra_failures": sum(e["infra_failures"] for e in episodes),
+        "episodes": episodes,
+    }
+
+
+def format_world(label: str, summary: dict) -> str:
+    lines = [label, f"  {'seed':>6}  {'depth':>7}  {'time':>6}  {'gold':>5}  end       deepest biome"]
+    for e in summary["episodes"]:
+        if e["reason"] == "infra":
+            lines.append(f"  {e['seed']:>6}  (the game crashed {e['infra_failures']} times: not scored)")
+            continue
+        lines.append(f"  {e['seed']:>6}  {e['depth']:>7.0f}  {e['seconds']:>5.0f}s  {e['gold']:>5.0f}  "
+                     f"{e['reason']:<9} {e['deepest_biome']}")
+    if summary["score"] is None:
+        lines.append("  score: - (no episode finished)")
+    else:
+        lines.append(f"  score (mean depth): {summary['score']:.0f} px   median {summary['median_depth']:.0f} px   "
+                     f"survived {summary['survived']:.0%}   mean gold {summary['mean_gold']:.0f}")
+    return "\n".join(lines)
+
+
+def _worker(job: tuple) -> tuple[str, dict]:
+    """One episode in its own game (a process per job, so episodes run in parallel)."""
+    label, policy_spec, explore, world_seed, index, env_params, checkpoint = job
+    from noita_rl.envs import gpu_device
+
+    env_params = {**env_params, "gpu": gpu_device(env_params["gpu"], index)}  # "auto": spread over GPUs
+    # One directory per worker process: its Wine prefix and game copy are reused between games.
+    env = WorldNoitaEnv(**{**env_params, "workdir": Path(env_params["workdir"]) / f"world{os.getpid()}"})
+    try:
+        if checkpoint is not None:
+            from noita_rl.agents import load_agent
+
+            policy = load_agent(Path(checkpoint), env.observation_space, env.action_space)
+        else:
+            policy = next(p for p in world_baselines() if p.name == policy_spec)
+        return label, play_world(env, policy, world_seed, explore)
+    finally:
+        env.close()
+
+
+def run_world(args, results: dict, policies: list[tuple[str, str, bool]], checkpoint: Path | None,
+              action_repeat: int) -> None:
+    """Play every policy on every seed of the suite; fill results["policies"]."""
+    import multiprocessing as mp
+
+    suite = world_suite(args.suite)
+    game_dir = args.game_dir or os.environ.get("NOITA_GAME_DIR", "")
+    workdir = args.workdir or os.environ.get("NOITA_WORKDIR", "")
+    if not game_dir or not workdir:
+        raise SystemExit("The world benchmark needs --game-dir/--workdir (or NOITA_GAME_DIR/NOITA_WORKDIR)")
+    env_params = {"game_dir": game_dir, "workdir": workdir, "seconds": suite.seconds,
+                  "action_repeat": action_repeat, "gpu": os.environ.get("NOITA_GPU", "")}
+    results.update(suite_hash=world_suite_hash(suite), seeds=list(suite.seeds), seconds=suite.seconds,
+                   episodes_per_seed=args.episodes)
+    episodes = [(label, spec, explore, seed) for label, spec, explore in policies
+                for seed in suite.seeds for _ in range(args.episodes)]
+    jobs = [(*episode, i, env_params, str(checkpoint) if checkpoint else None) for i, episode in enumerate(episodes)]
+    with mp.get_context("spawn").Pool(max(1, min(args.jobs, len(jobs)))) as pool:
+        played = pool.map(_worker, jobs, chunksize=1)
+    for label, _, _ in policies:
+        summary = summarize_world([episode for name, episode in played if name == label])
+        results["policies"][label] = summary
+        print(format_world(f"{label} on {args.suite} ({suite.seconds} s per game)", summary), flush=True)

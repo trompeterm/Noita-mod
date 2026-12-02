@@ -176,6 +176,14 @@ CONFIG=configs/ppo_curriculum.toml NUM_ENVS=16 STEPS=500000 GPU=1 \
 Each run lands in `runs/baseline/<name>/` (set `RUNS`), with its log next to it as
 `<name>.out`.
 
+The world benchmark (the real game, see the main README) launches a new game per episode
+and the real world is heavy, so give it GPUs and play many games at once:
+
+```bash
+GPU=1 sbatch --gres=gpu:t4:4 -c 64 --mem=96G linux/rosie/run.sbatch   benchmark runs/<run> --suite world_v1 --jobs 16
+GPU=1 sbatch --gres=gpu:t4:4 -c 64 --mem=96G linux/rosie/run.sbatch   benchmark --scripted --suite world_v1 --jobs 16 --output runs/world/baselines.json
+```
+
 ### Resuming and results
 
 ```bash

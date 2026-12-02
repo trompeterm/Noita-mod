@@ -3,6 +3,7 @@
     noita-rl benchmark runs/<run>                     # its latest checkpoint, suite movement_v1
     noita-rl benchmark runs/<run>/checkpoints/step_000050000 --episodes 3
     noita-rl benchmark --scripted                     # check every room is solvable
+    noita-rl benchmark runs/<run> --suite world_v1    # the real game (noita_rl.world)
 
 Training rooms change as the curriculum changes; these never do. A suite is versioned
 (`movement_v1`) and pinned by a hash in the tests: changing a room means a new suite
@@ -206,11 +207,18 @@ def format_table(label: str, rows: list[dict]) -> str:
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("checkpoint", type=Path, nargs="?",
                         help="Run directory or checkpoint to score (omit with --scripted)")
-    parser.add_argument("--suite", default="movement_v1", help=f"Test rooms: {', '.join(sorted(SUITES))}")
-    parser.add_argument("--episodes", type=positive_int, default=3,
-                        help="Attempts per room (default: 3; Noita isn't deterministic, so one can mislead)")
+    from noita_rl.world import WORLD_SUITES
+
+    parser.add_argument("--suite", default="movement_v1",
+                        help=f"Test rooms: {', '.join(sorted(SUITES))}; the real game: {', '.join(sorted(WORLD_SUITES))}")
+    parser.add_argument("--episodes", type=positive_int,
+                        help="Attempts per room (default: 3; Noita isn't deterministic, so one can mislead), "
+                             "or games per seed in a world suite (default: 1)")
+    parser.add_argument("--jobs", type=positive_int, default=1,
+                        help="World suites: games played at once, one process each (default: 1)")
     parser.add_argument("--scripted", nargs="?", const="all", metavar="NAMES",
-                        help="Score simple hold-one-action policies instead (shows each room is solvable); "
+                        help="Score simple hold-one-action policies instead (shows each room is solvable; in a "
+                             "world suite, the baselines: noop, random, hop_right, hop_left); "
                              "optionally only these, comma-separated (e.g. hop_right)")
     parser.add_argument("--actions", choices=["both", *ACTION_MODES], default="both",
                         help="Agent action choice: sampled as in training (the headline score), greedy "
@@ -225,10 +233,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 def run(args: argparse.Namespace) -> int:
     from noita_rl.envs import make_env
     from noita_rl.evaluate import run_config
+    from noita_rl.world import WORLD_SUITES
 
     if (args.checkpoint is None) == (not args.scripted):
         raise SystemExit("Give a checkpoint to score, or --scripted (not both)")
-    rooms = suite(args.suite)
     checkpoint = config = None
     if args.checkpoint is not None:
         from noita_rl.agents.registry import resolve_checkpoint
@@ -236,6 +244,10 @@ def run(args: argparse.Namespace) -> int:
         checkpoint = resolve_checkpoint(args.checkpoint)
         config = run_config(checkpoint)
     action_repeat = args.action_repeat or (config or {}).get("env_params", {}).get("action_repeat", 4)
+    if args.suite in WORLD_SUITES:
+        return run_world_suite(args, checkpoint, action_repeat)
+    args.episodes = args.episodes or 3
+    rooms = suite(args.suite)
     # Only the suite's rooms: never the course the run trained on.
     env = make_env("noita-headless", {"game_dir": args.game_dir, "workdir": args.workdir,
                                       "course": [r.room.encode() for r in rooms], "action_repeat": action_repeat})
@@ -284,6 +296,11 @@ def run(args: argparse.Namespace) -> int:
         if unsolved:
             print("No scripted policy solved: " + ", ".join(unsolved)
                   + " (may still be solvable; check by playing it)", flush=True)
+    write_results(args, checkpoint, results)
+    return 0
+
+
+def write_results(args: argparse.Namespace, checkpoint: Path | None, results: dict) -> None:
     output = args.output
     if output is None and checkpoint is not None:
         run_dir = next((p for p in (checkpoint, checkpoint.parent, checkpoint.parent.parent)
@@ -293,4 +310,32 @@ def run(args: argparse.Namespace) -> int:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         print(f"Wrote {output}", flush=True)
+
+
+def run_world_suite(args: argparse.Namespace, checkpoint: Path | None, action_repeat: int) -> int:
+    """The real game (noita_rl.world): every policy plays every seed of the suite."""
+    from noita_rl.world import run_world, world_baselines
+
+    args.episodes = args.episodes or 1
+    results = {"suite": args.suite, "action_repeat": action_repeat,
+               "checkpoint": str(checkpoint) if checkpoint else None,
+               "time": datetime.now().isoformat(timespec="seconds"), "policies": {}}
+    if args.scripted:
+        names = [p.name for p in world_baselines()]
+        wanted = names if args.scripted == "all" else args.scripted.split(",")
+        unknown = [n for n in wanted if n not in names]
+        if unknown:
+            raise SystemExit(f"Unknown baseline {', '.join(unknown)}: use {', '.join(names)}")
+        policies = [(name, name, False) for name in wanted]
+    else:
+        modes = list(ACTION_MODES) if args.actions == "both" else [args.actions]
+        policies = [(mode, "agent", ACTION_MODES[mode]) for mode in modes]
+    run_world(args, results, policies, checkpoint, action_repeat)
+    if not args.scripted:
+        headline = "sampled" if "sampled" in results["policies"] else modes[0]
+        results["score"], results["score_actions"] = results["policies"][headline]["score"], headline
+        scores = {mode: r["score"] for mode, r in results["policies"].items()}
+        print("Score (mean depth): " + ", ".join(f"{mode} {'-' if v is None else f'{v:.0f} px'}"
+                                                 for mode, v in scores.items()), flush=True)
+    write_results(args, checkpoint, results)
     return 0

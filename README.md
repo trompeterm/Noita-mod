@@ -429,6 +429,50 @@ On Rosie, 16 games trained PPO at about 58 agent steps/s and cleared both built-
 within 16,384 steps (about 5 minutes, start-up included). Plan on 1.5-2 cores and 2 GB
 per game.
 
+### World benchmark: scoring on the real game
+
+The room suites test one skill each. The **world benchmark** asks the question everyone
+cares about: how does an agent do in Noita itself? (`src/noita_rl/world.py`,
+`mod/files/agent/world.lua`)
+
+```bash
+noita-rl benchmark runs/<run> --suite world_v1 --jobs 8      # an agent: sampled and greedy
+noita-rl benchmark --scripted --suite world_v1 --jobs 8      # the baselines
+noita-rl benchmark --scripted noop --suite world_smoke       # does world mode run here? (2 short games)
+```
+
+Each episode is a **new game of the real world**: vanilla terrain, enemies, items and
+starting wands, from the normal start, with a frozen world seed. The mod's own world and
+rooms are switched off (mode `world`). The episode ends when the player dies or after
+the suite's time limit; the death screen never opens. `world_v1` is 16 seeds × 180 s of
+game time, one game per seed per action mode.
+
+- **Score: mean depth reached**, in world pixels below the spawn point (deepest point
+  over the episode, so dying deep still counts). Depth is the plainest measure of
+  progress in Noita: the Mines, the Holy Mountains and every later biome are further down.
+- Reported alongside, not scored: median depth, the share of games survived to the time
+  limit, seconds alive, gold, and the deepest biome reached. Survival and gold aren't the
+  score because standing still survives and keeps its gold; the `noop` baseline shows
+  how much that is worth.
+- **Baselines** (`--scripted`): `noop` (do nothing), `random` (uniform random actions,
+  fixed seed), `hop_right` and `hop_left` (hop in one direction forever). An agent has
+  learned something about the game when it beats them.
+
+The agent sees exactly the observation and actions it has in rooms, so any checkpoint can
+play. What changes: there is no goal (objective "survive", no goal marker); x and y are
+relative to the spawn point (clamped at about ±3,276 px; the real depth comes from a stats
+file the mod writes, not from the observation); enemies and gold are the nearest ones
+within 256 px; the reward is always 0 (world mode scores, it doesn't train yet). Being
+polymorphed (the player entity is replaced) counts as dying.
+
+One game per episode means a game launch per episode (about a minute), so `--jobs` plays
+several at once, one process each. The real world is much heavier than a room: software
+rendering managed about 15 game frames per second (a quarter of real time), so a 180 s
+game takes about 12 minutes on a CPU. Use the GPUs on Rosie (`GPU=1`, see
+`linux/rosie/README.md`). Results go to `runs/<run>/benchmarks/world_v1-<time>.json`.
+Like the room suites, `world_v1`'s seeds and time limit are pinned by a hash
+(`tests/test_world.py`): changing them means `world_v2`.
+
 ### Generated rooms and the curriculum
 
 Instead of a fixed course, headless training can play a new room every episode, made by

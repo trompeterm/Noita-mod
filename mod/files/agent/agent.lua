@@ -179,7 +179,8 @@ local function nearest(list, count)
 end
 
 -- ctx: {player, room, ox, oy, spawned, model}. Positions are relative to the room origin,
--- offsets (dx, dy) are target minus player, in world pixels.
+-- offsets (dx, dy) are target minus player, in world pixels. With ctx.nearby (a radius in
+-- world pixels) enemies and gold are found by tag around the player instead of ctx.spawned.
 function A.sense(ctx)
     local M, player, room = ctx.model, ctx.player, ctx.room
     local wx, wy = EntityGetTransform(player)
@@ -209,17 +210,27 @@ function A.sense(ctx)
     end
 
     local enemies, golds = {}, {}
-    for _, spawned in ipairs(ctx.spawned) do
-        if EntityGetIsAlive(spawned.entity) then
-            local ex, ey = EntityGetTransform(spawned.entity)
-            local entry = {dx = ex - wx, dy = ey - wy}
-            entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
-            local info = M.entities[spawned.kind]
-            if info.enemy then
-                entry.hp = entity_hp(spawned.entity)
-                table.insert(enemies, entry)
-            elseif info.gold then
-                table.insert(golds, entry)
+    local function add(list, entity, with_hp)
+        local ex, ey = EntityGetTransform(entity)
+        local entry = {dx = ex - wx, dy = ey - wy}
+        entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
+        if with_hp then entry.hp = entity_hp(entity) end
+        table.insert(list, entry)
+    end
+    if ctx.nearby then
+        -- Real world (mode "world"): whatever is near the player, found by tag.
+        for _, entity in ipairs(EntityGetInRadiusWithTag(wx, wy, ctx.nearby, "enemy") or {}) do
+            if EntityGetIsAlive(entity) then add(enemies, entity, true) end
+        end
+        for _, entity in ipairs(EntityGetInRadiusWithTag(wx, wy, ctx.nearby, "gold_nugget") or {}) do
+            if EntityGetIsAlive(entity) then add(golds, entity, false) end
+        end
+    else
+        for _, spawned in ipairs(ctx.spawned) do
+            if EntityGetIsAlive(spawned.entity) then
+                local info = M.entities[spawned.kind]
+                if info.enemy then add(enemies, spawned.entity, true)
+                elseif info.gold then add(golds, spawned.entity, false) end
             end
         end
     end
@@ -375,7 +386,7 @@ function A.open_channel(dir, sleep)
     if string.sub(dir, -1) ~= "/" and string.sub(dir, -1) ~= "\\" then dir = dir .. "/" end
     sleep = sleep or ms_sleeper()
     if not sleep then return nil end
-    return {obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
+    return {dir = dir, obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
             next_frame = nil, timeout_ms = 30 * 60 * 1000, lost = false}
 end
 
