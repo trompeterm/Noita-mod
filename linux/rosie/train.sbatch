@@ -14,39 +14,13 @@
 #SBATCH --output=noita-rl-%j.out
 set -euo pipefail
 
-NOITA_HOME=${NOITA_HOME:-$HOME/noita}
-SIF=${SIF:-$NOITA_HOME/noita-headless.sif}
-GAME=${GAME:-$NOITA_HOME/game}
-REPO=${REPO:-$NOITA_HOME/Noita-mod}
 CONFIG=${CONFIG:-configs/ppo_headless.toml}
 NUM_ENVS=${NUM_ENVS:-14}
 STEPS=${STEPS:-}
 EXTRA=${EXTRA:-}
-# Wine prefixes and game copies go on node-local disk, not the shared home directory.
-SCRATCH=${SCRATCH:-${TMPDIR:-/tmp}/noita-$USER-${SLURM_JOB_ID:-local}}
-mkdir -p "$SCRATCH"
-trap 'rm -rf "$SCRATCH"' EXIT
+OUTPUT=${OUTPUT:-runs/$(date +%Y%m%d-%H%M%S)-rosie-${SLURM_JOB_ID:-local}}
 
-mkdir -p "$SCRATCH/home"  # Wine and Python caches stay off the shared home directory
-
-# GPU=1: render on the job's GPUs (sbatch --gres=gpu:t4:N) instead of the CPU, with the
-# 32-bit libraries of this node's driver (unpacked by gpu_setup.sh on first use).
-BINDS="$GAME:/game:ro,$REPO:/repo,$SCRATCH:/scratch"
-NV=()
-NOITA_GPU=
-if [ "${GPU:-0}" = 1 ]; then
-    NV32=$(NOITA_HOME=$NOITA_HOME bash "$REPO/linux/rosie/gpu_setup.sh" | tail -1)  # this node's driver
-    BINDS="$BINDS,$NV32:/nvidia32:ro"
-    NV=(--nv)
-    NOITA_GPU=auto
-    export SINGULARITYENV_LD_LIBRARY_PATH=/nvidia32 SINGULARITYENV___EGL_VENDOR_LIBRARY_FILENAMES=/nvidia32/10_nvidia.json
-    # --cleanenv drops this; gpu=auto spreads the games over these GPUs.
-    export SINGULARITYENV_CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-}
-fi
-
-echo "node $(hostname)  cpus ${SLURM_CPUS_PER_TASK:-?}  envs $NUM_ENVS  gpus ${CUDA_VISIBLE_DEVICES:-none}  scratch $SCRATCH"
-singularity exec --cleanenv "${NV[@]}" \
-    --bind "$BINDS" --pwd /repo "$SIF" \
-    env PYTHONPATH=/repo/src NOITA_GAME_DIR=/game NOITA_WORKDIR=/scratch/envs HOME=/scratch/home NOITA_GPU="$NOITA_GPU" \
-    python -m noita_rl.cli train --config "$CONFIG" --num-envs "$NUM_ENVS" \
-        ${STEPS:+--steps "$STEPS"} --output "runs/$(date +%Y%m%d-%H%M%S)-rosie-${SLURM_JOB_ID:-local}" $EXTRA
+source "${REPO:-${NOITA_HOME:-$HOME/noita}/Noita-mod}/linux/rosie/container.sh"
+echo "envs $NUM_ENVS  config $CONFIG  output $OUTPUT"
+# shellcheck disable=SC2086  # EXTRA holds several arguments
+noita_rl train --config "$CONFIG" --num-envs "$NUM_ENVS" ${STEPS:+--steps "$STEPS"} --output "$OUTPUT" $EXTRA
