@@ -20,6 +20,36 @@ def bundled_courses(source: Path) -> str:
     return render_lua(load_courses(courses_dir(source)))
 
 
+def export_local_courses(settings_path: Path | None, directory: Path, overwrite: bool = False,
+                         only: str | None = None) -> int:
+    """Copy courses saved in Noita into the repository. Returns the number of errors."""
+    from noita_rl.courses import sync_local_courses
+    from noita_rl.modsettings import default_mod_settings_path, read_mod_settings
+
+    path = settings_path or default_mod_settings_path()
+    if not path.exists():
+        return 0  # Noita hasn't saved any mod settings on this machine yet
+    try:
+        settings = read_mod_settings(path)
+    except (OSError, ValueError) as error:
+        print(f"Couldn't read your saved courses ({error}); continuing without them.")
+        return 1
+    report = sync_local_courses(settings, directory, overwrite, only)
+    labels = {"added": "Added to courses/", "updated": "Updated in courses/", "skipped": "Skipped",
+              "error": "Error", "same": None, "old_slot": None}
+    for status, message in report:
+        if labels[status]:
+            print(f"  {labels[status]}: {message}")
+    old = [m for s, m in report if s == "old_slot"]
+    if old:
+        print(f"  Old unnamed course slots (no longer used): {'; '.join(old)}. Load one in the editor and "
+              "Save course with a name to keep it; `noita-rl courses remove-old-slots` deletes them.")
+    added = [m for s, m in report if s in ("added", "updated")]
+    if added:
+        print(f"Saved {len(added)} course(s) to {directory}. Commit them to share with the team.")
+    return sum(status == "error" for status, _ in report)
+
+
 def cmd_install_mod(args: argparse.Namespace) -> int:
     from noita_rl.courses import SHARED_LUA
 
@@ -30,6 +60,9 @@ def cmd_install_mod(args: argparse.Namespace) -> int:
         print("Noita is running. Close it first: Noita only loads mod files at startup, and")
         print("replacing them while it runs can leave the old version active. (--force skips this check.)")
         return 1
+    if not getattr(args, "no_export", False):
+        export_local_courses(Path(args.settings) if getattr(args, "settings", None) else None,
+                             courses_dir(source))
     try:
         shared = bundled_courses(source)
     except (OSError, ValueError, KeyError) as error:
@@ -269,42 +302,43 @@ def cmd_configure_noita(args: argparse.Namespace) -> int:
 
 
 def cmd_courses_export(args: argparse.Namespace) -> int:
-    from noita_rl.courses import course_document, local_blueprints, local_courses, write_course
-    from noita_rl.modsettings import default_mod_settings_path, read_mod_settings
+    """Copy courses saved in the editor into courses/ (install-mod does this too)."""
+    directory = Path(args.dir) if args.dir else courses_dir(Settings().mod_source)
+    settings = Path(args.settings) if args.settings else None
+    return 1 if export_local_courses(settings, directory, args.overwrite, args.name) else 0
+
+
+def cmd_courses_remove_old_slots(args: argparse.Namespace) -> int:
+    """Delete the numbered course slots of earlier editor versions from Noita's settings."""
+    from noita_rl.courses import is_old_slot_setting
+    from noita_rl.modsettings import default_mod_settings_path, remove_mod_settings
 
     path = Path(args.settings) if args.settings else default_mod_settings_path()
+    if noita_is_running():
+        print("Close Noita first: it rewrites its settings file when it exits.")
+        return 1
+    if not path.exists():
+        print(f"No Noita settings at {path}.")
+        return 0
     try:
-        settings = read_mod_settings(path)
+        removed = remove_mod_settings(path, is_old_slot_setting)
     except (OSError, ValueError) as error:
-        print(f"Could not read Noita's mod settings at {path}: {error}")
+        print(f"Nothing changed: {error}")
         return 1
-    slots = local_courses(settings)
-    if args.slot not in slots:
-        print(f"Course slot {args.slot} is empty. Saved slots: {', '.join(map(str, slots)) or 'none'}.")
-        print("If you just saved it, give Noita a moment (or close it) and try again.")
-        return 1
-    directory = Path(args.dir) if args.dir else courses_dir(Settings().mod_source)
-    target = directory / f"{args.name}.json"
-    if target.exists() and not args.overwrite:
-        print(f"{target} already exists. Use --overwrite to replace it, or pick another --name.")
-        return 1
-    try:
-        document = course_document(args.name, slots[args.slot], local_blueprints(settings), args.description)
-    except ValueError as error:
-        print(f"Not exported: {error}")
-        return 1
-    written = write_course(directory, document)
-    print(f"Wrote {written} ({len(document['rooms'])} rooms: {' > '.join(document['rooms'])}).")
-    print("Commit it, then everyone runs `uv run noita-rl install-mod` to get it in Noita.")
+    if not removed:
+        print("No old course slots to remove.")
+        return 0
+    print(f"Removed {len(removed)} old course slot setting(s): {', '.join(removed)}")
+    print(f"The original file is saved as {path.name}.noita_rl_backup next to it.")
     return 0
 
 
 def cmd_courses_list(args: argparse.Namespace) -> int:
-    from noita_rl.courses import load_course, local_courses
+    from noita_rl.courses import load_course, local_courses, local_saved_courses
     from noita_rl.modsettings import default_mod_settings_path, read_mod_settings
 
     directory = Path(args.dir) if args.dir else courses_dir(Settings().mod_source)
-    print(f"Shared courses in {directory}:")
+    print(f"Courses in {directory}:")
     files = sorted(directory.glob("*.json")) if directory.is_dir() else []
     for file in files:
         try:
@@ -314,17 +348,24 @@ def cmd_courses_list(args: argparse.Namespace) -> int:
         except (OSError, ValueError, KeyError) as error:
             print(f"  {file.name:<20} INVALID: {error}")
     if not files:
-        print("  none yet: `noita-rl courses export --slot N --name my_course`")
+        print("  none yet: save a course in the editor, then run `noita-rl install-mod`")
     path = Path(args.settings) if args.settings else default_mod_settings_path()
     try:
-        slots = local_courses(read_mod_settings(path))
+        local = read_mod_settings(path)
     except (OSError, ValueError):
-        slots = {}
-    print("Your saved course slots in Noita:")
-    for slot, rooms in slots.items():
-        print(f"  slot {slot}: {len(rooms)} rooms: {' > '.join(rooms)}")
-    if not slots:
+        local = {}
+    saved, old = local_saved_courses(local), local_courses(local)
+    in_repo = {file.stem for file in files}
+    print("Saved in Noita, waiting for `noita-rl install-mod`:")
+    waiting = {name: rooms for name, rooms in saved.items()}
+    for name, rooms in waiting.items():
+        note = "  (a different version is in the repo)" if name in in_repo else ""
+        print(f"  {name:<20} {len(rooms)} rooms: {' > '.join(rooms)}{note}")
+    if not waiting:
         print("  none")
+    if old:
+        print(f"Old numbered course slots (no longer used): {', '.join(map(str, old))}. "
+              "`noita-rl courses remove-old-slots` deletes them.")
     return 0
 
 
@@ -352,6 +393,9 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--source")
     install.add_argument("--dest")
     install.add_argument("--force", action="store_true", help="Install even if Noita is running")
+    install.add_argument("--no-export", action="store_true",
+                         help="Don't copy your named saved courses to courses/ first")
+    install.add_argument("--settings", help="Path to mod_settings.bin (default: save00 in LocalLow)")
     install.set_defaults(func=cmd_install_mod)
 
     debug = sub.add_parser("debug-status", help="Show the mod's saved settings and crash breadcrumbs")
@@ -377,14 +421,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     courses = sub.add_parser("courses", help="Share courses through the repository (courses/*.json)")
     courses_sub = courses.add_subparsers(dest="courses_command", required=True)
-    export = courses_sub.add_parser("export", help="Write a saved course slot to courses/<name>.json")
-    export.add_argument("--slot", type=int, required=True, help="Course slot (1-9) from the editor")
-    export.add_argument("--name", required=True, help="Course name: a-z, 0-9, _ (the file name)")
-    export.add_argument("--description", default="", help="One line about what the course teaches")
-    export.add_argument("--overwrite", action="store_true", help="Replace an existing course file")
+    export = courses_sub.add_parser("export", help="Copy courses saved in the editor into courses/ (install-mod does this too)")
+    export.add_argument("--name", help="Only this saved course")
+    export.add_argument("--overwrite", action="store_true", help="Replace a different existing course file")
     export.add_argument("--settings", help="Path to mod_settings.bin (default: save00 in LocalLow)")
     export.add_argument("--dir", help="Courses folder (default: courses/ in the repository)")
     export.set_defaults(func=cmd_courses_export)
+    old_slots = courses_sub.add_parser("remove-old-slots",
+                                       help="Delete numbered course slots left by earlier editor versions")
+    old_slots.add_argument("--settings", help="Path to mod_settings.bin (default: save00 in LocalLow)")
+    old_slots.set_defaults(func=cmd_courses_remove_old_slots)
     listing = courses_sub.add_parser("list", help="Show shared courses and your saved course slots")
     listing.add_argument("--settings", help="Path to mod_settings.bin (default: save00 in LocalLow)")
     listing.add_argument("--dir", help="Courses folder (default: courses/ in the repository)")

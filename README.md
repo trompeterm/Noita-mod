@@ -112,60 +112,66 @@ To build one, use the **COURSE** row at the bottom of the editor:
    **Remove last** removes the last room. The same room can appear more than once.
 3. Click **Play course**.
 
-**Clear** empties the course. To keep a course, use the row under it: **Course slot N**
-selects one of 9 slots, **Save course** stores the current course there and **Load course**
-brings it back for editing. The text next to the buttons shows what the slot holds.
+**Clear** empties the course.
 
-### Playing a saved course (Human mode)
+### Courses live in the repository
+
+Courses are kept in the repository's `courses/` folder, one `courses/<name>.json` per course,
+so everyone trains on the same ones. There are no private course slots.
+
+- **Saving:** type a name in the **Course name** box (a-z, 0-9, `_`, starting with a letter) and
+  click **Save course**. The mod is sandboxed and can't write files, so the course waits in your
+  Noita settings until you close Noita and run `uv run noita-rl install-mod`. That writes it to
+  `courses/<name>.json`. Then commit it like any other file. Once the installed mod has it, the
+  waiting copy is removed automatically.
+- **Loading:** the course button in the COURSE row steps through the repository's courses, then
+  any saved ones still waiting (marked *Saved, not in repo yet*). **Load course** puts the course
+  in the editor with its name, and copies a repository course's rooms into your room library so
+  you can edit them. If you already have a room with the same name but a different layout, yours
+  is kept and the message says so.
+- **Getting teammates' courses:** pull, then run `uv run noita-rl install-mod` with Noita closed.
+  It bundles every `courses/*.json` into the installed mod and checks each file first: a broken
+  course file stops the install with a message.
+
+`install-mod` never overwrites a course someone else may have changed. If `courses/<name>.json`
+already exists with different rooms, yours is skipped with a message. Then keep theirs, save
+yours under another name, or replace it on purpose:
+`uv run noita-rl courses export --name <name> --overwrite` (which keeps the file's description).
+
+```powershell
+uv run noita-rl install-mod                 # saved courses -> courses/, all courses -> the mod
+git add courses/                            # commit and push new courses as usual
+uv run noita-rl courses list                # repository courses + ones waiting to be added
+uv run noita-rl courses export              # just the saving part, without installing
+uv run noita-rl courses remove-old-slots    # delete numbered slots from earlier versions
+```
+
+Each file embeds every room's full blueprint, so a course plays the same for everyone,
+whatever rooms they have locally. Each room also gets a text preview (`P` player, `G` goal,
+`=` steel, `#` rock, `L` lava, `S`/`Z` enemies, `g` gold), so a pull request shows what changed.
+Named course slots from earlier versions are still copied to `courses/` once, so nothing is
+lost. Unnamed ones are listed until you delete them with `courses remove-old-slots`, which
+backs up Noita's settings file first and needs Noita closed.
+
+### Playing a course (Human mode)
 
 In **Mods > Noita Room Editor > Mod settings**:
 
 - **Mode**: *Room editor*, *Human* (play a course without the editor) or *RL agent*.
-- **Course to play**: click to step through saved course slots (right-click goes back).
-  It shows each course's rooms and warns if a room is missing.
+- **Course to play**: click to step through the repository's courses, then saved ones not in
+  the repository yet. Right-click goes back.
 
 Both apply when you start a new game. In Human mode the course starts immediately;
 finishing it starts it again from room 1, and **Restart course** and **Skip room** are always
 available. Switch **Mode** back to **Room editor** to edit.
 
-The course being edited is saved as the `noita_rl.course` mod setting, and saved
-courses as `noita_rl.course_slot_<n>`. Each room's editable layout is
-saved as `noita_rl.room_<id>`. All of these live in Noita's mod settings file,
+The course being edited is saved as the `noita_rl.course` mod setting, waiting courses as
+`noita_rl.course_saved_<name>`, and each room's editable layout as `noita_rl.room_<id>`. All of
+these live in Noita's mod settings file,
 `%USERPROFILE%\AppData\LocalLow\Nolla_Games_Noita\save00\mod_settings.bin`, so they survive
 new games and mod reinstalls. `uv run noita-rl debug-status` lists everything the mod has saved.
 Every room uses a 4 HP player with a starter wand and the objective's default rewards
 (`EditorModel.rewards` in `mod/files/editor/model.lua`).
-
-### Sharing courses with the team
-
-Saved courses and rooms live in your own Noita settings. To let everyone train on the same
-course, put it in the repository's `courses/` folder:
-
-```powershell
-uv run noita-rl courses list                                   # shared courses + your saved slots
-uv run noita-rl courses export --slot 5 --name rooms_3x3 --description "all corners of the grid"
-git add courses/rooms_3x3.json                                  # then commit and push as usual
-```
-
-`export` writes `courses/<name>.json` with every room's full blueprint embedded, so it plays
-the same for everyone, whatever rooms they have locally. Each room also gets a text preview
-(`P` player, `G` goal, `=` steel, `#` rock, `L` lava, `S`/`Z` enemies, `g` gold), so a pull
-request shows what changed. It never replaces an existing file unless you add `--overwrite`.
-
-After pulling, everyone runs `uv run noita-rl install-mod` (with Noita closed). It bundles all
-`courses/*.json` into the installed mod, and checks them first: a broken course file stops the
-install with a message. Then:
-
-- **Mod settings > Course to play** lists your saved slots, then each shared course
-  (`shared <name>`). Human and RL agent modes play a shared course straight from its file.
-- In the editor, **Course slot** steps through slots 1-9 and then the shared courses. **Load
-  course** on a shared course copies its rooms into your library so you can edit or reuse them.
-  If you already have a room with the same name but a different layout, yours is kept and the
-  message says so. Shared courses are read-only in game: change them by saving to slots 1-9 and
-  running `courses export --overwrite`.
-
-`agent-probe` reports the installed mod as out of date when `courses/` has changed since your
-last `install-mod`.
 
 ## RL agent mode
 

@@ -59,24 +59,23 @@ def test_python_decoder_matches_the_mod(lua, blueprints):  # noqa: F811
         Blueprint.decode("NRE2:nonsense")
 
 
-def test_export_command_writes_the_slot_from_noita_settings(tmp_path, blueprints, capsys):
+def test_export_command_copies_saved_courses_into_the_repo(tmp_path, blueprints, capsys):
     settings = tmp_path / "mod_settings.bin"
     write_mod_settings(settings, {
         "noita_rl.agent_overlay": True,  # a bool setting (4 bytes in Noita's format)
-        "noita_rl.course_slot_2": "walk,jump_gap",
+        "noita_rl.course_saved_basics": "walk,jump_gap",
         "noita_rl.room_walk": blueprints["walk"], "noita_rl.room_jump_gap": blueprints["jump_gap"],
     })
     out = tmp_path / "courses"
-    args = ["courses", "export", "--slot", "2", "--name", "basics", "--settings", str(settings), "--dir", str(out)]
+    args = ["courses", "export", "--settings", str(settings), "--dir", str(out)]
     assert cli.main(args) == 0
     assert load_course(out / "basics.json")["rooms"] == ["walk", "jump_gap"]
-    assert cli.main(args) == 1 and "--overwrite" in capsys.readouterr().out  # never silently replaced
-    assert cli.main([*args, "--overwrite", "--description", "two rooms"]) == 0
-    assert cli.main(["courses", "export", "--slot", "5", "--name", "x", "--settings", str(settings),
-                     "--dir", str(out)]) == 1  # empty slot
+    assert "Added to courses/: basics" in capsys.readouterr().out
+    assert cli.main(args) == 0 and "Added" not in capsys.readouterr().out  # already there: nothing to do
+    assert cli.main(["courses", "export", "--name", "nope", "--settings", str(settings), "--dir", str(out)]) == 1
     assert cli.main(["courses", "list", "--settings", str(settings), "--dir", str(out)]) == 0
     listed = capsys.readouterr().out
-    assert "basics" in listed and "two rooms" in listed and "slot 2: 2 rooms" in listed
+    assert "basics" in listed and "waiting" in listed
 
 
 def test_install_bundles_repo_courses_into_the_mod(tmp_path, blueprints, monkeypatch, lua):  # noqa: F811
@@ -86,7 +85,7 @@ def test_install_bundles_repo_courses_into_the_mod(tmp_path, blueprints, monkeyp
     (repo / "courses" / "basics.json").write_text(json.dumps(course_document("basics", ["walk", "jump_gap"], blueprints)))
     monkeypatch.setattr(cli, "noita_is_running", lambda: False)
     dest = tmp_path / "installed"
-    args = cli.build_parser().parse_args(["install-mod", "--source", str(repo / "mod"), "--dest", str(dest)])
+    args = cli.build_parser().parse_args(["install-mod", "--no-export", "--source", str(repo / "mod"), "--dest", str(dest)])
     assert cli.cmd_install_mod(args) == 0
     lua.execute((dest / "files" / "shared_courses.lua").read_text())
     assert lua.eval("NOITA_RL_SHARED_COURSES[1].name") == "basics"
@@ -114,7 +113,7 @@ def test_human_mode_plays_a_shared_course_without_local_rooms(game, blueprints):
     share(game, blueprints)
     game.execute("""
         settings["noita_rl.mode"] = "human"
-        settings["noita_rl.play_course"] = "shared:basics"
+        settings["noita_rl.play_course"] = "repo:basics"
     """)
     game.execute((EDITOR / "editor.lua").read_text())
     game.execute("frame = 100; boot(); noita_editor_update()")
@@ -127,53 +126,80 @@ def test_human_mode_plays_a_shared_course_without_local_rooms(game, blueprints):
 def test_a_missing_shared_course_says_how_to_get_it(game):  # noqa: F811
     game.execute("""
         settings["noita_rl.mode"] = "human"
-        settings["noita_rl.play_course"] = "shared:nope"
+        settings["noita_rl.play_course"] = "repo:nope"
         boot()
     """)
     assert "install-mod" in editor_message(game)
 
 
-def test_editor_loads_a_shared_course_into_your_library(game, blueprints):  # noqa: F811
+def test_editor_loads_a_repo_course_into_your_library(game, blueprints):  # noqa: F811
     share(game, blueprints)
     game.execute("""
         settings["noita_rl.room_walk"] = "my own different walk"
     """)
     game.execute((EDITOR / "editor.lua").read_text())
     game.execute("boot()")
-    for _ in range(9):  # step past the nine local slots to the shared course
-        game.execute("buttons[66] = true; noita_editor_update()")
-    game.execute("buttons[68] = true; noita_editor_update()")  # Load course
+    game.execute("buttons[68] = true; noita_editor_update()")  # Load course (repo courses come first)
     assert game.eval('settings["noita_rl.course"]') == "walk,jump_gap"
     assert game.eval('settings["noita_rl.room_jump_gap"]') == blueprints["jump_gap"]  # imported
     assert game.eval('settings["noita_rl.room_walk"]') == "my own different walk"  # yours is kept
     assert "Kept your own, different version of: walk" in editor_message(game)
-    game.execute("buttons[67] = true; noita_editor_update()")  # Save into a shared slot: refused
-    assert "come from the repository" in editor_message(game)
+    assert game.eval('settings["noita_rl.course_name"]') == "basics"
 
 
-def test_mod_settings_offer_shared_courses(lua, blueprints):  # noqa: F811
-    lua.execute("""
-        settings, next_values = {}, {}
-        function dofile() end
-        function ModSettingGet(key) return settings[key] end
-        function ModSettingGetNextValue(key) return next_values[key] end
-        function ModSettingSetNextValue(key, value) next_values[key] = value end
-        function mod_setting_get_id(mod_id, setting) return mod_id .. "." .. setting.id end
-        function mod_setting_tooltip() end
-        mod_setting_group_x_offset = 0
-        click, labels = nil, {}
-        function GuiButton(_, _, _, _, text) table.insert(labels, text); local c = click; click = nil; return c == "left", c == "right" end
+def test_a_saved_course_disappears_once_the_repo_has_it(game, blueprints):  # noqa: F811
+    share(game, blueprints)
+    game.execute(f"""
+        settings["noita_rl.course_saved_basics"] = "walk,jump_gap"      -- now in the repo, unchanged
+        settings["noita_rl.course_saved_edited"] = "walk"               -- not in the repo yet
+        settings["noita_rl.room_walk"] = "{blueprints["walk"]}"
+        settings["noita_rl.room_jump_gap"] = "{blueprints["jump_gap"]}"
     """)
-    lua.execute(render_lua([course_document("basics", ["walk"], blueprints)]))
-    lua.execute((ROOT / "mod/settings.lua").read_text())
-    lua.execute("""
-        settings["noita_rl.course_slot_3"] = "walk"
-        next_values["noita_rl.play_course"] = "3"
-        local course = mod_settings[2]
-        click = "left"; course.ui_fn("noita_rl", 1, true, 1, course)
-    """)
-    assert lua.eval('next_values["noita_rl.play_course"]') == "shared:basics"
-    lua.execute('mod_settings[2].ui_fn("noita_rl", 1, true, 1, mod_settings[2])')
-    assert lua.eval("labels[#labels]").startswith("Course to play: shared basics  (1 rooms: walk")
-    lua.execute('click = "left"; mod_settings[2].ui_fn("noita_rl", 1, true, 1, mod_settings[2])')
-    assert lua.eval('next_values["noita_rl.play_course"]') == "3"  # wraps around to your slot
+    game.execute((EDITOR / "editor.lua").read_text())
+    game.execute("boot()")
+    assert game.eval('settings["noita_rl.course_saved_basics"]') is None
+    assert game.eval('settings["noita_rl.course_saved_edited"]') == "walk"
+
+
+def test_install_saves_courses_to_the_repo_then_bundles_them(tmp_path, blueprints, monkeypatch, capsys, lua):  # noqa: F811
+    """One command both ways: your saved courses go into courses/, all courses go into the mod."""
+    repo = tmp_path / "repo"
+    shutil.copytree(ROOT / "mod", repo / "mod")
+    (repo / "courses").mkdir()
+    teammate = course_document("theirs", ["walk", "jump_gap"], blueprints, "a teammate's course")
+    (repo / "courses" / "theirs.json").write_text(json.dumps(teammate))
+    settings = tmp_path / "mod_settings.bin"
+    write_mod_settings(settings, {
+        "noita_rl.course_saved_mine": "jump_gap,walk",                                    # new: added
+        "noita_rl.course_saved_theirs": "walk",                                           # clash: skipped
+        "noita_rl.course_slot_1": "walk", "noita_rl.course_name_1": "old_named",          # old slot, named
+        "noita_rl.course_slot_2": "jump_gap",                                             # old slot, unnamed
+        "noita_rl.room_walk": blueprints["walk"], "noita_rl.room_jump_gap": blueprints["jump_gap"],
+    })
+    monkeypatch.setattr(cli, "noita_is_running", lambda: False)
+    dest = tmp_path / "installed"
+    args = ["install-mod", "--settings", str(settings), "--source", str(repo / "mod"), "--dest", str(dest)]
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert load_course(repo / "courses" / "mine.json")["rooms"] == ["jump_gap", "walk"]
+    assert load_course(repo / "courses" / "old_named.json")["rooms"] == ["walk"]  # nothing old is lost
+    assert "Added to courses/: mine" in out and "(3 shared courses)" in out
+    assert load_course(repo / "courses" / "theirs.json")["rooms"] == ["walk", "jump_gap"]  # not overwritten
+    assert "Skipped: theirs" in out and "Old unnamed course slots" in out and "slot 2" in out
+    lua.execute((dest / "files" / "shared_courses.lua").read_text())
+    assert lua.eval("#NOITA_RL_SHARED_COURSES") == 3
+
+    # Replacing a repo course is explicit, and keeps its description.
+    assert cli.main(["courses", "export", "--name", "theirs", "--overwrite", "--settings", str(settings),
+                     "--dir", str(repo / "courses")]) == 0
+    replaced = load_course(repo / "courses" / "theirs.json")
+    assert replaced["rooms"] == ["walk"] and replaced["description"] == "a teammate's course"
+
+    # Old slots can be deleted from Noita's settings, keeping everything else.
+    assert cli.main(["courses", "remove-old-slots", "--settings", str(settings)]) == 0
+    from noita_rl.modsettings import read_mod_settings
+
+    left = read_mod_settings(settings)
+    assert not [k for k in left if "course_slot" in k or "course_name_" in k]
+    assert left["noita_rl.course_saved_mine"] == "jump_gap,walk" and left["noita_rl.room_walk"] == blueprints["walk"]
+    assert (tmp_path / "mod_settings.bin.noita_rl_backup").exists()

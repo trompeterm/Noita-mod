@@ -173,3 +173,93 @@ def local_blueprints(settings: dict) -> dict[str, str]:
     prefix = "noita_rl.room_"
     return {key[len(prefix):]: value for key, value in settings.items()
             if key.startswith(prefix) and isinstance(value, str)}
+
+
+def local_course_names(settings: dict) -> dict[int, str]:
+    """Names given to saved course slots in the editor (noita_rl.course_name_<n>)."""
+    names = {}
+    for key, value in settings.items():
+        match = re.fullmatch(r"noita_rl\.course_name_(\d+)", key)
+        if match and isinstance(value, str) and value:
+            names[int(match.group(1))] = value
+    return names
+
+
+def same_course(a: dict, b: dict) -> bool:
+    """Same rooms in the same order with the same layouts (descriptions don't count)."""
+    def layout(doc):
+        return doc["rooms"], {k: v["blueprint"] for k, v in doc["room_blueprints"].items()}
+
+    return layout(a) == layout(b)
+
+
+def local_saved_courses(settings: dict) -> dict[str, list[str]]:
+    """Courses saved in the editor, waiting to go into the repository: {name: [room ids]}."""
+    prefix = "noita_rl.course_saved_"
+    return {key[len(prefix):]: [room for room in value.split(",") if room]
+            for key, value in sorted(settings.items())
+            if key.startswith(prefix) and isinstance(value, str) and value}
+
+
+def is_old_slot_setting(name: str) -> bool:
+    """Settings of the numbered course slots that earlier versions of the editor used."""
+    return bool(re.fullmatch(r"noita_rl\.course_(slot|name)_\d+", name))
+
+
+def sync_local_courses(settings: dict, directory: Path, overwrite: bool = False,
+                       only: str | None = None) -> list[tuple[str, str]]:
+    """Write every course saved in the editor to directory/<name>.json (or just `only`).
+
+    Returns (status, message) pairs; status is "added", "updated", "same", "skipped", "error"
+    or "old_slot". An existing file with different rooms is never replaced unless overwrite is
+    set: it may be a teammate's newer version. Its description is kept when it is replaced.
+    Named course slots from earlier editor versions are shared too; unnamed ones are reported.
+    """
+    report = []
+    blueprints = local_blueprints(settings)
+    courses = dict(local_saved_courses(settings))
+    names = local_course_names(settings)
+    shared = []
+    for path in sorted(Path(directory).glob("*.json")) if Path(directory).is_dir() else []:
+        try:
+            shared.append(load_course(path))
+        except (OSError, ValueError, KeyError):
+            pass
+    for slot, rooms in local_courses(settings).items():  # earlier versions' numbered slots
+        if names.get(slot):
+            courses.setdefault(names[slot], rooms)
+            continue
+        try:
+            mine = course_document("unnamed", rooms, blueprints)
+        except ValueError:
+            mine = None
+        if not any(mine and same_course(c, mine) for c in shared):
+            report.append(("old_slot", f"slot {slot} ({' > '.join(rooms)})"))
+    if only is not None:
+        if only not in courses:
+            return [("error", f"no saved course named {only!r} (saved: {', '.join(courses) or 'none'})")]
+        courses = {only: courses[only]}
+    for name, rooms in courses.items():
+        path = Path(directory) / f"{name}.json"
+        existing = None
+        if path.exists():
+            try:
+                existing = load_course(path)
+            except (OSError, ValueError, KeyError) as error:
+                report.append(("error", f"{name}: the repository file is invalid ({error}); not touched"))
+                continue
+        try:
+            document = course_document(name, rooms, blueprints, existing["description"] if existing else "")
+        except ValueError as error:
+            report.append(("error", f"{name}: {error}"))
+            continue
+        if existing and same_course(existing, document):
+            report.append(("same", f"{name}: already in the repository"))
+        elif existing and not overwrite:
+            report.append(("skipped", f"{name}: courses/{name}.json already exists with different rooms "
+                                      "(a teammate's version?). Keep it, save yours under another name, or run "
+                                      f"`noita-rl courses export --name {name} --overwrite`"))
+        else:
+            write_course(directory, document)
+            report.append(("updated" if existing else "added", f"{name}: {' > '.join(rooms)}"))
+    return report

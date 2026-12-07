@@ -29,6 +29,7 @@ def game(lua):
         function dofile_once() end
         function ModSettingGet(key) return settings[key] end
         function ModSettingSet(key, value) settings[key] = value end
+        function ModSettingRemove(key) settings[key] = nil end
         local function sorted_keys()
             local keys = {}
             for key in pairs(settings) do table.insert(keys, key) end
@@ -446,32 +447,34 @@ def export_two_lessons(game):
     ''')
 
 
-def test_course_slots_save_load_and_clear(game):
+def test_courses_are_saved_by_name_and_loaded_back(game):
     export_two_lessons(game)
     game.execute('''
         buttons[62] = true; noita_editor_update() -- add lesson_01
         buttons[61] = true; noita_editor_update()
         buttons[62] = true; noita_editor_update() -- add lesson_02
-        buttons[66] = true; noita_editor_update() -- course slot 2
-        buttons[67] = true; noita_editor_update() -- save course
+        buttons[67] = true; noita_editor_update() -- Save course without a name
     ''')
-    assert game.eval('settings["noita_rl.course_slot_2"]') == "lesson_01,lesson_02"
-    assert "course slot 2" in editor_message(game)
-    game.execute("buttons[65] = true; noita_editor_update()")  # clear
+    assert "Name the course first" in editor_message(game)
+    game.execute('typed[69] = "two_lessons"; noita_editor_update(); buttons[67] = true; noita_editor_update()')
+    assert game.eval('settings["noita_rl.course_saved_two_lessons"]') == "lesson_01,lesson_02"
+    assert "install-mod" in editor_message(game)  # how it gets into the repository
+    game.execute("buttons[65] = true; noita_editor_update()")  # Clear
     assert game.eval('settings["noita_rl.course"]') == ""
     game.execute("buttons[67] = true; noita_editor_update()")  # saving an empty course is refused
-    assert game.eval('settings["noita_rl.course_slot_2"]') == "lesson_01,lesson_02"
-    game.execute("buttons[68] = true; noita_editor_update()")  # load slot 2
+    assert game.eval('settings["noita_rl.course_saved_two_lessons"]') == "lesson_01,lesson_02"
+    game.execute('typed[69] = "renamed"; noita_editor_update()')
+    game.execute("buttons[68] = true; noita_editor_update()")  # Load the (only) saved course
     assert game.eval('settings["noita_rl.course"]') == "lesson_01,lesson_02"
-    game.execute("buttons[66] = true; buttons[68] = true; noita_editor_update()")  # slot 3 is empty
-    assert "slot 3 is empty" in editor_message(game)
+    assert game.eval('settings["noita_rl.course_name"]') == "two_lessons"  # its name comes back
+    assert not any(k.startswith("noita_rl.course_slot") for k in game.eval("settings").keys())
 
 
 def test_human_mode_plays_the_chosen_course_and_loops(game):
     export_two_lessons(game)
     game.execute('''
-        settings["noita_rl.course_slot_4"] = "lesson_02,lesson_01"
-        settings["noita_rl.play_course"] = "4"
+        settings["noita_rl.course_saved_reverse"] = "lesson_02,lesson_01"
+        settings["noita_rl.play_course"] = "saved:reverse"
         settings["noita_rl.mode"] = "human"
     ''')
     # A new game: reload the editor with the human-mode settings in place.
@@ -486,22 +489,33 @@ def test_human_mode_plays_the_chosen_course_and_loops(game):
     assert game.eval("px") == 28
 
 
-def test_human_mode_explains_an_empty_course(game):
-    game.execute('settings["noita_rl.mode"] = "human"; settings["noita_rl.play_course"] = "7"; boot()')
+def test_human_mode_explains_a_missing_course(game):
+    game.execute('settings["noita_rl.mode"] = "human"; settings["noita_rl.play_course"] = "repo:gone"; boot()')
     message = editor_message(game)
-    assert "Can't start Course slot 7" in message and "empty" in message
+    assert "Can't start the course gone" in message and "install-mod" in message
+    game.execute('settings["noita_rl.play_course"] = "5"')  # an old slot number
+    game.execute((EDITOR / "editor.lua").read_text())
+    game.execute("boot()")
+    assert "No course chosen" in editor_message(game)
 
 
-def test_mod_settings_course_picker_skips_empty_slots(lua):
+def test_mod_settings_course_picker_lists_repo_then_saved_courses(lua):
     lua.execute('''
         settings, next_values, clicks = {}, {}, {}
         function dofile() end
         function ModSettingGet(key) return settings[key] end
-        function ModSettingSet(key, value) settings[key] = value end
         function ModSettingGetNextValue(key) return next_values[key] end
         function ModSettingSetNextValue(key, value, is_default)
             if not (is_default and next_values[key] ~= nil) then next_values[key] = value end
         end
+        local function keys()
+            local list = {}
+            for key in pairs(settings) do table.insert(list, key) end
+            table.sort(list)
+            return list
+        end
+        function ModSettingGetCount() return #keys() end
+        function ModSettingGetAtIndex(i) return keys()[i + 1] end
         function mod_setting_get_id(mod_id, setting) return mod_id .. "." .. setting.id end
         function mod_setting_tooltip() end
         mod_setting_group_x_offset = 0
@@ -509,24 +523,21 @@ def test_mod_settings_course_picker_skips_empty_slots(lua):
         function GuiButton(_, id, _, _, text)
             table.insert(labels, text); local c = clicks[1]; clicks = {}; return c == "left", c == "right"
         end
+        NOITA_RL_SHARED_COURSES = {{name = "basics", rooms = {"a", "b"}, blueprints = {}}}
     ''')
     lua.execute((ROOT / "mod/settings.lua").read_text())
     lua.execute('''
-        settings["noita_rl.course_slot_3"] = "lesson_01,lesson_02"
-        settings["noita_rl.course_slot_6"] = "lesson_09"
-        settings["noita_rl.room_lesson_01"] = "x"; settings["noita_rl.room_lesson_02"] = "x"
+        settings["noita_rl.course_saved_mine"] = "lesson_09"
         local course = mod_settings[2]
-        next_values["noita_rl.play_course"] = "1"
         clicks = {"left"}; course.ui_fn("noita_rl", 1, true, 1, course)
     ''')
-    assert lua.eval('next_values["noita_rl.play_course"]') == "3"
+    assert lua.eval('next_values["noita_rl.play_course"]') == "repo:basics"
     lua.execute('clicks = {"left"}; mod_settings[2].ui_fn("noita_rl", 1, true, 1, mod_settings[2])')
-    assert lua.eval('next_values["noita_rl.play_course"]') == "6"
+    assert lua.eval('next_values["noita_rl.play_course"]') == "saved:mine"
     lua.execute('mod_settings[2].ui_fn("noita_rl", 1, true, 1, mod_settings[2])')
-    label = lua.eval("labels[#labels]")
-    assert label.startswith("Course to play: slot 6  (1 rooms: lesson_09") and "1 missing" in label
+    assert "mine  (saved, not in repo yet; 1 rooms: lesson_09" in lua.eval("labels[#labels]")
     lua.execute('clicks = {"right"}; mod_settings[2].ui_fn("noita_rl", 1, true, 1, mod_settings[2])')
-    assert lua.eval('next_values["noita_rl.play_course"]') == "3"
+    assert lua.eval('next_values["noita_rl.play_course"]') == "repo:basics"
     modes = [lua.eval(f"mod_settings[1].values[{i}][1]") for i in (1, 2, 3)]
     assert modes == ["editor", "human", "agent"]
 
@@ -542,7 +553,7 @@ def test_install_refuses_while_noita_runs_and_stale_files_are_listed(tmp_path, m
     (dest / "init.lua").write_text("old")
     assert cli.stale_mod_files(source, dest) == ["files/agent.lua", "init.lua"]
     monkeypatch.setattr(cli, "noita_is_running", lambda: True)
-    args = argparse.Namespace(source=str(source), dest=str(dest), force=False)
+    args = argparse.Namespace(source=str(source), dest=str(dest), force=False, no_export=True)
     assert cli.cmd_install_mod(args) == 1 and (dest / "init.lua").read_text() == "old"
     monkeypatch.setattr(cli, "noita_is_running", lambda: False)
     assert cli.cmd_install_mod(args) == 0 and cli.stale_mod_files(source, dest) == []

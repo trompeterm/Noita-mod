@@ -138,8 +138,6 @@ end
 -- Courses: saved rooms laid out left to right in the world, played in order.
 M.room_spacing = 512 -- world pixels between room origins (room is 256 wide)
 M.max_course = 12
--- Saved courses live in numbered slots (noita_rl.course_slot_<n>); settings.lua lists them.
-M.course_slots = 9
 
 function M.room_origin(position)
     return (position - 1) * M.room_spacing, 0

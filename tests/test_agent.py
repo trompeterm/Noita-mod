@@ -164,7 +164,7 @@ def test_agent_mode_plays_the_course_and_obeys_numpad_commands(game):  # noqa: F
     game.execute(AGENT_MOCKS)
     export_two_lessons(game)
     game.execute('''
-        settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+        settings["noita_rl.course_saved_two"] = "lesson_01,lesson_02"; settings["noita_rl.play_course"] = "saved:two"
         settings["noita_rl.mode"] = "agent"
     ''')
     game.execute((EDITOR / "editor.lua").read_text())  # a new game in agent mode
@@ -233,7 +233,7 @@ def test_goal_progress_rewards_movement_and_resets_baseline(game):  # noqa: F811
     game.execute(AGENT_MOCKS)
     export_two_lessons(game)
     game.execute('''
-        settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+        settings["noita_rl.course_saved_two"] = "lesson_01,lesson_02"; settings["noita_rl.play_course"] = "saved:two"
         settings["noita_rl.mode"] = "agent"
     ''')
     game.execute((EDITOR / "editor.lua").read_text())
@@ -346,7 +346,7 @@ def test_numpad_plus_starts_an_attempt_with_a_random_goal(game):  # noqa: F811
     game.execute(AGENT_MOCKS)
     export_two_lessons(game)
     game.execute("""
-        settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+        settings["noita_rl.course_saved_two"] = "lesson_01,lesson_02"; settings["noita_rl.play_course"] = "saved:two"
         settings["noita_rl.mode"] = "agent"
     """)
     game.execute((EDITOR / "editor.lua").read_text())
@@ -400,7 +400,7 @@ def test_agent_sees_its_fly_meter_and_pays_only_for_flying_on_empty(game):  # no
     game.execute(AGENT_MOCKS)
     export_two_lessons(game)
     game.execute("""
-        settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+        settings["noita_rl.course_saved_two"] = "lesson_01,lesson_02"; settings["noita_rl.play_course"] = "saved:two"
         settings["noita_rl.mode"] = "agent"
     """)
     game.execute((EDITOR / "editor.lua").read_text())

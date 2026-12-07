@@ -1,53 +1,44 @@
 dofile("data/scripts/lib/mod_settings.lua")
 
 -- Declared settings: "mode" and "play_course". Rooms, courses and blueprints are stored
--- by the editor under private ModSetting keys (noita_rl.room_*, noita_rl.course_slot_*,
+-- by the editor under private ModSetting keys (noita_rl.room_*, noita_rl.course_saved_*,
 -- noita_rl.editor_*), which mod_settings_update never touches.
 local mod_id = "noita_rl"
-local COURSE_SLOTS = 9 -- keep in sync with EditorModel.course_slots
--- Courses shared through the repository, bundled by `noita-rl install-mod`.
+-- Courses in the repository, bundled by `noita-rl install-mod`.
 pcall(dofile, "mods/noita_rl/files/shared_courses.lua")
 
--- The saved course in a slot, as a list of room ids (empty if nothing is saved).
-local function course_ids(slot)
-	local ids = {}
-	local text = ModSettingGet("noita_rl.course_slot_" .. slot)
-	if type(text) == "string" then
-		for id in string.gmatch(text, "[^,]+") do table.insert(ids, id) end
-	end
-	return ids
-end
-
-local function course_label(slot)
-	local ids = course_ids(slot)
-	if #ids == 0 then return "empty - save one from the editor's COURSE row" end
-	local missing = 0
-	for _, id in ipairs(ids) do
-		if not ModSettingGet("noita_rl.room_" .. id) then missing = missing + 1 end
-	end
-	local text = table.concat(ids, " > ")
+local function short(rooms)
+	local text = table.concat(rooms, " > ")
 	if #text > 48 then text = string.sub(text, 1, 45) .. "..." end
-	text = #ids .. " rooms: " .. text
-	if missing > 0 then text = text .. "  (" .. missing .. " missing: save them for courses again)" end
-	return text
+	return #rooms .. " rooms: " .. text
 end
 
-local function shared_label(course)
-	local text = table.concat(course.rooms, " > ")
-	if #text > 48 then text = string.sub(text, 1, 45) .. "..." end
-	return #course.rooms .. " rooms: " .. text
+-- Courses saved in the editor that aren't in the repository yet (noita_rl.course_saved_<name>).
+local function saved_courses()
+	local found = {}
+	local ok = pcall(function()
+		for i = 0, ModSettingGetCount() - 1 do
+			local key = ModSettingGetAtIndex(i)
+			if key and string.sub(key, 1, 22) == "noita_rl.course_saved_" then
+				local rooms = {}
+				for id in string.gmatch(tostring(ModSettingGet(key) or ""), "[^,]+") do table.insert(rooms, id) end
+				if #rooms > 0 then table.insert(found, {name = string.sub(key, 23), rooms = rooms}) end
+			end
+		end
+	end)
+	if not ok then return {} end
+	table.sort(found, function(a, b) return a.name < b.name end)
+	return found
 end
 
--- Every course you can pick: your saved slots, then the shared courses. {value, label}
+-- Every course you can pick: {value, label}.
 local function course_choices()
 	local choices = {}
-	for slot = 1, COURSE_SLOTS do
-		if #course_ids(slot) > 0 then
-			table.insert(choices, {tostring(slot), "slot " .. slot .. "  (" .. course_label(slot) .. ")"})
-		end
-	end
 	for _, course in ipairs(NOITA_RL_SHARED_COURSES or {}) do
-		table.insert(choices, {"shared:" .. course.name, "shared " .. course.name .. "  (" .. shared_label(course) .. ")"})
+		table.insert(choices, {"repo:" .. course.name, course.name .. "  (" .. short(course.rooms) .. ")"})
+	end
+	for _, course in ipairs(saved_courses()) do
+		table.insert(choices, {"saved:" .. course.name, course.name .. "  (saved, not in repo yet; " .. short(course.rooms) .. ")"})
 	end
 	return choices
 end
@@ -55,7 +46,8 @@ end
 -- Click: next course. Right-click: previous.
 local function course_ui(mod_id, gui, in_main_menu, im_id, setting)
 	local key = mod_setting_get_id(mod_id, setting)
-	local value = tostring(ModSettingGetNextValue(key) or "1")
+	local value = tostring(ModSettingGetNextValue(key) or "")
+	if string.sub(value, 1, 7) == "shared:" then value = "repo:" .. string.sub(value, 8) end
 	local choices = course_choices()
 	local current = nil
 	for i, choice in ipairs(choices) do
@@ -64,10 +56,10 @@ local function course_ui(mod_id, gui, in_main_menu, im_id, setting)
 	local label
 	if current then
 		label = choices[current][2]
-	elseif string.sub(value, 1, 7) == "shared:" then
-		label = string.sub(value, 8) .. "  (shared course not installed: run noita-rl install-mod)"
+	elseif #choices == 0 then
+		label = "none yet: save one in the editor, then run noita-rl install-mod"
 	else
-		label = "slot " .. value .. "  (" .. course_label(tonumber(value) or 1) .. ")"
+		label = "click to choose"
 	end
 	local clicked, right_clicked = GuiButton(gui, im_id, mod_setting_group_x_offset, 0, setting.ui_name .. ": " .. label)
 	if (clicked or right_clicked) and #choices > 0 then
@@ -93,9 +85,10 @@ mod_settings = {
 	{
 		id = "play_course",
 		ui_name = "Course to play",
-		ui_description = "Saved or shared course for Human and RL agent modes.\n"
+		ui_description = "Course for Human and RL agent modes: courses from the repository,\n"
+			.. "then ones you saved that aren't in the repository yet.\n"
 			.. "Click for the next saved course, right-click for the previous one.",
-		value_default = "1",
+		value_default = "",
 		ui_fn = course_ui,
 		scope = MOD_SETTING_SCOPE_NEW_GAME,
 	},

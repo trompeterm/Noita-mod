@@ -9,48 +9,72 @@ local ROOT = "mods/noita_rl/files/editor/"
 -- noita_rl.course is the course being edited, an ordered, comma-separated list of ids.
 local ROOM_PREFIX = "noita_rl.room_"
 local COURSE_KEY = "noita_rl.course"
--- Saved courses: noita_rl.course_slot_<n>. "Course to play" in Mod settings (noita_rl.play_course)
--- picks the slot that Human mode starts.
-local COURSE_SLOT_PREFIX = "noita_rl.course_slot_"
+-- Courses live in the repository (courses/*.json), bundled into the mod by `noita-rl
+-- install-mod`. The mod can't write files, so Save course keeps a new or edited course in
+-- noita_rl.course_saved_<name> until install-mod copies it into courses/; once the bundled
+-- repo course matches it, the saved copy is removed (cleanup_saved_courses).
+-- "Course to play" in Mod settings (noita_rl.play_course) is "repo:<name>" or "saved:<name>".
+local SAVED_PREFIX = "noita_rl.course_saved_"
 local PLAY_COURSE_KEY = "noita_rl.play_course"
-local SHARED_PREFIX = "shared:" -- "Course to play" value for a shared course: shared:<name>
 
-local function shared_courses() return NOITA_RL_SHARED_COURSES or {} end
+local function repo_courses() return NOITA_RL_SHARED_COURSES or {} end
 
--- The editor's course slots: 1..9 are your own (mod settings); after them, one per shared course.
-local function slot_count() return M.course_slots + #shared_courses() end
-local function shared_at(slot) return slot > M.course_slots and shared_courses()[slot - M.course_slots] or nil end
-
-local function chosen_slot()
-    local value = tostring(ModSettingGet(PLAY_COURSE_KEY) or "1")
-    if string.sub(value, 1, #SHARED_PREFIX) == SHARED_PREFIX then
-        for i, course in ipairs(shared_courses()) do
-            if SHARED_PREFIX .. course.name == value then return M.course_slots + i end
+local function saved_course_names()
+    local names = {}
+    for i = 0, ModSettingGetCount() - 1 do
+        local key = ModSettingGetAtIndex(i)
+        if key and string.sub(key, 1, #SAVED_PREFIX) == SAVED_PREFIX then
+            table.insert(names, string.sub(key, #SAVED_PREFIX + 1))
         end
-        return 1
     end
-    local slot = tonumber(value)
-    if slot and slot >= 1 and slot <= M.course_slots then return math.floor(slot) end
-    return 1
+    table.sort(names)
+    return names
 end
 
-local function slot_label(slot)
-    local shared = shared_at(slot)
-    return shared and ("Shared: " .. shared.name) or ("Course slot " .. slot)
+-- Every course you can pick: repo courses, then saved ones not in the repo yet.
+-- {kind = "repo" | "saved", name, rooms, blueprints (repo only)}
+local function course_choices()
+    local choices = {}
+    for _, course in ipairs(repo_courses()) do
+        table.insert(choices, {kind = "repo", name = course.name, rooms = course.rooms, blueprints = course.blueprints})
+    end
+    for _, name in ipairs(saved_course_names()) do
+        local ids = M.parse_course(ModSettingGet(SAVED_PREFIX .. name))
+        if #ids > 0 then table.insert(choices, {kind = "saved", name = name, rooms = ids}) end
+    end
+    return choices
 end
 
--- Room ids of a slot (shared or your own).
-local function slot_ids(slot)
-    local shared = shared_at(slot)
-    if shared then return shared.rooms end
-    return M.parse_course(ModSettingGet(COURSE_SLOT_PREFIX .. slot))
+local function choice_value(choice) return choice.kind .. ":" .. choice.name end
+
+local function find_choice(value)
+    if value == nil then return nil end
+    value = tostring(value)
+    if string.sub(value, 1, 7) == "shared:" then value = "repo:" .. string.sub(value, 8) end -- older name
+    for index, choice in ipairs(course_choices()) do
+        if choice_value(choice) == value then return choice, index end
+    end
+    return nil
 end
+
+local function choice_label(choice)
+    if not choice then return "No courses yet" end
+    return (choice.kind == "repo" and "Course: " or "Saved, not in repo yet: ") .. choice.name
+end
+
+local function chosen_index()
+    local _, index = find_choice(ModSettingGet(PLAY_COURSE_KEY))
+    return index or 1
+end
+
 local E = {
     room = M.decode(ModSettingGet("noita_rl.editor_draft")) or M.new(),
     editing = true, tool = "material", value = 2, slot = 1,
     undo = {}, redo = {}, stroke = false, anchor = nil, player = nil, spawned = {},
     library = {}, pick = 1, course = M.parse_course(ModSettingGet(COURSE_KEY)),
-    course_slot = chosen_slot(),
+    course_pick = chosen_index(), -- position in course_choices() shown in the COURSE row
+    -- Name of the course being edited (noita_rl.course_name): what Save course saves it as.
+    course_name = ModSettingGet("noita_rl.course_name") or "",
     human = false, -- Mode "human" or "agent": play the chosen course only, no editor
     agent = false, -- Mode "agent": Python drives; telemetry strip, overlay, numpad commands
     episode = 0, cmd_seq = 0, overlay = ModSettingGet("noita_rl.agent_overlay") ~= false,
@@ -269,21 +293,24 @@ end
 -- Human mode: start the course chosen in Mod settings. If it can't be played, stay
 -- frozen in the editor room and show why (draw_human_error), never the canvas.
 local function start_human()
-    local slot = chosen_slot()
-    local shared = shared_at(slot)
-    local ids = slot_ids(slot)
-    local rooms, problem = course_rooms(ids, shared and shared.blueprints)
-    if not rooms then
-        local wanted = tostring(ModSettingGet(PLAY_COURSE_KEY) or "1")
-        if string.sub(wanted, 1, #SHARED_PREFIX) == SHARED_PREFIX and not shared then
-            problem = "the shared course " .. string.sub(wanted, #SHARED_PREFIX + 1) ..
-                " isn't installed. Run `uv run noita-rl install-mod` and start a new game."
+    local wanted = ModSettingGet(PLAY_COURSE_KEY)
+    local choice = find_choice(wanted)
+    if not choice then
+        local name = wanted and string.match(tostring(wanted), "^%a+:(.+)$")
+        if name then
+            enter_editor("Can't start the course " .. name .. ": it isn't installed. Run `uv run noita-rl " ..
+                "install-mod`, check Mod settings > Course to play, and start a new game.")
+        else -- nothing chosen yet, or a numbered slot from an earlier version
+            enter_editor("No course chosen: pick one under Mod settings > Course to play, then start a new game.")
         end
-        enter_editor("Can't start " .. slot_label(slot) .. ": " .. problem ..
-            (shared and "" or (" Set Mode to Room editor, build the course and click Save course in slot " .. slot .. ".")))
         return
     end
-    start_run(rooms, ids, true)
+    local rooms, problem = course_rooms(choice.rooms, choice.blueprints)
+    if not rooms then
+        enter_editor("Can't start " .. choice.name .. ": " .. problem)
+        return
+    end
+    start_run(rooms, choice.rooms, true)
 end
 
 local function restart_course(note)
@@ -292,28 +319,35 @@ local function restart_course(note)
     start_room()
 end
 
-local function save_course_slot()
+-- Save the course being edited under its name. It goes into the repository's courses/ the
+-- next time someone runs `noita-rl install-mod` (or `noita-rl courses export`).
+local function save_named_course()
     if #E.course == 0 then E.message = "The course is empty: nothing to save."; return end
-    if shared_at(E.course_slot) then
-        E.message = "Shared courses come from the repository. Save to slots 1-9, then run " ..
-            "`noita-rl courses export` to share it."
+    if not M.valid_name(E.course_name) then
+        E.message = "Name the course first (Course name: a-z, 0-9, _; starting with a letter)."
         return
     end
-    local key = COURSE_SLOT_PREFIX .. E.course_slot
-    local replaced = ModSettingGet(key) and " (replaced the previous one)" or ""
-    ModSettingSet(key, M.course_text(E.course))
-    E.message = "Saved the course in course slot " .. E.course_slot .. replaced ..
-        ". Pick it under Mod settings > Course to play."
+    ModSettingSet(SAVED_PREFIX .. E.course_name, M.course_text(E.course))
+    local in_repo = false
+    for _, course in ipairs(repo_courses()) do
+        if course.name == E.course_name then in_repo = true end
+    end
+    for index, choice in ipairs(course_choices()) do
+        if choice.kind == "saved" and choice.name == E.course_name then E.course_pick = index end
+    end
+    E.message = "Saved " .. E.course_name .. ". Close Noita and run `uv run noita-rl install-mod` to put it in courses/." ..
+        (in_repo and " It replaces the repo version only with `noita-rl courses export --name " ..
+            E.course_name .. " --overwrite`." or "")
 end
 
-local function load_course_slot()
-    local ids = slot_ids(E.course_slot)
-    if #ids == 0 then E.message = slot_label(E.course_slot) .. " is empty."; return end
-    local shared, kept = shared_at(E.course_slot), {}
-    if shared then
-        -- Bring the shared rooms into your library so you can play, edit and reuse them. A room
-        -- you already have under the same name but with a different layout is left alone.
-        for id, blueprint in pairs(shared.blueprints) do
+local function load_course()
+    local choice = course_choices()[E.course_pick]
+    if not choice then E.message = "No courses yet: build one and click Save course."; return end
+    local kept = {}
+    if choice.blueprints then
+        -- Bring the repo course's rooms into your library so you can play, edit and reuse them.
+        -- A room you already have under the same name but a different layout is left alone.
+        for id, blueprint in pairs(choice.blueprints) do
             local mine = ModSettingGet(ROOM_PREFIX .. id)
             if not mine then ModSettingSet(ROOM_PREFIX .. id, blueprint)
             elseif mine ~= blueprint then table.insert(kept, id) end
@@ -322,11 +356,30 @@ local function load_course_slot()
         refresh_library()
     end
     E.course = {}
-    for i, id in ipairs(ids) do E.course[i] = id end
+    for i, id in ipairs(choice.rooms) do E.course[i] = id end
     ModSettingSet(COURSE_KEY, M.course_text(E.course))
-    E.message = "Loaded " .. slot_label(E.course_slot) .. " (" .. #ids .. " rooms)." ..
+    E.course_name, E.name_course_text = choice.name, nil
+    ModSettingSet("noita_rl.course_name", E.course_name)
+    E.message = "Loaded " .. choice.name .. " (" .. #choice.rooms .. " rooms)." ..
         (#kept > 0 and (" Kept your own, different version of: " .. table.concat(kept, ", ") ..
-            ". Rename yours to use the shared one.") or "")
+            ". Rename yours to use the repo one.") or "")
+end
+
+-- A saved course that is now in the repo, unchanged, no longer needs its saved copy.
+local function cleanup_saved_courses()
+    if not ModSettingRemove then return end
+    for _, name in ipairs(saved_course_names()) do
+        local ids = M.parse_course(ModSettingGet(SAVED_PREFIX .. name))
+        for _, course in ipairs(repo_courses()) do
+            if course.name == name and M.course_text(course.rooms) == M.course_text(ids) then
+                local same = true
+                for _, id in ipairs(ids) do
+                    if ModSettingGet(ROOM_PREFIX .. id) ~= course.blueprints[id] then same = false end
+                end
+                if same then ModSettingRemove(SAVED_PREFIX .. name) end
+            end
+        end
+    end
 end
 
 -- Make the room available to courses (and so to Human and RL agent modes).
@@ -339,7 +392,8 @@ local function save_for_courses()
     E.message = "Saved " .. E.room.name .. " for courses" .. replaced .. ". Add it to a course below."
 end
 
-local function save_course()
+-- Remember the course being edited (noita_rl.course), across runs.
+local function store_working_course()
     ModSettingSet(COURSE_KEY, M.course_text(E.course))
 end
 
@@ -422,7 +476,11 @@ local SETUP = {
     {"setup_controls", function() controls(false) end},
     {"setup_position", function() teleport(E.room, 0, 0) end},
     {"setup_camera", function() GameSetCameraFree(true); GameSetCameraPos(128, 80) end},
-    {"setup_library", function() E.course = M.parse_course(ModSettingGet(COURSE_KEY)); refresh_library() end},
+    {"setup_library", function()
+        cleanup_saved_courses()
+        E.course = M.parse_course(ModSettingGet(COURSE_KEY)); refresh_library()
+        E.course_pick = chosen_index()
+    end},
     {"setup_editor", function()
         local mode = ModSettingGet("noita_rl.mode")
         E.agent = mode == "agent"
@@ -486,23 +544,37 @@ local function draw_course(gui, y)
     if GuiButton(gui, 61, 162, y + 12, ">") and #E.library > 0 then E.pick = E.pick % #E.library + 1 end
     if GuiButton(gui, 62, 180, y + 12, "Add to course") and picked then
         if #E.course >= M.max_course then E.message = "A course holds at most " .. M.max_course .. " rooms."
-        else table.insert(E.course, picked); save_course(); E.message = "Added " .. picked .. " to the course." end
+        else table.insert(E.course, picked); store_working_course(); E.message = "Added " .. picked .. " to the course." end
     end
     if GuiButton(gui, 63, 252, y + 12, "Remove last") and #E.course > 0 then
-        E.message = "Removed " .. table.remove(E.course) .. " from the course."; save_course()
+        E.message = "Removed " .. table.remove(E.course) .. " from the course."; store_working_course()
     end
     if GuiButton(gui, 65, 318, y + 12, "Clear") and #E.course > 0 then
-        E.course = {}; save_course(); E.message = "Cleared the course. Load restores a saved one."
+        E.course = {}; store_working_course(); E.message = "Cleared the course. Load course brings one back."
     end
     if GuiButton(gui, 64, 350, y + 12, "Play course") then play_course() end
-    -- Saved courses: Human mode and (later) the RL agent play the slot chosen in Mod settings.
-    local saved = slot_ids(E.course_slot)
-    if GuiButton(gui, 66, 6, y + 24, slot_label(E.course_slot)) then
-        E.course_slot = E.course_slot % slot_count() + 1
+    -- Courses: pick one (repo courses, then saved ones not in the repo yet) and load it, or name
+    -- the course being edited and save it.
+    local choices = course_choices()
+    if E.course_pick > #choices then E.course_pick = 1 end
+    local picked_course = choices[E.course_pick]
+    if GuiButton(gui, 66, 6, y + 24, choice_label(picked_course)) and #choices > 0 then
+        E.course_pick = E.course_pick % #choices + 1
     end
-    if GuiButton(gui, 67, 130, y + 24, "Save course") then save_course_slot() end
-    if GuiButton(gui, 68, 190, y + 24, "Load course") then load_course_slot() end
-    text(gui, 250, y + 24, #saved > 0 and ("Slot holds: " .. table.concat(saved, " > ")) or "Slot is empty")
+    if GuiButton(gui, 68, 250, y + 24, "Load course") then load_course() end
+    if picked_course then text(gui, 312, y + 24, table.concat(picked_course.rooms, " > ")) end
+    -- Course name: what Save course saves it as (and the repository file name).
+    if E.name_course_text == nil then E.name_course_text = E.course_name end
+    text(gui, 6, y + 36, "Course name:")
+    local typed = GuiTextInput(gui, 69, 66, y + 36, E.name_course_text, 120, M.max_name, M.name_chars)
+    if typed ~= E.name_course_text then
+        E.name_course_text = typed
+        if M.valid_name(typed) then
+            E.course_name = typed
+            ModSettingSet("noita_rl.course_name", typed)
+        end
+    end
+    if GuiButton(gui, 67, 192, y + 36, "Save course") then save_named_course() end
 end
 
 local function draw_human_error(gui)
@@ -715,7 +787,7 @@ local function draw_editor(gui)
     end
     draw_name(gui, 270, 218)
     draw_course(gui, 232)
-    text(gui, 6, 272, E.message)
+    text(gui, 6, 284, E.message)
     trace("draw_done")
 end
 
