@@ -170,6 +170,67 @@ def test_baselines_have_distinct_names_and_random_is_repeatable():
     assert [random.act(None) for _ in range(20)] != first  # each world gets its own sequence
 
 
+def _obs(x=0.0, y=0.0, on_ground=True, rays=None, vx=40.0):
+    """A sensor vector with only what DescendPolicy reads: position, x speed (px/s, walking
+    by default), on-ground, terrain rays."""
+    import numpy as np
+
+    from noita_rl.telemetry.agent_packet import RAY_RANGE, RAYS
+
+    obs = np.zeros(SENSOR_VECTOR_SIZE, dtype=np.float32)
+    obs[0], obs[1], obs[2], obs[5] = x / 256, y / 160, vx / 200, float(on_ground)
+    distances = [RAY_RANGE] * RAYS  # open in every direction...
+    for k, d in (rays or {}).items():
+        distances[k] = d
+    start = SENSOR_VECTOR_SIZE - 2 * RAYS
+    obs[start:start + RAYS] = np.asarray(distances) / RAY_RANGE
+    return obs
+
+
+FLOOR = {2: 9.0, 4: 6.0, 6: 9.0}  # standing on flat ground: the down rays hit it close by
+
+
+def test_descend_policy_rules():
+    from noita_rl.env import MOVEMENT_ACTIONS
+    from noita_rl.world import DescendPolicy
+
+    def act(policy, **kw):
+        return MOVEMENT_ACTIONS[policy.act(_obs(**kw))]
+
+    p = DescendPolicy()
+    assert act(p, on_ground=False) == ()                            # falling: let it drop
+    assert act(p, rays=FLOOR) == ("right",)                          # flat ground: walk right
+    assert act(p, rays={**FLOOR, 2: 120.0}) == ("right",)            # a drop ahead: walk off it
+    hop = [act(p, x=1.0 + i, rays={**FLOOR, 0: 8.0}) for i in range(10)]  # a wall ahead
+    assert hop == [("right", "jump")] * 6 + [("right",)] * 4         # the hop_right rhythm
+
+
+def test_descend_policy_hops_when_walking_gets_nowhere():
+    from noita_rl.env import MOVEMENT_ACTIONS
+    from noita_rl.world import DescendPolicy
+
+    p = DescendPolicy(blocked_steps=3)
+    # A low step the straight-ahead ray passes over: open ahead, but the player doesn't move.
+    actions = [MOVEMENT_ACTIONS[p.act(_obs(x=float(i), vx=0.0, rays=FLOOR))] for i in range(4)]
+    assert actions == [("right",), ("right",), ("right", "jump"), ("right", "jump")]
+
+
+def test_descend_policy_turns_around_when_stuck():
+    from noita_rl.env import MOVEMENT_ACTIONS
+    from noita_rl.world import DescendPolicy
+
+    p = DescendPolicy(patience=5)
+    actions = [MOVEMENT_ACTIONS[p.act(_obs(x=10.0, y=0.0, rays=FLOOR))] for _ in range(8)]
+    # The first step sets the mark; 5 more without progress and it turns.
+    assert actions == [("right",)] * 5 + [("left",)] * 3
+    p.reset()
+    assert MOVEMENT_ACTIONS[p.act(_obs(rays=FLOOR))] == ("right",)       # a new game starts right
+    # Getting deeper counts as progress: no turn while falling down a slope to the right.
+    p = DescendPolicy(patience=5)
+    actions = [MOVEMENT_ACTIONS[p.act(_obs(x=10.0, y=float(i * 4), rays=FLOOR))] for i in range(12)]
+    assert set(actions) == {("right",)}
+
+
 class GameClosed(Exception):
     pass
 

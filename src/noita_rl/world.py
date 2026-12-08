@@ -280,6 +280,81 @@ class RandomPolicy:
         return int(self.rng.integers(len(MOVEMENT_ACTIONS)))
 
 
+class DescendPolicy:
+    """A hand-written player that heads down, reading only the agent's observation (so a
+    network can learn to copy it). Rules, first match wins:
+
+    1. In the air: no keys, so it drops straight down a shaft instead of drifting past it
+       (Noita has no fall damage).
+    2. On the ground, open below the next step (the 45-degree ray down and ahead is long):
+       walk off the edge.
+    3. A wall ahead: hop over it (the hop_right rhythm: 6 steps jump+side, 4 steps side).
+       "Wall ahead" is the ray straight ahead hitting close, or walking without moving
+       (|vx| tiny for `blocked_steps` steps in a row): a low step the ray passes over.
+    4. Otherwise walk in the current direction. It starts right, toward the Mines.
+    5. No new depth and no new ground in its direction for `patience` steps: turn around.
+
+    Ray k points k * 22.5 degrees clockwise from +x, y down: 0 right, 2 down-right, 4 down,
+    6 down-left, 8 left (mod/files/agent/agent.lua, A.ray_direction).
+    """
+
+    name = "descend"
+    OPEN_BELOW = 40.0  # px: the down-ahead ray reaches this far -> an opening to drop into
+    WALL = 16.0        # px: the ray straight ahead hits this close -> hop
+    STILL = 5.0        # px/s: slower than this while walking counts as blocked
+    HOP = [("jump",), ("jump",), ("jump",), ("jump",), ("jump",), ("jump",), (), (), (), ()]
+
+    def __init__(self, patience: int = 60, blocked_steps: int = 3) -> None:
+        self.patience = patience  # 60 steps of 4 frames = 4 s of game time
+        self.blocked_steps = blocked_steps
+        self.reset()
+
+    def reset(self) -> None:
+        self.direction = 1   # +1 right, -1 left
+        self.hop_step = -1   # position in the hop rhythm, -1 when not hopping
+        self.best_depth = self.best_reach = None
+        self.idle_steps = 0
+        self.still_steps = 0  # walking steps in a row without moving
+
+    def act(self, obs, explore: bool = False) -> int:
+        from noita_rl.env import MOVEMENT_ACTIONS
+        from noita_rl.telemetry.agent_packet import RAY_RANGE, RAYS, SENSOR_VECTOR_SIZE
+
+        rays = np.asarray(obs[SENSOR_VECTOR_SIZE - 2 * RAYS:SENSOR_VECTOR_SIZE - RAYS]) * RAY_RANGE
+        x, y, on_ground = float(obs[0]) * 256, float(obs[1]) * 160, obs[5] > 0.5
+        self._track_progress(x, y)
+        side = "right" if self.direction > 0 else "left"
+        ahead, down_ahead = (rays[0], rays[2]) if self.direction > 0 else (rays[8], rays[6])
+
+        if self.hop_step >= 0:  # finish a hop once started
+            extra = self.HOP[self.hop_step]
+            self.hop_step = self.hop_step + 1 if self.hop_step + 1 < len(self.HOP) else -1
+            return MOVEMENT_ACTIONS.index((side, *extra))
+        if not on_ground:
+            self.still_steps = 0
+            return MOVEMENT_ACTIONS.index(())
+        self.still_steps = self.still_steps + 1 if abs(float(obs[2]) * 200) < self.STILL else 0
+        if down_ahead >= self.OPEN_BELOW and self.still_steps < self.blocked_steps:
+            return MOVEMENT_ACTIONS.index((side,))
+        if ahead <= self.WALL or self.still_steps >= self.blocked_steps:
+            self.hop_step, self.still_steps = 1, 0
+            return MOVEMENT_ACTIONS.index((side, *self.HOP[0]))
+        return MOVEMENT_ACTIONS.index((side,))
+
+    def _track_progress(self, x: float, y: float) -> None:
+        reach = x * self.direction  # how far it got in the direction it is heading
+        improved = self.best_depth is None or y > self.best_depth + 1 or reach > self.best_reach + 1
+        if improved:
+            self.best_depth = y if self.best_depth is None else max(self.best_depth, y)
+            self.best_reach = reach if self.best_reach is None else max(self.best_reach, reach)
+            self.idle_steps = 0
+            return
+        self.idle_steps += 1
+        if self.idle_steps >= self.patience:  # stuck: try the other way
+            self.direction = -self.direction
+            self.best_reach, self.idle_steps, self.hop_step = x * self.direction, 0, -1
+
+
 def world_baselines() -> list:
     """Policies that show what the score means without any learning."""
     from noita_rl.benchmark import ScriptedPolicy
@@ -289,6 +364,7 @@ def world_baselines() -> list:
         RandomPolicy(),
         ScriptedPolicy("hop_right", [(("right", "jump"), 6), (("right",), 4)]),
         ScriptedPolicy("hop_left", [(("left", "jump"), 6), (("left",), 4)]),
+        DescendPolicy(),
     ]
 
 

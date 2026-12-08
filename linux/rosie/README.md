@@ -184,6 +184,18 @@ GPU=1 sbatch --gres=gpu:t4:4 -c 64 --mem=96G linux/rosie/run.sbatch   benchmark 
 GPU=1 sbatch --gres=gpu:t4:4 -c 64 --mem=96G linux/rosie/run.sbatch   benchmark --scripted --suite world_v1 --jobs 16 --output runs/world/baselines.json
 ```
 
+Training in the world (`configs/ppo_world.toml`) runs two games per env (the next one is
+prelaunched), each with its own copy of a Wine prefix, and every env builds its own prefix
+template: 16 envs fill a node's `/tmp` (50 GB, shared with other jobs) within minutes
+(`No space left on device`). Put the games on the node's RAM disk instead and ask for the
+memory it uses:
+
+```bash
+SCRATCH=/dev/shm/noita-$USER-world GPU=1 CONFIG=configs/ppo_world.toml NUM_ENVS=16 \
+  OUTPUT=runs/world/scratch-s0 BENCHMARK=1 BENCHMARK_ARGS='--suite world_v1 --jobs 16' \
+  sbatch --gres=gpu:t4:4 -c 64 --mem=320G --time=24:00:00 linux/rosie/train.sbatch
+```
+
 ### Resuming and results
 
 ```bash
