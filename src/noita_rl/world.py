@@ -389,7 +389,8 @@ def play_world(env, policy, world_seed: int, explore: bool, max_tries: int = 3) 
                     "game_seed": stats.get("game_seed", ""), "gold": stats.get("gold", 0.0),
                     "hp": stats.get("hp", 0.0), "deepest_biome": stats.get("deepest_biome", "?"),
                     "biomes": sorted(stats.get("biomes", {})), "min_x": stats.get("min_x", 0.0),
-                    "max_x": stats.get("max_x", 0.0), "infra_failures": infra}
+                    "max_x": stats.get("max_x", 0.0), "last_damage": str(stats.get("last_damage", "")),
+                    "infra_failures": infra}
         infra += 1
     return {"seed": world_seed, "reason": "infra", "infra_failures": infra}
 
@@ -427,6 +428,8 @@ def summarize_world(episodes: list[dict]) -> dict:
         "mean_seconds": float(np.mean([e["seconds"] for e in scored])),
         "mean_gold": float(np.mean([e["gold"] for e in scored])),
         "deepest_biomes": dict(Counter(e["deepest_biome"] for e in scored)),
+        # what hurt the player last before each death (older results have no last_damage)
+        "death_causes": dict(Counter(e.get("last_damage") or "?" for e in scored if e["reason"] == "died")),
         "infra_failures": sum(e["infra_failures"] for e in episodes),
         "episodes": episodes,
     }
@@ -449,6 +452,10 @@ def format_world(label: str, summary: dict) -> str:
                      f"{summary['median_depth']:.0f} px   underground {summary['underground']:.0%}   "
                      f"survived {summary['survived']:.0%}   mean gold {summary['mean_gold']:.0f}"
                      + ("" if spread is None else f"   repeats differ by {spread:.0f} px"))
+        causes = sorted(summary.get("death_causes", {}).items(), key=lambda kv: -kv[1])
+        if causes:
+            lines.append("  deaths, by what hurt the player last: "
+                         + ", ".join(f"{cause} {n}" for cause, n in causes))
     return "\n".join(lines)
 
 

@@ -11,6 +11,7 @@ from noita_rl.world import (
     WORLD_SUITES,
     WorldNoitaEnv,
     check_seed,
+    format_world,
     parse_stats,
     summarize_world,
     world_baselines,
@@ -29,7 +30,14 @@ function StatsGetValue(name)
 end
 enemies = {}
 function EntityGetInRadiusWithTag(x, y, r, tag) if tag == "enemy" then return enemies end return {} end
+globals = {}
+function GlobalsSetValue(key, value) globals[key] = value end
+function GlobalsGetValue(key, default) return globals[key] or default end
+added = {}
+function EntityAddComponent2(entity, kind, fields) table.insert(added, {entity, kind, fields}); return #added end
+function EntityGetFilename(entity) return "data/entities/animals/fire_blob.xml" end
 '''
+DAMAGE_LOG = ROOT / "mod/files/agent/damage_log.lua"
 
 
 def load_world(lua_runtime, tmp_path, frames=600):
@@ -76,6 +84,13 @@ def test_world_mode_plays_the_real_world_until_death(game, tmp_path):  # noqa: F
     assert stats["max_depth"] == 300 and stats["underground_depth"] == 300
     assert stats["deepest_biome"] == "$biome_coalmine" and stats["seed"] == 7 and stats["game_seed"] == 7
     assert stats["enemies_killed"] == 3 and stats["terminal"] == 0
+    assert stats["last_damage"] == ""  # nothing has hurt the player yet
+    # The player carries the damage logger, which remembers what hurt it last.
+    assert game.eval("added[1][2]") == "LuaComponent"
+    assert game.eval("added[1][3].script_damage_received") == "mods/noita_rl/files/agent/damage_log.lua"
+    game.execute(DAMAGE_LOG.read_text())
+    game.execute('damage_received(-0.5, "$damage_healing", 0, false, 0)')  # healing: ignored
+    game.execute('damage_received(0.4, "$damage_fire", 42, true, 0)')
     channel.send(0, repeat=4)
     game.execute("py = 0; hp = 0; frame = 106; noita_editor_update()")  # died: a decision at once
     _, p = channel.read()
@@ -83,6 +98,7 @@ def test_world_mode_plays_the_real_world_until_death(game, tmp_path):  # noqa: F
     assert p.reward == pytest.approx(-5) and p.episode_return == pytest.approx(3.023 - 5, abs=0.002)
     stats = parse_stats((tmp_path / "noita_rl_world.txt").read_text())
     assert stats["terminal"] == 1 and stats["max_depth"] == 300 and stats["reason"] == Reason.DIED
+    assert stats["last_damage"] == "$damage_fire by fire_blob"  # what killed it
     assert game.eval("settings['noita_rl.debug_stage']") == "world_spawn"
 
 
@@ -136,7 +152,7 @@ def test_world_suites_are_frozen():
 def test_summary_scores_underground_depth_and_skips_crashed_games():
     episodes = [
         {"seed": 1, "reason": "died", "seconds": 30, "depth": 400, "surface_depth": 450, "gold": 10,
-         "deepest_biome": "a", "infra_failures": 0},
+         "deepest_biome": "a", "infra_failures": 0, "last_damage": "$damage_lava"},
         {"seed": 2, "reason": "timeout", "seconds": 180, "depth": 0, "surface_depth": 300, "gold": 0,
          "deepest_biome": "b", "infra_failures": 1},
         {"seed": 1, "reason": "timeout", "seconds": 180, "depth": 300, "surface_depth": 300, "gold": 0,
@@ -147,6 +163,8 @@ def test_summary_scores_underground_depth_and_skips_crashed_games():
     assert summary["score"] == pytest.approx(700 / 3) and summary["underground"] == pytest.approx(2 / 3)
     assert summary["mean_surface_depth"] == pytest.approx(350) and summary["repeat_spread"] == 100
     assert summary["survived"] == pytest.approx(2 / 3) and summary["infra_failures"] == 4
+    assert summary["death_causes"] == {"$damage_lava": 1}  # only deaths count, not timeouts
+    assert "deaths, by what hurt the player last: $damage_lava 1" in format_world("x", summary)
     assert summarize_world([episodes[3]])["score"] is None
     assert summarize_world(episodes[:2])["repeat_spread"] is None
 

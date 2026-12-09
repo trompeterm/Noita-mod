@@ -20,7 +20,9 @@ EPISODE_FIELDS = ["episode", "step", "room", "room_count", "reason", "is_success
                   # what was played: the room, and with a curriculum the task it came from
                   "room_name", "track", "difficulty", "task_seed", "curriculum_version",
                   # the real world (noita-world): underground depth (the benchmark's score), all depth
-                  "depth", "surface_depth", "biome"]
+                  "depth", "surface_depth", "biome",
+                  # and what hurt the player last (on a death: what killed it)
+                  "last_damage"]
 
 
 def read_rows(path: Path) -> list[dict[str, str]]:
@@ -91,6 +93,7 @@ class RunLogger:
             row["depth"] = round(float(world.get("underground_depth", 0.0)), 1)
             row["surface_depth"] = round(float(world.get("max_depth", 0.0)), 1)
             row["biome"] = world.get("deepest_biome", "")
+            row["last_damage"] = world.get("last_damage", "")
         self._episodes.write([[row.get(field, "") for field in self._fields]])
         if not self.quiet:
             rate = sum(self.recent) / len(self.recent)

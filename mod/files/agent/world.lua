@@ -29,6 +29,8 @@ W.DEFAULT_FRAMES = 5 * 60 * 60
 -- depth there is not progress, so the score only counts depth reached anywhere else.
 W.SURFACE = "_EMPTY_"
 W.REWARD = {depth = 0.01, explore = 0.001, death = 5}
+W.DAMAGE_SCRIPT = "mods/noita_rl/files/agent/damage_log.lua"
+W.LAST_DAMAGE = "noita_rl.last_damage" -- a global (damage_log.lua sets it, write_stats reads it)
 
 local function first(entity, kind)
     return EntityGetFirstComponentIncludingDisabled(entity, kind)
@@ -70,6 +72,9 @@ function W.spawn(w, player)
     w.player = player
     local damage = first(player, "DamageModelComponent")
     if damage then ComponentSetValue2(damage, "wait_for_kill_flag_on_death", true) end
+    -- What hurt the player last (damage_log.lua), written to the stats file: a death's cause.
+    GlobalsSetValue(W.LAST_DAMAGE, "")
+    EntityAddComponent2(player, "LuaComponent", {script_damage_received = W.DAMAGE_SCRIPT, execute_every_n_frame = -1})
     controls_enabled(player, false)
     w.ox, w.oy = EntityGetTransform(player)
     w.start_frame = GameGetFrameNum()
@@ -127,6 +132,7 @@ function W.write_stats(w, s)
         "biomes=" .. table.concat(visited, ","),
         "enemies_killed=" .. stat("enemies_killed"), "damage_taken=" .. stat("damage_taken"),
         "episode_return=" .. w.episode_return,
+        "last_damage=" .. GlobalsGetValue(W.LAST_DAMAGE, ""),
     }
     local file = io.open(w.channel.dir .. W.STATS_FILE, "wb")
     if not file then return end
