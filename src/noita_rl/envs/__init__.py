@@ -142,7 +142,7 @@ def _noita_world(game_dir: str = "", workdir: str = "", seconds: int = 120, acti
                  seeds: list[int] | None = None, seed: int = 0, prelaunch: bool = True,
                  step_timeout_s: float = 20.0,
                  reward_depth: float = 0.01, reward_explore: float = 0.001,
-                 reward_death: float = 5.0, attack: bool = False, history: int = 1,
+                 reward_death: float = 5.0, reward_west: float = 1.0, attack: bool = False, history: int = 1,
                  reward_cell: float = 0.0, dig: bool = False) -> gym.Env:
     """Linux: Noita's real world (noita_rl.world), a new game every episode, for training.
 
@@ -169,7 +169,7 @@ def _noita_world(game_dir: str = "", workdir: str = "", seconds: int = 120, acti
         gpu=gpu_device(gpu or os.environ.get("NOITA_GPU", ""), index), prelaunch=prelaunch,
         seed_rng=[seed, index], step_timeout_s=step_timeout_s, reward_depth=reward_depth,
         reward_explore=reward_explore,
-        reward_death=reward_death, attack=attack, history=history, reward_cell=reward_cell, dig=dig)
+        reward_death=reward_death, reward_west=reward_west, attack=attack, history=history, reward_cell=reward_cell, dig=dig)
 
 
 @register_env("toy")

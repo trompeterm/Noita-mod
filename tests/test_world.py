@@ -322,6 +322,7 @@ class LuaWorldGame(threading.Thread):
             noita_editor_pre_update()
             py = py + 1
             if control.mButtonDownRight then px = px + 1 end
+            if control.mButtonDownLeft then px = px - 1 end
             noita_editor_update()
         end''')
         try:
@@ -449,6 +450,22 @@ def test_history_stacks_recent_observations_and_the_last_action(tmp_path):
         assert (second[n:2 * n] == first[2 * n:3 * n]).all()  # shifted one back
         assert second[3 * n + 2] == 1 and second[3 * n:].sum() == 1
         assert second[2 * n] != first[2 * n]  # moved right: x changed
+    finally:
+        env.close()
+
+
+def test_reward_west_zero_pays_only_for_ground_covered_east(tmp_path):
+    instance = FakeWorldInstance(tmp_path)
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=1, instance=instance,
+                        step_timeout_s=5, launch_timeout_s=10, reward_explore=0.5, reward_west=0)
+    try:
+        env.reset()
+        assert instance.settings["noita_rl.world_reward_west"] == 0
+        _, reward, *_ = env.step(2)  # right: paid
+        assert reward == pytest.approx(0.5 * 4, abs=0.6)
+        for _ in range(3):  # back left, past the spawn: west of it is not paid
+            _, reward, *_ = env.step(1)
+            assert reward == 0
     finally:
         env.close()
 

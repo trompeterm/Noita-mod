@@ -122,7 +122,8 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
     A crashed game ends the episode with reason "crash", like rooms.
 
     The reward (world.lua, W.reward) pays `reward_depth` per px of new underground depth and
-    `reward_explore` per px of new ground covered sideways, and costs `reward_death` for dying.
+    `reward_explore` per px of new ground covered sideways (west of the spawn: times
+    `reward_west`; 0 = east only, where the Mines entrance is), and costs `reward_death` for dying.
 
     prelaunch: start the next game as soon as this one starts, so it loads while this one
     plays and a reset takes no time (in a VecEnv, one env's minute-long launch stalls all of
@@ -138,7 +139,7 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
                  launch_timeout_s: float = 240.0, max_restarts: int = 20, instance=None,
                  make_instance=None, prelaunch: bool = False, seed_rng: int | Sequence[int] = 0,
                  reward_depth: float = 0.01, reward_explore: float = 0.001, reward_death: float = 5.0,
-                 attack: bool = False, history: int = 1, reward_cell: float = 0.0, dig: bool = False) -> None:
+                 reward_west: float = 1.0, attack: bool = False, history: int = 1, reward_cell: float = 0.0, dig: bool = False) -> None:
         if seeds is not None and not seeds:
             raise ValueError("seeds: give at least one world seed, or None for random training seeds")
         if seconds < 1:
@@ -182,7 +183,8 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
             self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(size,), dtype=np.float32)
         self.seeds = None if seeds is None else [int(s) for s in seeds]
         self.seconds = int(seconds)
-        self.rewards = {"depth": float(reward_depth), "explore": float(reward_explore), "death": float(reward_death)}
+        self.rewards = {"depth": float(reward_depth), "explore": float(reward_explore), "death": float(reward_death),
+                        "west": float(reward_west)}
         # reward_cell: paid in Python (not world.lua) for each CELL x CELL px cell of the world
         # entered for the first time this episode, in any direction, once the player has been
         # underground: a novelty bonus to find the way around a dead end, which the

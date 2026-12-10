@@ -13,8 +13,10 @@
 --   enemies/gold the nearest ones within NEARBY px, found by tag
 --   reward       for training (W.reward): + per px of new underground depth (the benchmark's
 --                score), + a little per px of new ground covered sideways (to find the way
---                in at all), - a fixed amount for dying, so dying always costs more than
---                running out of time. Scales: noita_rl.world_reward_{depth,explore,death}.
+--                in at all; ground covered west of the spawn counts `west` times, 0 = east
+--                only: the Mines entrance is east), - a fixed amount for dying, so dying
+--                always costs more than running out of time.
+--                Scales: noita_rl.world_reward_{depth,explore,death,west}.
 -- What the benchmark scores goes to a stats file in the channel directory, rewritten at
 -- every decision frame before the observation (key=value lines, see W.write_stats).
 NoitaWorld = {}
@@ -28,7 +30,7 @@ W.DEFAULT_FRAMES = 5 * 60 * 60
 -- What Noita's biome map calls the open air around the start (the mountain, the lake):
 -- depth there is not progress, so the score only counts depth reached anywhere else.
 W.SURFACE = "_EMPTY_"
-W.REWARD = {depth = 0.01, explore = 0.001, death = 5}
+W.REWARD = {depth = 0.01, explore = 0.001, death = 5, west = 1}
 W.DAMAGE_SCRIPT = "mods/noita_rl/files/agent/damage_log.lua"
 W.LAST_DAMAGE = "noita_rl.last_damage" -- a global (damage_log.lua sets it, write_stats reads it)
 
@@ -140,11 +142,16 @@ function W.write_stats(w, s)
     file:close()
 end
 
+-- Ground covered sideways, for the explore reward: west of the spawn counts `west` times.
+function W.width(w)
+    return (w.max_x - w.ox) + w.scales.west * (w.ox - w.min_x)
+end
+
 -- This frame's reward, from what track() just measured (before/after of the extents).
 function W.reward(w, before, died)
     local sc = w.scales
     local depth = w.underground_y and math.max(0, w.underground_y - w.oy) or 0
-    local width = w.max_x - w.min_x
+    local width = W.width(w)
     local reward = sc.depth * (depth - before.depth) + sc.explore * (width - before.width)
     if died then reward = reward - sc.death end
     return reward
@@ -165,7 +172,7 @@ function W.update(w, gui)
     local now = GameGetFrameNum()
     local alive = EntityGetIsAlive(w.player)
     local s
-    local before = {depth = w.underground_y and math.max(0, w.underground_y - w.oy) or 0, width = w.max_x - w.min_x}
+    local before = {depth = w.underground_y and math.max(0, w.underground_y - w.oy) or 0, width = W.width(w)}
     if alive then
         s = A.sense({player = w.player, room = {}, ox = w.ox, oy = w.oy, nearby = W.NEARBY, model = EditorModel})
         local x, y = EntityGetTransform(w.player)
