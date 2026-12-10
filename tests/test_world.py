@@ -41,6 +41,7 @@ function GlobalsSetValue(key, value) globals[key] = value end
 function GlobalsGetValue(key, default) return globals[key] or default end
 added = {}
 function EntityAddComponent2(entity, kind, fields) table.insert(added, {entity, kind, fields}); return #added end
+function EntityGetAllChildren() return nil end
 function EntityGetFilename(entity) return "data/entities/animals/fire_blob.xml" end
 '''
 DAMAGE_LOG = ROOT / "mod/files/agent/damage_log.lua"
@@ -413,6 +414,19 @@ def test_the_attack_action_fires(tmp_path):
         env.reset()
         _, _, _, _, info = env.step(len(MOVEMENT_ACTIONS))
         assert info["telemetry"].buttons == {"fire"}
+    finally:
+        env.close()
+
+
+def test_the_dig_action_is_one_more_action(tmp_path):
+    instance = FakeWorldInstance(tmp_path)
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=1, instance=instance,
+                        step_timeout_s=5, launch_timeout_s=10, attack=True, dig=True)
+    try:
+        assert env.action_space.n == len(MOVEMENT_ACTIONS) + 2  # attack, then dig
+        env.reset()
+        _, _, _, _, info = env.step(len(MOVEMENT_ACTIONS) + 1)
+        assert info["telemetry"].buttons == {"dig"}
     finally:
         env.close()
 

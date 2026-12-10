@@ -417,3 +417,54 @@ def test_file_channel_loads_rooms_from_python(game, tmp_path):  # noqa: F811
     p = channel.read()[1]
     assert (p.room_index, p.episode) == (2, episode + 1)
     assert "ignored a room from Python" in game.eval("printed[1]")
+
+
+def test_dig_fires_the_second_wand_down_and_ahead_then_switches_back(game):  # noqa: F811
+    game.execute(BIT)
+    game.execute(AGENT.read_text())
+    game.execute(AGENT_MOCKS)
+    game.execute('''
+        local children = {player = {"inventory_quick", "inventory_full"},
+                          inventory_quick = {"wand_a", "wand_b", "potion"}}
+        local slots = {wand_a = 0, wand_b = 1, potion = 2}
+        active = {}
+        function EntityGetAllChildren(entity) return children[entity] end
+        function EntityGetName(entity) return entity end
+        function EntityHasTag(entity, tag) return tag == "wand" and entity ~= "potion" end
+        local get_first = EntityGetFirstComponentIncludingDisabled
+        function EntityGetFirstComponentIncludingDisabled(entity, kind)
+            if kind == "ItemComponent" then return {item = entity} end
+            if kind == "Inventory2Component" then return "inventory" end
+            return get_first(entity, kind)
+        end
+        local get_value = ComponentGetValue2
+        function ComponentGetValue2(component, key)
+            if type(component) == "table" and key == "inventory_slot" then return slots[component.item], 0 end
+            return get_value(component, key)
+        end
+        local set_value = ComponentSetValue2
+        function ComponentSetValue2(component, key, a, b)
+            if component == "inventory" then active[key] = a return end
+            return set_value(component, key, a, b)
+        end
+        state = {}
+        function press(names)
+            local mask = 0
+            for i, button in ipairs(NoitaAgent.BUTTONS) do
+                for _, name in ipairs(names) do if button.name == name then mask = mask + 2 ^ (i - 1) end end
+            end
+            return NoitaAgent.apply_controls("player", "ControlsComponent", state, mask)
+        end
+    ''')
+    # Moving right with no wand switch ever asked for: the held wand is left alone.
+    game.execute('press({"right"})')
+    assert game.eval("active.mActiveItem") is None
+    # dig: the second wand (slot 1), fired, aimed down and ahead (the way the player faces)
+    game.execute('press({"dig"})')
+    assert game.eval("active.mActiveItem") == "wand_b" and game.eval("active.mForceRefresh") is True
+    assert game.eval("control.mButtonDownFire") is True
+    ax, ay = game.eval("control.mAimingVectorNormalized").values()
+    assert ax == pytest.approx(0.7071, abs=1e-3) and ay == pytest.approx(0.7071, abs=1e-3)
+    # let go: back to the first wand, not firing
+    game.execute('press({"left"})')
+    assert game.eval("active.mActiveItem") == "wand_a" and game.eval("control.mButtonDownFire") is False

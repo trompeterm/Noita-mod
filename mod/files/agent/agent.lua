@@ -42,6 +42,7 @@ A.BUTTONS = {
     {name = "interact", key = 8}, -- E
     {name = "aim_left", key = 80}, {name = "aim_right", key = 79}, -- arrow keys aim;
     {name = "aim_up", key = 82}, {name = "aim_down", key = 81},    -- none = face forward
+    {name = "dig", key = 15},   -- L: fire the second wand (the starting bomb wand) down and ahead
 }
 
 ---------------------------------------------------------------------------
@@ -272,9 +273,32 @@ function A.aim(held, state)
     if x == 0 and y == 0 then
         if held.right then state.facing = 1 elseif held.left then state.facing = -1 end
         x = state.facing or 1
+        if held.dig then y = 1 end -- digging: down and ahead
     end
     local length = math.sqrt(x * x + y * y)
     return x / length, y / length
+end
+
+-- Hold the wand in quick-inventory slot `slot` (0 = first). A new game starts with a
+-- combat wand in slot 0 and a utility wand (usually Bomb) in slot 1.
+function A.select_wand(player, slot, state)
+    if state.wand == slot then return end
+    local inventory = first(player, "Inventory2Component")
+    if not inventory then return end
+    for _, child in ipairs(EntityGetAllChildren(player) or {}) do
+        if EntityGetName(child) == "inventory_quick" then
+            for _, item in ipairs(EntityGetAllChildren(child) or {}) do
+                local info = first(item, "ItemComponent")
+                if info and EntityHasTag(item, "wand") and ComponentGetValue2(info, "inventory_slot") == slot then
+                    ComponentSetValue2(inventory, "mActiveItem", item)
+                    ComponentSetValue2(inventory, "mActualActiveItem", item)
+                    ComponentSetValue2(inventory, "mForceRefresh", true)
+                    state.wand = slot
+                    return
+                end
+            end
+        end
+    end
 end
 
 local PRESS_FRAME = {fire = "mButtonFrameFire", jump = "mButtonFrameJump", kick = "mButtonFrameKick"}
@@ -300,7 +324,9 @@ function A.apply_controls(player, controls, state, from_mask)
     local rise = held.jump == true or held.up == true
     set("mButtonDownJump", "jump", rise)
     set("mButtonDownFly", "fly", rise)
-    set("mButtonDownFire", "fire", held.fire == true)
+    -- dig: the second wand, fired; back to the first wand once dig is released
+    if held.dig or state.wand then A.select_wand(player, held.dig and 1 or 0, state) end
+    set("mButtonDownFire", "fire", held.fire == true or held.dig == true)
     set("mButtonDownKick", "kick", held.kick == true)
     set("mButtonDownInteract", "interact", held.interact == true)
     local ax, ay = A.aim(held, state)

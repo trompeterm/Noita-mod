@@ -22,7 +22,7 @@ GOLD_SLOTS = 4
 RAY_RANGE = 160.0
 # Action keys in the mod's bit order (mod/files/agent/agent.lua, A.BUTTONS).
 BUTTONS = ("left", "right", "up", "down", "jump", "fire", "kick", "interact",
-           "aim_left", "aim_right", "aim_up", "aim_down")
+           "aim_left", "aim_right", "aim_up", "aim_down", "dig")
 LOCATOR = (78, 82, AGENT_VERSION)
 
 _HEAD = "<2sBH" "II" "B" "BBHB" "BB" "II" "ii" "hhhh" "HHI" "B" "Hhh" "HH" "hhH" "BB"
