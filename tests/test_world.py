@@ -1,15 +1,18 @@
 """World mode (mod/files/agent/world.lua) and the world benchmark (noita_rl.world)."""
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from lupa.lua51 import LuaRuntime
 
 from noita_rl.channel import FileChannel, button_mask
-from noita_rl.telemetry.agent_packet import SENSOR_VECTOR_SIZE, Objective, Reason
+from noita_rl.env import MOVEMENT_ACTIONS
+from noita_rl.telemetry.agent_packet import BUTTONS, SENSOR_VECTOR_SIZE, Objective, Reason, Target
 from noita_rl.world import (
     WORLD_SUITES,
     WorldNoitaEnv,
+    attack_mask,
     check_seed,
     format_world,
     parse_stats,
@@ -385,6 +388,29 @@ def test_reward_scales_come_from_the_env(tmp_path):
         assert instance.settings["noita_rl.world_reward_death"] == 5.0
         _, reward, *_ = env.step(2)  # right: 1 px per frame for 4 frames
         assert reward == pytest.approx(0.5 * 4, abs=0.6)
+    finally:
+        env.close()
+
+
+def test_attack_aims_at_the_nearest_enemy():
+    def buttons(*enemies):
+        mask = attack_mask(SimpleNamespace(enemies=[Target(dx, dy, 1) for dx, dy in enemies]))
+        return {name for bit, name in enumerate(BUTTONS) if mask >> bit & 1}
+    assert buttons() == {"fire"}  # nothing sensed: straight ahead
+    assert buttons((50, 2), (-5, 0)) == {"fire", "aim_right"}  # the first listed is the nearest
+    assert buttons((-3, 40)) == {"fire", "aim_down"}  # y is down
+    assert buttons((-30, -25)) == {"fire", "aim_left", "aim_up"}
+
+
+def test_the_attack_action_fires(tmp_path):
+    instance = FakeWorldInstance(tmp_path)
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=1, instance=instance,
+                        step_timeout_s=5, launch_timeout_s=10, attack=True)
+    try:
+        assert env.action_space.n == len(MOVEMENT_ACTIONS) + 1
+        env.reset()
+        _, _, _, _, info = env.step(len(MOVEMENT_ACTIONS))
+        assert info["telemetry"].buttons == {"fire"}
     finally:
         env.close()
 

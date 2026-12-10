@@ -245,7 +245,9 @@ def run(args: argparse.Namespace) -> int:
         config = run_config(checkpoint)
     action_repeat = args.action_repeat or (config or {}).get("env_params", {}).get("action_repeat", 4)
     if args.suite in WORLD_SUITES:
-        return run_world_suite(args, checkpoint, action_repeat)
+        # an agent trained with the attack action (env_params.attack) plays with it
+        attack = bool((config or {}).get("env_params", {}).get("attack", False))
+        return run_world_suite(args, checkpoint, action_repeat, attack)
     args.episodes = args.episodes or 3
     rooms = suite(args.suite)
     # Only the suite's rooms: never the course the run trained on.
@@ -312,7 +314,8 @@ def write_results(args: argparse.Namespace, checkpoint: Path | None, results: di
         print(f"Wrote {output}", flush=True)
 
 
-def run_world_suite(args: argparse.Namespace, checkpoint: Path | None, action_repeat: int) -> int:
+def run_world_suite(args: argparse.Namespace, checkpoint: Path | None, action_repeat: int,
+                    attack: bool = False) -> int:
     """The real game (noita_rl.world): every policy plays every seed of the suite."""
     from noita_rl.world import run_world, world_baselines, world_suite
 
@@ -330,7 +333,7 @@ def run_world_suite(args: argparse.Namespace, checkpoint: Path | None, action_re
     else:
         modes = list(ACTION_MODES) if args.actions == "both" else [args.actions]
         policies = [(mode, "agent", ACTION_MODES[mode]) for mode in modes]
-    run_world(args, results, policies, checkpoint, action_repeat)
+    run_world(args, results, policies, checkpoint, action_repeat, attack)
     if not args.scripted:
         headline = "sampled" if "sampled" in results["policies"] else modes[0]
         results["score"], results["score_actions"] = results["policies"][headline]["score"], headline

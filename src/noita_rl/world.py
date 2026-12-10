@@ -36,7 +36,7 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 
-from noita_rl.channel import NO_COMMAND, FileChannel
+from noita_rl.channel import NO_COMMAND, FileChannel, button_mask
 from noita_rl.env import MOVEMENT_ACTIONS, HeadlessNoitaEnv
 from noita_rl.telemetry.agent_packet import sensor_vector
 
@@ -97,6 +97,20 @@ def parse_stats(text: str) -> dict[str, Any]:
     return stats
 
 
+def attack_mask(packet) -> int:
+    """Buttons that fire the wand toward the nearest sensed enemy: one of the 8 arrow-key aims
+    (y down), or straight ahead (the way the player last moved) when none is sensed. The agent
+    picks when to attack; aiming is left to this rule, so one action covers it."""
+    buttons = ["fire"]
+    if packet.enemies:
+        dx, dy = packet.enemies[0].dx, packet.enemies[0].dy
+        if abs(dx) >= 0.4 * abs(dy):
+            buttons.append("aim_right" if dx > 0 else "aim_left")
+        if abs(dy) >= 0.4 * abs(dx):
+            buttons.append("aim_down" if dy > 0 else "aim_up")
+    return button_mask(buttons)
+
+
 class WorldNoitaEnv(HeadlessNoitaEnv):
     """Headless Noita in the real world (mode "world"): one game per episode.
 
@@ -122,7 +136,8 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
                  overlay: bool = False, gpu: str = "", step_timeout_s: float = 60.0,
                  launch_timeout_s: float = 240.0, max_restarts: int = 20, instance=None,
                  make_instance=None, prelaunch: bool = False, seed_rng: int | Sequence[int] = 0,
-                 reward_depth: float = 0.01, reward_explore: float = 0.001, reward_death: float = 5.0) -> None:
+                 reward_depth: float = 0.01, reward_explore: float = 0.001, reward_death: float = 5.0,
+                 attack: bool = False) -> None:
         if seeds is not None and not seeds:
             raise ValueError("seeds: give at least one world seed, or None for random training seeds")
         if seconds < 1:
@@ -140,6 +155,10 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
                     return NoitaInstance(Path(game_dir), folder, ["flat"], render_threads=render_threads,
                                          overlay=overlay, gpu=gpu)
         self._slots = [make_instance(0), make_instance(1) if prelaunch else None]
+        # attack: one more action, "fire the wand at the nearest enemy" (see _attack_mask).
+        self._attack = len(action_buttons) if attack else None
+        if attack:
+            action_buttons = (*action_buttons, ("fire",))
         super().__init__(game_dir=game_dir, workdir=workdir, action_repeat=action_repeat,
                          action_buttons=action_buttons, step_timeout_s=step_timeout_s,
                          launch_timeout_s=launch_timeout_s, max_restarts=max_restarts,
@@ -240,8 +259,9 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
         if not self.action_space.contains(action):
             raise ValueError(f"Action {action!r} is outside {self.action_space}")
         previous = self._packet
+        mask = attack_mask(previous) if int(action) == self._attack else self._masks[int(action)]
         try:
-            packet = self._act(self._masks[int(action)], NO_COMMAND, self.settings.action_repeat)
+            packet = self._act(mask, NO_COMMAND, self.settings.action_repeat)
         except TimeoutError as error:
             # A frozen or crashed game: end the episode as cut short and drop the game. Unlike
             # rooms, there is nothing to restart: the next reset starts (or takes) a new world.
@@ -390,7 +410,7 @@ def play_world(env, policy, world_seed: int, explore: bool, max_tries: int = 3) 
                     "hp": stats.get("hp", 0.0), "deepest_biome": stats.get("deepest_biome", "?"),
                     "biomes": sorted(stats.get("biomes", {})), "min_x": stats.get("min_x", 0.0),
                     "max_x": stats.get("max_x", 0.0), "last_damage": str(stats.get("last_damage", "")),
-                    "infra_failures": infra}
+                    "kills": stats.get("enemies_killed", ""), "infra_failures": infra}
         infra += 1
     return {"seed": world_seed, "reason": "infra", "infra_failures": infra}
 
@@ -443,6 +463,7 @@ def summarize_world(episodes: list[dict]) -> dict:
         "survived": sum(e["reason"] == "timeout" for e in scored) / len(scored),
         "mean_seconds": float(np.mean([e["seconds"] for e in scored])),
         "mean_gold": float(np.mean([e["gold"] for e in scored])),
+        "mean_kills": float(np.mean([e.get("kills") or 0 for e in scored])),  # "" in older results
         "deepest_biomes": dict(Counter(e["deepest_biome"] for e in scored)),
         # what hurt the player last before each death (older results have no last_damage)
         "death_causes": dict(Counter(e.get("last_damage") or "?" for e in scored if e["reason"] == "died")),
@@ -468,7 +489,8 @@ def format_world(label: str, summary: dict) -> str:
         lines.append(f"  score (mean underground depth): {summary['score']:.0f} px"
                      + ("" if ci is None else f" (95% CI {ci[0]:.0f}-{ci[1]:.0f})") + "   median "
                      f"{summary['median_depth']:.0f} px   underground {summary['underground']:.0%}   "
-                     f"survived {summary['survived']:.0%}   mean gold {summary['mean_gold']:.0f}"
+                     f"survived {summary['survived']:.0%}   mean gold {summary['mean_gold']:.0f}   "
+                     f"kills {summary.get('mean_kills', 0):.1f}"
                      + ("" if spread is None else f"   repeats differ by {spread:.0f} px"))
         causes = sorted(summary.get("death_causes", {}).items(), key=lambda kv: -kv[1])
         if causes:
@@ -503,7 +525,7 @@ def _worker(job: tuple) -> tuple[str, dict]:
 
 
 def run_world(args, results: dict, policies: list[tuple[str, str, bool]], checkpoint: Path | None,
-              action_repeat: int) -> None:
+              action_repeat: int, attack: bool = False) -> None:
     """Play every policy on every seed of the suite; fill results["policies"]."""
     import multiprocessing as mp
 
@@ -513,7 +535,7 @@ def run_world(args, results: dict, policies: list[tuple[str, str, bool]], checkp
     if not game_dir or not workdir:
         raise SystemExit("The world benchmark needs --game-dir/--workdir (or NOITA_GAME_DIR/NOITA_WORKDIR)")
     env_params = {"game_dir": game_dir, "workdir": workdir, "seconds": suite.seconds,
-                  "action_repeat": action_repeat, "gpu": os.environ.get("NOITA_GPU", "")}
+                  "action_repeat": action_repeat, "gpu": os.environ.get("NOITA_GPU", ""), "attack": attack}
     results.update(suite_hash=world_suite_hash(suite), seeds=list(suite.seeds), seconds=suite.seconds,
                    episodes_per_seed=args.episodes)
     episodes = [(label, spec, explore, seed) for label, spec, explore in policies
