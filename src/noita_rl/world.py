@@ -38,7 +38,7 @@ import numpy as np
 
 from noita_rl.channel import NO_COMMAND, FileChannel, button_mask
 from noita_rl.env import MOVEMENT_ACTIONS, HeadlessNoitaEnv
-from noita_rl.telemetry.agent_packet import sensor_vector
+from noita_rl.telemetry.agent_packet import SENSOR_VECTOR_SIZE, sensor_vector
 
 STATS_FILE = "noita_rl_world.txt"  # NoitaWorld.STATS_FILE
 TRAIN_SEEDS = (1000, 2**31 - 1)  # random training worlds; benchmark seeds stay below 1000
@@ -137,7 +137,7 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
                  launch_timeout_s: float = 240.0, max_restarts: int = 20, instance=None,
                  make_instance=None, prelaunch: bool = False, seed_rng: int | Sequence[int] = 0,
                  reward_depth: float = 0.01, reward_explore: float = 0.001, reward_death: float = 5.0,
-                 attack: bool = False) -> None:
+                 attack: bool = False, history: int = 1) -> None:
         if seeds is not None and not seeds:
             raise ValueError("seeds: give at least one world seed, or None for random training seeds")
         if seconds < 1:
@@ -163,6 +163,16 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
                          action_buttons=action_buttons, step_timeout_s=step_timeout_s,
                          launch_timeout_s=launch_timeout_s, max_restarts=max_restarts,
                          instance=self._slots[0])
+        # history > 1: the observation is the last `history` sensor vectors (oldest first) and
+        # the last action (one-hot), a short memory for a feed-forward policy.
+        self.history = int(history)
+        if self.history < 1:
+            raise ValueError("history must be at least 1")
+        self._frames: list[np.ndarray] = []
+        self._last_action = np.zeros(self.action_space.n, dtype=np.float32)
+        if self.history > 1:
+            size = SENSOR_VECTOR_SIZE * self.history + self.action_space.n
+            self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(size,), dtype=np.float32)
         self.seeds = None if seeds is None else [int(s) for s in seeds]
         self.seconds = int(seconds)
         self.rewards = {"depth": float(reward_depth), "explore": float(reward_explore), "death": float(reward_death)}
@@ -251,7 +261,20 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
         self._packet, self._needs_reset = packet, False
         if self.prelaunch:
             self._start_spare()
-        return sensor_vector(packet), self._info(packet)
+        return self._observe(sensor_vector(packet), None), self._info(packet)
+
+    def _observe(self, obs: np.ndarray, action: int | None) -> np.ndarray:
+        """The policy's observation: obs alone, or with history > 1 the stack (see __init__)."""
+        if self.history == 1:
+            return obs
+        if action is None:  # a new episode
+            self._frames = [obs] * self.history
+            self._last_action[:] = 0
+        else:
+            self._frames = [*self._frames[1:], obs]
+            self._last_action[:] = 0
+            self._last_action[action] = 1
+        return np.concatenate([*self._frames, self._last_action])
 
     def step(self, action: int):
         if self._needs_reset:
@@ -270,11 +293,11 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
             self.channel = None
             obs, reward, terminated, truncated, info = self._cut_short(previous, "crash")
             info["world"] = {}
-            return obs, reward, terminated, truncated, info
+            return self._observe(obs, int(action)), reward, terminated, truncated, info
         obs, reward, terminated, truncated, info = self._transition(previous, packet)
         if terminated or truncated:
             info["world"] = self.stats()
-        return obs, reward, terminated, truncated, info
+        return self._observe(obs, int(action)), reward, terminated, truncated, info
 
     def close(self) -> None:
         if self._spare is not None:
@@ -524,9 +547,14 @@ def _worker(job: tuple) -> tuple[str, dict]:
         env.close()
 
 
+AGENT_ENV_KEYS = ("attack", "history")  # env_params a checkpoint needs to play
+
+
 def run_world(args, results: dict, policies: list[tuple[str, str, bool]], checkpoint: Path | None,
-              action_repeat: int, attack: bool = False) -> None:
-    """Play every policy on every seed of the suite; fill results["policies"]."""
+              action_repeat: int, agent_env: dict | None = None) -> None:
+    """Play every policy on every seed of the suite; fill results["policies"].
+    agent_env: the trained agent's env settings that change its observation or actions
+    (AGENT_ENV_KEYS), so it plays with what it was trained on."""
     import multiprocessing as mp
 
     suite = world_suite(args.suite)
@@ -535,7 +563,8 @@ def run_world(args, results: dict, policies: list[tuple[str, str, bool]], checkp
     if not game_dir or not workdir:
         raise SystemExit("The world benchmark needs --game-dir/--workdir (or NOITA_GAME_DIR/NOITA_WORKDIR)")
     env_params = {"game_dir": game_dir, "workdir": workdir, "seconds": suite.seconds,
-                  "action_repeat": action_repeat, "gpu": os.environ.get("NOITA_GPU", ""), "attack": attack}
+                  "action_repeat": action_repeat, "gpu": os.environ.get("NOITA_GPU", ""),
+                  **(agent_env or {})}
     results.update(suite_hash=world_suite_hash(suite), seeds=list(suite.seeds), seconds=suite.seconds,
                    episodes_per_seed=args.episodes)
     episodes = [(label, spec, explore, seed) for label, spec, explore in policies

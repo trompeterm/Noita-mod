@@ -245,9 +245,12 @@ def run(args: argparse.Namespace) -> int:
         config = run_config(checkpoint)
     action_repeat = args.action_repeat or (config or {}).get("env_params", {}).get("action_repeat", 4)
     if args.suite in WORLD_SUITES:
-        # an agent trained with the attack action (env_params.attack) plays with it
-        attack = bool((config or {}).get("env_params", {}).get("attack", False))
-        return run_world_suite(args, checkpoint, action_repeat, attack)
+        from noita_rl.world import AGENT_ENV_KEYS
+
+        # the agent plays with the observation and actions it was trained with
+        trained = (config or {}).get("env_params", {})
+        agent_env = {key: trained[key] for key in AGENT_ENV_KEYS if key in trained}
+        return run_world_suite(args, checkpoint, action_repeat, agent_env)
     args.episodes = args.episodes or 3
     rooms = suite(args.suite)
     # Only the suite's rooms: never the course the run trained on.
@@ -315,7 +318,7 @@ def write_results(args: argparse.Namespace, checkpoint: Path | None, results: di
 
 
 def run_world_suite(args: argparse.Namespace, checkpoint: Path | None, action_repeat: int,
-                    attack: bool = False) -> int:
+                    agent_env: dict | None = None) -> int:
     """The real game (noita_rl.world): every policy plays every seed of the suite."""
     from noita_rl.world import run_world, world_baselines, world_suite
 
@@ -333,7 +336,7 @@ def run_world_suite(args: argparse.Namespace, checkpoint: Path | None, action_re
     else:
         modes = list(ACTION_MODES) if args.actions == "both" else [args.actions]
         policies = [(mode, "agent", ACTION_MODES[mode]) for mode in modes]
-    run_world(args, results, policies, checkpoint, action_repeat, attack)
+    run_world(args, results, policies, checkpoint, action_repeat, agent_env)
     if not args.scripted:
         headline = "sampled" if "sampled" in results["policies"] else modes[0]
         results["score"], results["score_actions"] = results["policies"][headline]["score"], headline

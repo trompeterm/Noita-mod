@@ -415,6 +415,24 @@ def test_the_attack_action_fires(tmp_path):
         env.close()
 
 
+def test_history_stacks_recent_observations_and_the_last_action(tmp_path):
+    instance = FakeWorldInstance(tmp_path)
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=1, instance=instance,
+                        step_timeout_s=5, launch_timeout_s=10, history=3)
+    n, actions = SENSOR_VECTOR_SIZE, len(MOVEMENT_ACTIONS)
+    try:
+        assert env.observation_space.shape == (3 * n + actions,)
+        first, _ = env.reset()
+        assert first.shape == (3 * n + actions,) and (first[:n] == first[2 * n:3 * n]).all()
+        assert not first[3 * n:].any()  # no action yet
+        second, *_ = env.step(2)
+        assert (second[n:2 * n] == first[2 * n:3 * n]).all()  # shifted one back
+        assert second[3 * n + 2] == 1 and second[3 * n:].sum() == 1
+        assert second[2 * n] != first[2 * n]  # moved right: x changed
+    finally:
+        env.close()
+
+
 def test_prelaunch_starts_the_next_game_while_this_one_plays(tmp_path):
     folders = [tmp_path / "slot0", tmp_path / "slot1"]
     for folder in folders:
