@@ -427,6 +427,9 @@ def test_the_dig_action_is_one_more_action(tmp_path):
         assert env.action_space.n == len(MOVEMENT_ACTIONS) + 2  # attack, then dig
         env.reset()
         _, _, _, _, info = env.step(len(MOVEMENT_ACTIONS) + 1)
+        assert info["telemetry"].buttons == set()  # on the surface: dig does nothing
+        env._underground = True  # (the fake world is all surface for 1 s)
+        _, _, _, _, info = env.step(len(MOVEMENT_ACTIONS) + 1)
         assert info["telemetry"].buttons == {"dig"}
     finally:
         env.close()

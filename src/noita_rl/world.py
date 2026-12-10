@@ -160,7 +160,10 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
         self._attack = len(action_buttons) if attack else None
         if attack:
             action_buttons = (*action_buttons, ("fire",))
-        # dig: one more action, fire the second wand (usually the starting Bomb) down and ahead
+        # dig: one more action, throw a bomb down and ahead (agent.lua A.throw_bomb); it does
+        # nothing until the player has been underground, or an agent bombs holes beside the
+        # spawn (surface, scores nothing) and never finds the way into the Mines
+        self._dig = len(action_buttons) if dig else None
         if dig:
             action_buttons = (*action_buttons, ("dig",))
         super().__init__(game_dir=game_dir, workdir=workdir, action_repeat=action_repeat,
@@ -277,6 +280,12 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
 
     CELL = 32  # px, for reward_cell
 
+    def _been_underground(self) -> bool:
+        """Has the player been underground this episode (read from the stats file until so)?"""
+        if not self._underground and self.stats().get("underground_depth", 0) > 0:
+            self._underground = True
+        return self._underground
+
     def _cell(self, packet) -> tuple[int, int]:
         return int(packet.x // self.CELL), int(packet.y // self.CELL)
 
@@ -299,7 +308,12 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
         if not self.action_space.contains(action):
             raise ValueError(f"Action {action!r} is outside {self.action_space}")
         previous = self._packet
-        mask = attack_mask(previous) if int(action) == self._attack else self._masks[int(action)]
+        if int(action) == self._attack:
+            mask = attack_mask(previous)
+        elif int(action) == self._dig and not self._been_underground():
+            mask = 0
+        else:
+            mask = self._masks[int(action)]
         try:
             packet = self._act(mask, NO_COMMAND, self.settings.action_repeat)
         except TimeoutError as error:
@@ -317,8 +331,7 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
             # Only once underground: on the surface (the mountain, the lake) new cells are
             # plentiful and lead nowhere, and an agent paid for them never goes down.
             self._cells.add(cell)
-            if self._underground or self.stats().get("underground_depth", 0) > 0:
-                self._underground = True
+            if self._been_underground():
                 reward += self.reward_cell
         if terminated or truncated:
             info["world"] = self.stats()
