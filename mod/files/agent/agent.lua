@@ -42,7 +42,7 @@ A.BUTTONS = {
     {name = "interact", key = 8}, -- E
     {name = "aim_left", key = 80}, {name = "aim_right", key = 79}, -- arrow keys aim;
     {name = "aim_up", key = 82}, {name = "aim_down", key = 81},    -- none = face forward
-    {name = "dig", key = 15},   -- L: fire the second wand (the starting bomb wand) down and ahead
+    {name = "dig", key = 15},   -- L: throw a bomb down and ahead (A.throw_bomb)
 }
 
 ---------------------------------------------------------------------------
@@ -279,49 +279,27 @@ function A.aim(held, state)
     return x / length, y / length
 end
 
--- The quick-inventory slot (0 = first) of the item the player holds, or nil. A new game
--- starts with a combat wand in slot 0 and a utility wand (usually Bomb) in slot 1.
-function A.held_slot(player)
-    local inventory = first(player, "Inventory2Component")
-    local item = inventory and ComponentGetValue2(inventory, "mActiveItem")
-    local info = item and item ~= 0 and first(item, "ItemComponent")
-    if not info then return nil end
-    return (ComponentGetValue2(info, "inventory_slot"))
-end
+-- dig: throw a bomb, as the starting Bomb wand does (most games start with one in slot 2).
+-- The mod can't take that wand out for the agent: Noita equips an item only for the
+-- player's own input (with the ControlsComponent disabled, item-change buttons are ignored,
+-- and setting Inventory2Component.mActiveItem selects the wand but it never casts). So the
+-- mod throws Bomb's projectile itself: BOMBS per game (Bomb's uses), at most one every
+-- BOMB_FRAMES frames, aimed like the wand. Unlike the real wand it is always Bomb (the
+-- real one is Bomb 60% of the time) and costs no mana.
+A.BOMB = "data/entities/projectiles/bomb.xml"
+A.BOMBS = 3
+A.BOMB_FRAMES = 30
 
-A.SWITCH_FRAMES = 6 -- frames between equip requests, and before firing a wand just taken out
-
--- The quick-inventory item in slot `slot`, or nil.
-local function quick_item(player, slot)
-    for _, child in ipairs(EntityGetAllChildren(player) or {}) do
-        if EntityGetName(child) == "inventory_quick" then
-            for _, item in ipairs(EntityGetAllChildren(child) or {}) do
-                local info = first(item, "ItemComponent")
-                if info and ComponentGetValue2(info, "inventory_slot") == slot then return item end
-            end
-        end
-    end
-end
-
--- Take out the item in slot `want`. Controls can't do it (with the ControlsComponent
--- disabled the game ignores its item-change buttons), so ask the inventory to equip it:
--- mActiveItem = the item and mActualActiveItem = 0, which makes the game equip it itself on
--- its next update (setting mActualActiveItem as well skips the equip and the wand never
--- fires). Returns true once it has been held for SWITCH_FRAMES frames, i.e. it can fire.
-function A.switch_item(player, controls, want, state, frame)
-    local held = A.held_slot(player)
-    local since = frame - (state.switch_press or -1000)
-    if held ~= want and since >= A.SWITCH_FRAMES then
-        local item = quick_item(player, want)
-        local inventory = first(player, "Inventory2Component")
-        if item and inventory then
-            ComponentSetValue2(inventory, "mActiveItem", item)
-            ComponentSetValue2(inventory, "mActualActiveItem", 0)
-            ComponentSetValue2(inventory, "mForceRefresh", true)
-            state.switch_press, since = frame, 0
-        end
-    end
-    return held == want and since >= A.SWITCH_FRAMES
+function A.throw_bomb(player, state, frame, ax, ay)
+    state.bombs = state.bombs or A.BOMBS
+    if state.bombs <= 0 or frame - (state.bomb_frame or -1000) < A.BOMB_FRAMES then return false end
+    local x, y = EntityGetTransform(player)
+    y = y - 4 -- from the wand, not the feet
+    local bomb = EntityLoad(A.BOMB, x, y)
+    if not bomb or bomb == 0 then return false end
+    GameShootProjectile(player, x, y, x + ax * 100, y + ay * 100, bomb)
+    state.bombs, state.bomb_frame = state.bombs - 1, frame
+    return true
 end
 
 local PRESS_FRAME = {fire = "mButtonFrameFire", jump = "mButtonFrameJump", kick = "mButtonFrameKick"}
@@ -347,15 +325,11 @@ function A.apply_controls(player, controls, state, from_mask)
     local rise = held.jump == true or held.up == true
     set("mButtonDownJump", "jump", rise)
     set("mButtonDownFly", "fly", rise)
-    -- dig: take out the second wand and fire it; the first wand again once dig is released.
-    -- Until the wanted wand is out (and has been for a few frames), fire stays up.
-    local ready = true
-    if held.dig then state.digs = true end
-    if state.digs then ready = A.switch_item(player, controls, held.dig and 1 or 0, state, frame) end
-    set("mButtonDownFire", "fire", (held.fire == true or held.dig == true) and ready)
+    set("mButtonDownFire", "fire", held.fire == true)
     set("mButtonDownKick", "kick", held.kick == true)
     set("mButtonDownInteract", "interact", held.interact == true)
     local ax, ay = A.aim(held, state)
+    if held.dig then A.throw_bomb(player, state, frame, ax, ay) end
     local x, y = EntityGetTransform(player)
     -- Levitation climbs toward mFlyingTargetY. Noita's own input moves that target up while
     -- the key is held; nothing does that once the mod drives the controls, so the player

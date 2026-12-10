@@ -42,6 +42,7 @@ function GlobalsGetValue(key, default) return globals[key] or default end
 added = {}
 function EntityAddComponent2(entity, kind, fields) table.insert(added, {entity, kind, fields}); return #added end
 function EntityGetAllChildren() return nil end
+function EntityLoad() return 0 end
 function EntityGetFilename(entity) return "data/entities/animals/fire_blob.xml" end
 '''
 DAMAGE_LOG = ROOT / "mod/files/agent/damage_log.lua"
