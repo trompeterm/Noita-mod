@@ -413,6 +413,21 @@ def repeat_spread(scored: list[dict]) -> float | None:
     return float(np.mean(gaps)) if gaps else None
 
 
+def score_interval(scored: list[dict], level: float = 0.95, resamples: int = 10_000) -> tuple[float, float]:
+    """Bootstrap confidence interval of the score (mean depth). Whole seeds are resampled, so
+    the games of one world stay together: worlds differ far more than repeats of one world,
+    and the interval has to cover a different draw of worlds, not only replaying these."""
+    by_seed: dict[int, list[float]] = {}
+    for e in scored:
+        by_seed.setdefault(e["seed"], []).append(e["depth"])
+    sums = np.array([sum(d) for d in by_seed.values()])
+    counts = np.array([len(d) for d in by_seed.values()])
+    picks = np.random.default_rng(0).integers(0, len(sums), size=(resamples, len(sums)))
+    means = sums[picks].sum(axis=1) / counts[picks].sum(axis=1)
+    tail = (1 - level) / 2
+    return float(np.quantile(means, tail)), float(np.quantile(means, 1 - tail))
+
+
 def summarize_world(episodes: list[dict]) -> dict:
     scored = [e for e in episodes if e["reason"] != "infra"]
     if not scored:
@@ -420,6 +435,7 @@ def summarize_world(episodes: list[dict]) -> dict:
     depths = [e["depth"] for e in scored]
     return {
         "score": float(np.mean(depths)),  # mean underground depth, world px: the headline
+        "score_ci95": score_interval(scored),
         "median_depth": float(np.median(depths)),
         "underground": sum(e["depth"] > 0 for e in scored) / len(scored),
         "mean_surface_depth": float(np.mean([e.get("surface_depth", 0.0) for e in scored])),
@@ -448,7 +464,9 @@ def format_world(label: str, summary: dict) -> str:
         lines.append("  score: - (no episode finished)")
     else:
         spread = summary["repeat_spread"]
-        lines.append(f"  score (mean underground depth): {summary['score']:.0f} px   median "
+        ci = summary.get("score_ci95")  # older results have none
+        lines.append(f"  score (mean underground depth): {summary['score']:.0f} px"
+                     + ("" if ci is None else f" (95% CI {ci[0]:.0f}-{ci[1]:.0f})") + "   median "
                      f"{summary['median_depth']:.0f} px   underground {summary['underground']:.0%}   "
                      f"survived {summary['survived']:.0%}   mean gold {summary['mean_gold']:.0f}"
                      + ("" if spread is None else f"   repeats differ by {spread:.0f} px"))

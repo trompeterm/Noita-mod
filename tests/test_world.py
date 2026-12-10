@@ -13,6 +13,7 @@ from noita_rl.world import (
     check_seed,
     format_world,
     parse_stats,
+    score_interval,
     summarize_world,
     world_baselines,
     world_suite_hash,
@@ -167,6 +168,19 @@ def test_summary_scores_underground_depth_and_skips_crashed_games():
     assert "deaths, by what hurt the player last: $damage_lava 1" in format_world("x", summary)
     assert summarize_world([episodes[3]])["score"] is None
     assert summarize_world(episodes[:2])["repeat_spread"] is None
+
+
+def test_score_interval_resamples_whole_worlds():
+    def played(seed, depth):
+        return {"seed": seed, "depth": depth}
+    # Two games of one world: no other world to draw, so no uncertainty from worlds.
+    assert score_interval([played(1, 100), played(1, 300)]) == (200, 200)
+    # Worlds at 0 and 350 px (two games each): the interval covers the score, inside those bounds.
+    lo, hi = score_interval([played(1, 0), played(1, 0), played(2, 300), played(2, 400)])
+    assert 0 <= lo < 175 < hi <= 350
+    episodes = [{"seed": s, "reason": "died", "seconds": 1, "depth": d, "gold": 0, "deepest_biome": "a",
+                 "infra_failures": 0} for s, d in [(1, 0), (2, 300)]]
+    assert "score (mean underground depth): 150 px (95% CI 0-300)" in format_world("x", summarize_world(episodes))
 
 
 def test_a_game_that_played_the_wrong_world_fails_loudly():
