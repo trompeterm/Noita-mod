@@ -178,10 +178,12 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
         self.seconds = int(seconds)
         self.rewards = {"depth": float(reward_depth), "explore": float(reward_explore), "death": float(reward_death)}
         # reward_cell: paid in Python (not world.lua) for each CELL x CELL px cell of the world
-        # entered for the first time this episode, in any direction: a novelty bonus to find
-        # the way around a dead end, which the sideways-extent bonus doesn't pay for.
+        # entered for the first time this episode, in any direction, once the player has been
+        # underground: a novelty bonus to find the way around a dead end, which the
+        # sideways-extent bonus doesn't pay for.
         self.reward_cell = float(reward_cell)
         self._cells: set[tuple[int, int]] = set()
+        self._underground = False
         self.prelaunch = prelaunch
         self._rng = np.random.default_rng(seed_rng)
         self._next = 0
@@ -265,7 +267,7 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
         self.channel, self.world_seed = channel, int(world_seed)
         packet = self.channel.read(self.channel.seq, self.step_timeout_s, alive=self._alive)[1]
         self._packet, self._needs_reset = packet, False
-        self._cells = {self._cell(packet)}
+        self._cells, self._underground = {self._cell(packet)}, False
         if self.prelaunch:
             self._start_spare()
         return self._observe(sensor_vector(packet), None), self._info(packet)
@@ -309,8 +311,12 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
         obs, reward, terminated, truncated, info = self._transition(previous, packet)
         cell = self._cell(packet)
         if self.reward_cell and cell not in self._cells:
-            reward += self.reward_cell
-        self._cells.add(cell)
+            # Only once underground: on the surface (the mountain, the lake) new cells are
+            # plentiful and lead nowhere, and an agent paid for them never goes down.
+            self._cells.add(cell)
+            if self._underground or self.stats().get("underground_depth", 0) > 0:
+                self._underground = True
+                reward += self.reward_cell
         if terminated or truncated:
             info["world"] = self.stats()
         return self._observe(obs, int(action)), reward, terminated, truncated, info

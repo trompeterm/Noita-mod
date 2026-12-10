@@ -513,19 +513,22 @@ def test_paired_difference_compares_on_shared_worlds(tmp_path):
     assert load_world_result(f"{path}:sampled")[1] == a
 
 
-def test_reward_cell_pays_once_per_new_cell(tmp_path):
+def test_reward_cell_pays_once_per_new_cell_once_underground(tmp_path):
     instance = FakeWorldInstance(tmp_path)
-    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=1, instance=instance,
-                        step_timeout_s=5, launch_timeout_s=10, reward_explore=0, reward_cell=1.0)
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=5, instance=instance,
+                        step_timeout_s=5, launch_timeout_s=10, reward_explore=0, reward_depth=0, reward_cell=1.0)
     try:
         env.reset()
-        total, steps = 0.0, 0
+        rewards = []
         while True:
-            _, reward, terminated, truncated, _ = env.step(2)  # right (and the fake world falls 1 px/frame)
-            total, steps = total + reward, steps + 1
+            # right; the fake world falls 1 px/frame from y -85 and is underground below y 100
+            _, reward, terminated, truncated, _ = env.step(2)
+            rewards.append(reward)
             if terminated or truncated:
                 break
-        # about 60 px right and down in 32 px cells: a few new cells, far fewer than steps
-        assert 1 <= total <= 4 < steps and total == int(total)
+        surface = rewards[:(100 + 85) // 4 - 1]  # 4 frames per step
+        assert not any(surface)  # new cells on the surface pay nothing
+        # then about 115 px right and down in 32 px cells: a few new cells, each paid once
+        assert 2 <= sum(rewards) <= 10 and set(rewards) <= {0.0, 1.0}
     finally:
         env.close()
