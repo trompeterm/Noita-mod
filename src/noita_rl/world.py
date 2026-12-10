@@ -138,7 +138,7 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
                  launch_timeout_s: float = 240.0, max_restarts: int = 20, instance=None,
                  make_instance=None, prelaunch: bool = False, seed_rng: int | Sequence[int] = 0,
                  reward_depth: float = 0.01, reward_explore: float = 0.001, reward_death: float = 5.0,
-                 attack: bool = False, history: int = 1) -> None:
+                 attack: bool = False, history: int = 1, reward_cell: float = 0.0) -> None:
         if seeds is not None and not seeds:
             raise ValueError("seeds: give at least one world seed, or None for random training seeds")
         if seconds < 1:
@@ -177,6 +177,11 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
         self.seeds = None if seeds is None else [int(s) for s in seeds]
         self.seconds = int(seconds)
         self.rewards = {"depth": float(reward_depth), "explore": float(reward_explore), "death": float(reward_death)}
+        # reward_cell: paid in Python (not world.lua) for each CELL x CELL px cell of the world
+        # entered for the first time this episode, in any direction: a novelty bonus to find
+        # the way around a dead end, which the sideways-extent bonus doesn't pay for.
+        self.reward_cell = float(reward_cell)
+        self._cells: set[tuple[int, int]] = set()
         self.prelaunch = prelaunch
         self._rng = np.random.default_rng(seed_rng)
         self._next = 0
@@ -260,9 +265,15 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
         self.channel, self.world_seed = channel, int(world_seed)
         packet = self.channel.read(self.channel.seq, self.step_timeout_s, alive=self._alive)[1]
         self._packet, self._needs_reset = packet, False
+        self._cells = {self._cell(packet)}
         if self.prelaunch:
             self._start_spare()
         return self._observe(sensor_vector(packet), None), self._info(packet)
+
+    CELL = 32  # px, for reward_cell
+
+    def _cell(self, packet) -> tuple[int, int]:
+        return int(packet.x // self.CELL), int(packet.y // self.CELL)
 
     def _observe(self, obs: np.ndarray, action: int | None) -> np.ndarray:
         """The policy's observation: obs alone, or with history > 1 the stack (see __init__)."""
@@ -296,6 +307,10 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
             info["world"] = {}
             return self._observe(obs, int(action)), reward, terminated, truncated, info
         obs, reward, terminated, truncated, info = self._transition(previous, packet)
+        cell = self._cell(packet)
+        if self.reward_cell and cell not in self._cells:
+            reward += self.reward_cell
+        self._cells.add(cell)
         if terminated or truncated:
             info["world"] = self.stats()
         return self._observe(obs, int(action)), reward, terminated, truncated, info

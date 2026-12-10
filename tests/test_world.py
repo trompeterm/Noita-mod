@@ -511,3 +511,21 @@ def test_paired_difference_compares_on_shared_worlds(tmp_path):
                                                                          "greedy": {"episodes": b}}}))
     assert load_world_result(str(path)) == (f"{path}:greedy", b)
     assert load_world_result(f"{path}:sampled")[1] == a
+
+
+def test_reward_cell_pays_once_per_new_cell(tmp_path):
+    instance = FakeWorldInstance(tmp_path)
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=1, instance=instance,
+                        step_timeout_s=5, launch_timeout_s=10, reward_explore=0, reward_cell=1.0)
+    try:
+        env.reset()
+        total, steps = 0.0, 0
+        while True:
+            _, reward, terminated, truncated, _ = env.step(2)  # right (and the fake world falls 1 px/frame)
+            total, steps = total + reward, steps + 1
+            if terminated or truncated:
+                break
+        # about 60 px right and down in 32 px cells: a few new cells, far fewer than steps
+        assert 1 <= total <= 4 < steps and total == int(total)
+    finally:
+        env.close()
