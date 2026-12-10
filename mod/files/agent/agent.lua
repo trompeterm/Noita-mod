@@ -281,7 +281,9 @@ end
 
 -- Hold the wand in quick-inventory slot `slot` (0 = first). A new game starts with a
 -- combat wand in slot 0 and a utility wand (usually Bomb) in slot 1.
-function A.select_wand(player, slot, state)
+A.SWITCH_FRAMES = 6
+
+function A.select_wand(player, slot, state, frame)
     if state.wand == slot then return end
     local inventory = first(player, "Inventory2Component")
     if not inventory then return end
@@ -293,7 +295,7 @@ function A.select_wand(player, slot, state)
                     ComponentSetValue2(inventory, "mActiveItem", item)
                     ComponentSetValue2(inventory, "mActualActiveItem", item)
                     ComponentSetValue2(inventory, "mForceRefresh", true)
-                    state.wand = slot
+                    state.wand, state.switched = slot, frame
                     return
                 end
             end
@@ -325,8 +327,11 @@ function A.apply_controls(player, controls, state, from_mask)
     set("mButtonDownJump", "jump", rise)
     set("mButtonDownFly", "fly", rise)
     -- dig: the second wand, fired; back to the first wand once dig is released
-    if held.dig or state.wand then A.select_wand(player, held.dig and 1 or 0, state) end
-    set("mButtonDownFire", "fire", held.fire == true or held.dig == true)
+    if held.dig or state.wand then A.select_wand(player, held.dig and 1 or 0, state, frame) end
+    -- A wand just taken out doesn't fire while fire is still held from before: wait a few
+    -- frames after a switch, then press fire anew.
+    local switching = state.switched and frame - state.switched < A.SWITCH_FRAMES
+    set("mButtonDownFire", "fire", (held.fire == true or held.dig == true) and not switching)
     set("mButtonDownKick", "kick", held.kick == true)
     set("mButtonDownInteract", "interact", held.interact == true)
     local ax, ay = A.aim(held, state)

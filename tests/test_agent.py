@@ -460,11 +460,13 @@ def test_dig_fires_the_second_wand_down_and_ahead_then_switches_back(game):  # n
     game.execute('press({"right"})')
     assert game.eval("active.mActiveItem") is None
     # dig: the second wand (slot 1), fired, aimed down and ahead (the way the player faces)
-    game.execute('press({"dig"})')
+    game.execute('frame = 200; press({"dig"})')
     assert game.eval("active.mActiveItem") == "wand_b" and game.eval("active.mForceRefresh") is True
-    assert game.eval("control.mButtonDownFire") is True
+    assert game.eval("control.mButtonDownFire") is False  # just switched: not yet
+    game.execute('frame = 206; press({"dig"})')
+    assert game.eval("control.mButtonDownFire") is True and game.eval("control.mButtonFrameFire") == 206
     ax, ay = game.eval("control.mAimingVectorNormalized").values()
     assert ax == pytest.approx(0.7071, abs=1e-3) and ay == pytest.approx(0.7071, abs=1e-3)
     # let go: back to the first wand, not firing
-    game.execute('press({"left"})')
+    game.execute('frame = 207; press({"left"})')
     assert game.eval("active.mActiveItem") == "wand_a" and game.eval("control.mButtonDownFire") is False
