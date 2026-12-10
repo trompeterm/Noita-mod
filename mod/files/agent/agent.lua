@@ -289,24 +289,38 @@ function A.held_slot(player)
     return (ComponentGetValue2(info, "inventory_slot"))
 end
 
-A.SWITCH_FRAMES = 6 -- frames between item-change presses, and before firing a wand just taken out
+A.SWITCH_FRAMES = 6 -- frames between equip requests, and before firing a wand just taken out
 
--- Take out the item in slot `want` the way a player does: press "next item" (mouse wheel)
--- or "previous item" for one frame, until it is held (Noita's docs forbid setting
--- Inventory2Component.mActiveItem from Lua). Returns true once it has been held for
--- SWITCH_FRAMES frames, i.e. it can fire.
+-- The quick-inventory item in slot `slot`, or nil.
+local function quick_item(player, slot)
+    for _, child in ipairs(EntityGetAllChildren(player) or {}) do
+        if EntityGetName(child) == "inventory_quick" then
+            for _, item in ipairs(EntityGetAllChildren(child) or {}) do
+                local info = first(item, "ItemComponent")
+                if info and ComponentGetValue2(info, "inventory_slot") == slot then return item end
+            end
+        end
+    end
+end
+
+-- Take out the item in slot `want`. Controls can't do it (with the ControlsComponent
+-- disabled the game ignores its item-change buttons), so ask the inventory to equip it:
+-- mActiveItem = the item and mActualActiveItem = 0, which makes the game equip it itself on
+-- its next update (setting mActualActiveItem as well skips the equip and the wand never
+-- fires). Returns true once it has been held for SWITCH_FRAMES frames, i.e. it can fire.
 function A.switch_item(player, controls, want, state, frame)
     local held = A.held_slot(player)
     local since = frame - (state.switch_press or -1000)
-    local right = held ~= nil and held < want and since >= A.SWITCH_FRAMES
-    local left = held ~= nil and held > want and since >= A.SWITCH_FRAMES
-    if right or left then state.switch_press, since = frame, 0 end
-    ComponentSetValue2(controls, "mButtonDownChangeItemR", right)
-    ComponentSetValue2(controls, "mButtonCountChangeItemR", right and 1 or 0)
-    ComponentSetValue2(controls, "mButtonDownChangeItemL", left)
-    ComponentSetValue2(controls, "mButtonCountChangeItemL", left and 1 or 0)
-    if right then ComponentSetValue2(controls, "mButtonFrameChangeItemR", frame) end
-    if left then ComponentSetValue2(controls, "mButtonFrameChangeItemL", frame) end
+    if held ~= want and since >= A.SWITCH_FRAMES then
+        local item = quick_item(player, want)
+        local inventory = first(player, "Inventory2Component")
+        if item and inventory then
+            ComponentSetValue2(inventory, "mActiveItem", item)
+            ComponentSetValue2(inventory, "mActualActiveItem", 0)
+            ComponentSetValue2(inventory, "mForceRefresh", true)
+            state.switch_press, since = frame, 0
+        end
+    end
     return held == want and since >= A.SWITCH_FRAMES
 end
 
@@ -357,8 +371,7 @@ end
 -- Release every button (episode over, or between rooms).
 function A.release_controls(controls, state)
     for _, field in ipairs({"mButtonDownLeft", "mButtonDownRight", "mButtonDownUp", "mButtonDownDown",
-        "mButtonDownJump", "mButtonDownFly", "mButtonDownFire", "mButtonDownKick", "mButtonDownInteract",
-        "mButtonDownChangeItemR", "mButtonDownChangeItemL"}) do
+        "mButtonDownJump", "mButtonDownFly", "mButtonDownFire", "mButtonDownKick", "mButtonDownInteract"}) do
         ComponentSetValue2(controls, field, false)
     end
     state.down = {}
