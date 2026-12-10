@@ -279,28 +279,35 @@ function A.aim(held, state)
     return x / length, y / length
 end
 
--- Hold the wand in quick-inventory slot `slot` (0 = first). A new game starts with a
--- combat wand in slot 0 and a utility wand (usually Bomb) in slot 1.
-A.SWITCH_FRAMES = 6
-
-function A.select_wand(player, slot, state, frame)
-    if state.wand == slot then return end
+-- The quick-inventory slot (0 = first) of the item the player holds, or nil. A new game
+-- starts with a combat wand in slot 0 and a utility wand (usually Bomb) in slot 1.
+function A.held_slot(player)
     local inventory = first(player, "Inventory2Component")
-    if not inventory then return end
-    for _, child in ipairs(EntityGetAllChildren(player) or {}) do
-        if EntityGetName(child) == "inventory_quick" then
-            for _, item in ipairs(EntityGetAllChildren(child) or {}) do
-                local info = first(item, "ItemComponent")
-                if info and EntityHasTag(item, "wand") and ComponentGetValue2(info, "inventory_slot") == slot then
-                    ComponentSetValue2(inventory, "mActiveItem", item)
-                    ComponentSetValue2(inventory, "mActualActiveItem", item)
-                    ComponentSetValue2(inventory, "mForceRefresh", true)
-                    state.wand, state.switched = slot, frame
-                    return
-                end
-            end
-        end
-    end
+    local item = inventory and ComponentGetValue2(inventory, "mActiveItem")
+    local info = item and item ~= 0 and first(item, "ItemComponent")
+    if not info then return nil end
+    return (ComponentGetValue2(info, "inventory_slot"))
+end
+
+A.SWITCH_FRAMES = 6 -- frames between item-change presses, and before firing a wand just taken out
+
+-- Take out the item in slot `want` the way a player does: press "next item" (mouse wheel)
+-- or "previous item" for one frame, until it is held (Noita's docs forbid setting
+-- Inventory2Component.mActiveItem from Lua). Returns true once it has been held for
+-- SWITCH_FRAMES frames, i.e. it can fire.
+function A.switch_item(player, controls, want, state, frame)
+    local held = A.held_slot(player)
+    local since = frame - (state.switch_press or -1000)
+    local right = held ~= nil and held < want and since >= A.SWITCH_FRAMES
+    local left = held ~= nil and held > want and since >= A.SWITCH_FRAMES
+    if right or left then state.switch_press, since = frame, 0 end
+    ComponentSetValue2(controls, "mButtonDownChangeItemR", right)
+    ComponentSetValue2(controls, "mButtonCountChangeItemR", right and 1 or 0)
+    ComponentSetValue2(controls, "mButtonDownChangeItemL", left)
+    ComponentSetValue2(controls, "mButtonCountChangeItemL", left and 1 or 0)
+    if right then ComponentSetValue2(controls, "mButtonFrameChangeItemR", frame) end
+    if left then ComponentSetValue2(controls, "mButtonFrameChangeItemL", frame) end
+    return held == want and since >= A.SWITCH_FRAMES
 end
 
 local PRESS_FRAME = {fire = "mButtonFrameFire", jump = "mButtonFrameJump", kick = "mButtonFrameKick"}
@@ -326,12 +333,12 @@ function A.apply_controls(player, controls, state, from_mask)
     local rise = held.jump == true or held.up == true
     set("mButtonDownJump", "jump", rise)
     set("mButtonDownFly", "fly", rise)
-    -- dig: the second wand, fired; back to the first wand once dig is released
-    if held.dig or state.wand then A.select_wand(player, held.dig and 1 or 0, state, frame) end
-    -- A wand just taken out doesn't fire while fire is still held from before: wait a few
-    -- frames after a switch, then press fire anew.
-    local switching = state.switched and frame - state.switched < A.SWITCH_FRAMES
-    set("mButtonDownFire", "fire", (held.fire == true or held.dig == true) and not switching)
+    -- dig: take out the second wand and fire it; the first wand again once dig is released.
+    -- Until the wanted wand is out (and has been for a few frames), fire stays up.
+    local ready = true
+    if held.dig then state.digs = true end
+    if state.digs then ready = A.switch_item(player, controls, held.dig and 1 or 0, state, frame) end
+    set("mButtonDownFire", "fire", (held.fire == true or held.dig == true) and ready)
     set("mButtonDownKick", "kick", held.kick == true)
     set("mButtonDownInteract", "interact", held.interact == true)
     local ax, ay = A.aim(held, state)
@@ -350,7 +357,8 @@ end
 -- Release every button (episode over, or between rooms).
 function A.release_controls(controls, state)
     for _, field in ipairs({"mButtonDownLeft", "mButtonDownRight", "mButtonDownUp", "mButtonDownDown",
-        "mButtonDownJump", "mButtonDownFly", "mButtonDownFire", "mButtonDownKick", "mButtonDownInteract"}) do
+        "mButtonDownJump", "mButtonDownFly", "mButtonDownFire", "mButtonDownKick", "mButtonDownInteract",
+        "mButtonDownChangeItemR", "mButtonDownChangeItemL"}) do
         ComponentSetValue2(controls, field, false)
     end
     state.down = {}

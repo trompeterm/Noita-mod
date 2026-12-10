@@ -419,18 +419,13 @@ def test_file_channel_loads_rooms_from_python(game, tmp_path):  # noqa: F811
     assert "ignored a room from Python" in game.eval("printed[1]")
 
 
-def test_dig_fires_the_second_wand_down_and_ahead_then_switches_back(game):  # noqa: F811
+def test_dig_takes_out_the_second_wand_with_item_change_presses_and_fires_it(game):  # noqa: F811
     game.execute(BIT)
     game.execute(AGENT.read_text())
     game.execute(AGENT_MOCKS)
     game.execute('''
-        local children = {player = {"inventory_quick", "inventory_full"},
-                          inventory_quick = {"wand_a", "wand_b", "potion"}}
-        local slots = {wand_a = 0, wand_b = 1, potion = 2}
-        active = {}
-        function EntityGetAllChildren(entity) return children[entity] end
-        function EntityGetName(entity) return entity end
-        function EntityHasTag(entity, tag) return tag == "wand" and entity ~= "potion" end
+        local slots = {wand_a = 0, wand_b = 1}
+        held_item = "wand_a"
         local get_first = EntityGetFirstComponentIncludingDisabled
         function EntityGetFirstComponentIncludingDisabled(entity, kind)
             if kind == "ItemComponent" then return {item = entity} end
@@ -439,13 +434,9 @@ def test_dig_fires_the_second_wand_down_and_ahead_then_switches_back(game):  # n
         end
         local get_value = ComponentGetValue2
         function ComponentGetValue2(component, key)
+            if component == "inventory" and key == "mActiveItem" then return held_item end
             if type(component) == "table" and key == "inventory_slot" then return slots[component.item], 0 end
             return get_value(component, key)
-        end
-        local set_value = ComponentSetValue2
-        function ComponentSetValue2(component, key, a, b)
-            if component == "inventory" then active[key] = a return end
-            return set_value(component, key, a, b)
         end
         state = {}
         function press(names)
@@ -456,17 +447,21 @@ def test_dig_fires_the_second_wand_down_and_ahead_then_switches_back(game):  # n
             return NoitaAgent.apply_controls("player", "ControlsComponent", state, mask)
         end
     ''')
-    # Moving right with no wand switch ever asked for: the held wand is left alone.
-    game.execute('press({"right"})')
-    assert game.eval("active.mActiveItem") is None
-    # dig: the second wand (slot 1), fired, aimed down and ahead (the way the player faces)
+    # Never asked to dig: the item-change buttons are left alone.
+    game.execute('frame = 100; press({"right"})')
+    assert game.eval("control.mButtonDownChangeItemR") is None
+    # dig: one frame of "next item", fire held back
     game.execute('frame = 200; press({"dig"})')
-    assert game.eval("active.mActiveItem") == "wand_b" and game.eval("active.mForceRefresh") is True
-    assert game.eval("control.mButtonDownFire") is False  # just switched: not yet
-    game.execute('frame = 206; press({"dig"})')
+    assert game.eval("control.mButtonDownChangeItemR") is True and game.eval("control.mButtonCountChangeItemR") == 1
+    assert game.eval("control.mButtonFrameChangeItemR") == 200 and game.eval("control.mButtonDownFire") is False
+    game.execute('frame = 201; press({"dig"})')  # the game hasn't switched yet: no second press so soon
+    assert game.eval("control.mButtonDownChangeItemR") is False and game.eval("control.mButtonDownFire") is False
+    game.execute('held_item = "wand_b"; frame = 203; press({"dig"})')  # out, but only just
+    assert game.eval("control.mButtonDownFire") is False
+    game.execute('frame = 206; press({"dig"})')  # out for a few frames: fire, down and ahead
     assert game.eval("control.mButtonDownFire") is True and game.eval("control.mButtonFrameFire") == 206
     ax, ay = game.eval("control.mAimingVectorNormalized").values()
     assert ax == pytest.approx(0.7071, abs=1e-3) and ay == pytest.approx(0.7071, abs=1e-3)
-    # let go: back to the first wand, not firing
+    # dig released: "previous item" back to the first wand
     game.execute('frame = 207; press({"left"})')
-    assert game.eval("active.mActiveItem") == "wand_a" and game.eval("control.mButtonDownFire") is False
+    assert game.eval("control.mButtonDownChangeItemL") is True and game.eval("control.mButtonDownFire") is False
