@@ -377,6 +377,17 @@ def build_parser() -> argparse.ArgumentParser:
     compare = sub.add_parser("compare", help="Compare training runs side by side")
     add_compare_arguments(compare)
 
+    world_compare = sub.add_parser("world-compare", help="World benchmark results against a base, paired by world")
+    world_compare.add_argument("base", help="A world benchmark results file (path.json or path.json:policy)")
+    world_compare.add_argument("others", nargs="+", help="Results to compare with it (same form)")
+
+    def _world_compare(args):
+        from noita_rl.world import compare_world
+
+        return compare_world(args)
+
+    world_compare.set_defaults(func=_world_compare)
+
     export = sub.add_parser("export-course", help="Write a saved course's rooms to JSON (for headless training)")
     export.add_argument("--slot", type=int, default=1, help="Course slot (default: 1)")
     export.add_argument("--out", help="Output file (default: print)")

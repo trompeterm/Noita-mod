@@ -15,6 +15,8 @@ from noita_rl.world import (
     attack_mask,
     check_seed,
     format_world,
+    load_world_result,
+    paired_difference,
     parse_stats,
     score_interval,
     summarize_world,
@@ -493,3 +495,19 @@ def test_a_frozen_game_is_dropped_and_the_next_world_takes_over(tmp_path):
         assert info["reason"] == "none"
     finally:
         env.close()
+
+
+def test_paired_difference_compares_on_shared_worlds(tmp_path):
+    def games(*seed_depths):
+        return [{"seed": s, "reason": "died", "depth": d} for s, d in seed_depths]
+    a = games((1, 300), (1, 500), (2, 100), (3, 50))
+    b = games((1, 200), (2, 100), (2, 140), (4, 900))  # seed 4: not in a, ignored
+    d = paired_difference(a, b)
+    assert d["seeds"] == 2 and d["difference"] == pytest.approx((200 - 20) / 2)
+    assert d["ahead"] == 1 and d["behind"] == 1 and d["ci"][0] <= d["difference"] <= d["ci"][1]
+    import json
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps({"score_actions": "greedy", "policies": {"sampled": {"episodes": a},
+                                                                         "greedy": {"episodes": b}}}))
+    assert load_world_result(str(path)) == (f"{path}:greedy", b)
+    assert load_world_result(f"{path}:sampled")[1] == a

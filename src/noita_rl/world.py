@@ -25,6 +25,7 @@ either makes a new suite (world_v2), never an edit, so scores stay comparable.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import time
 from collections import Counter
@@ -469,6 +470,55 @@ def score_interval(scored: list[dict], level: float = 0.95, resamples: int = 10_
     means = sums[picks].sum(axis=1) / counts[picks].sum(axis=1)
     tail = (1 - level) / 2
     return float(np.quantile(means, tail)), float(np.quantile(means, 1 - tail))
+
+
+def _seed_means(episodes: list[dict]) -> dict[int, float]:
+    by_seed: dict[int, list[float]] = {}
+    for e in episodes:
+        if e["reason"] != "infra":
+            by_seed.setdefault(e["seed"], []).append(e["depth"])
+    return {seed: float(np.mean(d)) for seed, d in by_seed.items()}
+
+
+def paired_difference(a: list[dict], b: list[dict], level: float = 0.95, resamples: int = 10_000) -> dict:
+    """How much deeper policy a gets than b on the same worlds: the mean over seeds of (a's
+    mean depth - b's), a bootstrap interval over seeds, and on how many seeds a is ahead.
+    Pairing by world removes most of the world-to-world variation, so this separates two
+    policies with far fewer games than comparing their two intervals."""
+    ma, mb = _seed_means(a), _seed_means(b)
+    seeds = sorted(set(ma) & set(mb))
+    if not seeds:
+        raise ValueError("The two results share no scored world seed")
+    diff = np.array([ma[s] - mb[s] for s in seeds])
+    means = diff[np.random.default_rng(0).integers(0, len(diff), size=(resamples, len(diff)))].mean(axis=1)
+    tail = (1 - level) / 2
+    return {"difference": float(diff.mean()), "ci": (float(np.quantile(means, tail)), float(np.quantile(means, 1 - tail))),
+            "ahead": int((diff > 0).sum()), "behind": int((diff < 0).sum()), "seeds": len(seeds)}
+
+
+def load_world_result(spec: str) -> tuple[str, list[dict]]:
+    """'path.json' or 'path.json:policy' (a benchmark results file; default: its headline
+    policy, else its only one) -> (label, episodes)."""
+    path, colon, policy = spec.partition(".json:")
+    if colon:
+        path += ".json"
+    results = json.loads(Path(path).read_text(encoding="utf-8"))
+    policies = results["policies"]
+    policy = policy or results.get("score_actions") or next(iter(policies))
+    if policy not in policies:
+        raise SystemExit(f"{path} has no policy {policy!r} (it has {', '.join(policies)})")
+    return f"{path}:{policy}", policies[policy]["episodes"]
+
+
+def compare_world(args) -> int:
+    """`noita-rl world-compare BASE OTHER...`: each OTHER against BASE, paired by world."""
+    base_label, base = load_world_result(args.base)
+    for spec in args.others:
+        label, episodes = load_world_result(spec)
+        d = paired_difference(episodes, base)
+        print(f"{label}\n  vs {base_label}: {d['difference']:+.0f} px (95% CI {d['ci'][0]:+.0f} to "
+              f"{d['ci'][1]:+.0f}), deeper on {d['ahead']} of {d['seeds']} worlds, shallower on {d['behind']}")
+    return 0
 
 
 def summarize_world(episodes: list[dict]) -> dict:
