@@ -139,7 +139,7 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
                  launch_timeout_s: float = 240.0, max_restarts: int = 20, instance=None,
                  make_instance=None, prelaunch: bool = False, seed_rng: int | Sequence[int] = 0,
                  reward_depth: float = 0.01, reward_explore: float = 0.001, reward_death: float = 5.0,
-                 reward_west: float = 1.0, attack: bool = False, history: int = 1, reward_cell: float = 0.0, dig: bool = False,
+                 reward_west: float = 1.0, attack: bool = False, history: int = 1, reward_cell: float = 0.0, dig: bool = False, progress: bool = False,
                  down: bool = False) -> None:
         if seeds is not None and not seeds:
             raise ValueError("seeds: give at least one world seed, or None for random training seeds")
@@ -182,8 +182,15 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
             raise ValueError("history must be at least 1")
         self._frames: list[np.ndarray] = []
         self._last_action = np.zeros(self.action_space.n, dtype=np.float32)
-        if self.history > 1:
-            size = SENSOR_VECTOR_SIZE * self.history + self.action_space.n
+        # progress: PROGRESS_SIZE more values (see _progress): how long since the player last
+        # got deeper and where that deepest point is, so a policy stuck in a dead-end pocket
+        # can tell it is stuck and head back out.
+        self.progress = bool(progress)
+        self._best = (0.0, 0.0)  # x, y of the deepest point this episode
+        self._since_best = 0
+        if self.history > 1 or self.progress:
+            size = SENSOR_VECTOR_SIZE * self.history + (self.action_space.n if self.history > 1 else 0)
+            size += self.PROGRESS_SIZE if self.progress else 0
             self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(size,), dtype=np.float32)
         self.seeds = None if seeds is None else [int(s) for s in seeds]
         self.seconds = int(seconds)
@@ -295,8 +302,31 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
     def _cell(self, packet) -> tuple[int, int]:
         return int(packet.x // self.CELL), int(packet.y // self.CELL)
 
+    PROGRESS_SIZE = 4
+    STALL_STEPS = 450  # steps (30 s at action_repeat 4) for the stall value to reach 1
+    PROGRESS_PX = 8    # px deeper than the best so far that count as progress
+
+    def _progress(self, obs: np.ndarray, new: bool) -> np.ndarray:
+        """Stall (0 just got deeper .. 1 after STALL_STEPS without), the offset to the deepest
+        point this episode (x, y; same scale as obs[0:2]) and that point's depth."""
+        x, y = float(obs[0]) * 256, float(obs[1]) * 160
+        if new or y > self._best[1] + self.PROGRESS_PX:
+            self._best, self._since_best = (x, y), 0
+        else:
+            self._since_best += 1
+        bx, by = self._best
+        return np.asarray([min(self._since_best / self.STALL_STEPS, 1.0), (x - bx) / 256, (y - by) / 160,
+                           by / 1000], dtype=np.float32)
+
     def _observe(self, obs: np.ndarray, action: int | None) -> np.ndarray:
-        """The policy's observation: obs alone, or with history > 1 the stack (see __init__)."""
+        """The policy's observation: obs alone, or with history > 1 the stack (see __init__),
+        followed by the progress values when progress is on."""
+        if self.progress:
+            extra = self._progress(obs, action is None)
+            return np.concatenate([self._stack(obs, action), extra])
+        return self._stack(obs, action)
+
+    def _stack(self, obs: np.ndarray, action: int | None) -> np.ndarray:
         if self.history == 1:
             return obs
         if action is None:  # a new episode
@@ -640,7 +670,7 @@ def _worker(job: tuple) -> tuple[str, dict]:
         env.close()
 
 
-AGENT_ENV_KEYS = ("attack", "history", "dig", "down")  # env_params a checkpoint needs to play
+AGENT_ENV_KEYS = ("attack", "history", "dig", "down", "progress")  # env_params a checkpoint needs to play
 
 
 def run_world(args, results: dict, policies: list[tuple[str, str, bool]], checkpoint: Path | None,

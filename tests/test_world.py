@@ -3,6 +3,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from lupa.lua51 import LuaRuntime
 
@@ -465,6 +466,30 @@ def test_history_stacks_recent_observations_and_the_last_action(tmp_path):
         assert (second[n:2 * n] == first[2 * n:3 * n]).all()  # shifted one back
         assert second[3 * n + 2] == 1 and second[3 * n:].sum() == 1
         assert second[2 * n] != first[2 * n]  # moved right: x changed
+    finally:
+        env.close()
+
+
+def test_progress_appends_time_since_getting_deeper_and_the_offset_to_the_deepest_point(tmp_path):
+    instance = FakeWorldInstance(tmp_path)
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=1, instance=instance,
+                        step_timeout_s=5, launch_timeout_s=10, progress=True)
+    n, k = SENSOR_VECTOR_SIZE, WorldNoitaEnv.PROGRESS_SIZE
+    try:
+        assert env.observation_space.shape == (n + k,)
+        first, _ = env.reset()
+        assert first.shape == (n + k,) and not first[n:n + 3].any()  # at the deepest point, not stalled
+        def at(x, y):  # an observation with the player at (x, y) px
+            obs = np.zeros(n, dtype=np.float32)
+            obs[0], obs[1] = x / 256, y / 160
+            return obs
+        env._progress(at(0, 100), new=True)
+        for step in range(1, 4):  # sideways, or deeper by less than PROGRESS_PX: stalled
+            extra = env._progress(at(10 * step, 100 + step), new=False)
+            assert extra[0] == pytest.approx(step / WorldNoitaEnv.STALL_STEPS)
+        assert extra[1] == pytest.approx(30 / 256) and extra[3] == pytest.approx(0.1)
+        extra = env._progress(at(30, 120), new=False)  # deeper: progress, a new deepest point
+        assert not extra[:3].any() and extra[3] == pytest.approx(0.12)
     finally:
         env.close()
 
