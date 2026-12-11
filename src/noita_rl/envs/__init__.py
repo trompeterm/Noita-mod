@@ -143,7 +143,7 @@ def _noita_world(game_dir: str = "", workdir: str = "", seconds: int = 120, acti
                  step_timeout_s: float = 20.0,
                  reward_depth: float = 0.01, reward_explore: float = 0.001,
                  reward_death: float = 5.0, reward_west: float = 1.0, attack: bool = False, history: int = 1,
-                 reward_cell: float = 0.0, dig: bool = False) -> gym.Env:
+                 reward_cell: float = 0.0, dig: bool = False, down: bool = False) -> gym.Env:
     """Linux: Noita's real world (noita_rl.world), a new game every episode, for training.
 
     seeds: the worlds to cycle through; default: random worlds (never the benchmark's),
@@ -151,7 +151,7 @@ def _noita_world(game_dir: str = "", workdir: str = "", seconds: int = 120, acti
     episode. prelaunch: start the next game while this one plays (two games per env).
     step_timeout_s: a game silent this long is dropped (the episode is cut short, the next
     reset starts a new world); a step is a fraction of a second, a freeze stalls every env.
-    reward_*, attack, history, dig: see WorldNoitaEnv. Same game_dir/workdir/gpu handling as noita-headless.
+    reward_*, attack, history, dig, down: see WorldNoitaEnv. Same game_dir/workdir/gpu handling as noita-headless.
     """
     import os
     from pathlib import Path
@@ -169,7 +169,7 @@ def _noita_world(game_dir: str = "", workdir: str = "", seconds: int = 120, acti
         gpu=gpu_device(gpu or os.environ.get("NOITA_GPU", ""), index), prelaunch=prelaunch,
         seed_rng=[seed, index], step_timeout_s=step_timeout_s, reward_depth=reward_depth,
         reward_explore=reward_explore,
-        reward_death=reward_death, reward_west=reward_west, attack=attack, history=history, reward_cell=reward_cell, dig=dig)
+        reward_death=reward_death, reward_west=reward_west, attack=attack, history=history, reward_cell=reward_cell, dig=dig, down=down)
 
 
 @register_env("toy")

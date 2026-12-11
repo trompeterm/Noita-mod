@@ -436,6 +436,21 @@ def test_the_dig_action_is_one_more_action(tmp_path):
         env.close()
 
 
+def test_down_is_one_more_movement_action_before_attack(tmp_path):
+    instance = FakeWorldInstance(tmp_path)
+    env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=1, instance=instance,
+                        step_timeout_s=5, launch_timeout_s=10, attack=True, down=True)
+    try:
+        assert env.action_space.n == len(MOVEMENT_ACTIONS) + 2
+        env.reset()
+        _, _, _, _, info = env.step(len(MOVEMENT_ACTIONS))
+        assert info["telemetry"].buttons == {"down"}
+        _, _, _, _, info = env.step(len(MOVEMENT_ACTIONS) + 1)
+        assert info["telemetry"].buttons == {"fire"}
+    finally:
+        env.close()
+
+
 def test_history_stacks_recent_observations_and_the_last_action(tmp_path):
     instance = FakeWorldInstance(tmp_path)
     env = WorldNoitaEnv(game_dir=tmp_path, workdir=tmp_path, seeds=(5,), seconds=1, instance=instance,

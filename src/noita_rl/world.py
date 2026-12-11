@@ -139,7 +139,8 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
                  launch_timeout_s: float = 240.0, max_restarts: int = 20, instance=None,
                  make_instance=None, prelaunch: bool = False, seed_rng: int | Sequence[int] = 0,
                  reward_depth: float = 0.01, reward_explore: float = 0.001, reward_death: float = 5.0,
-                 reward_west: float = 1.0, attack: bool = False, history: int = 1, reward_cell: float = 0.0, dig: bool = False) -> None:
+                 reward_west: float = 1.0, attack: bool = False, history: int = 1, reward_cell: float = 0.0, dig: bool = False,
+                 down: bool = False) -> None:
         if seeds is not None and not seeds:
             raise ValueError("seeds: give at least one world seed, or None for random training seeds")
         if seconds < 1:
@@ -158,6 +159,9 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
                                          overlay=overlay, gpu=gpu)
         self._slots = [make_instance(0), make_instance(1) if prelaunch else None]
         # attack: one more action, "fire the wand at the nearest enemy" (see _attack_mask).
+        # down: one more action, hold "down" (S: dive and swim down in liquids)
+        if down:
+            action_buttons = (*action_buttons, ("down",))
         self._attack = len(action_buttons) if attack else None
         if attack:
             action_buttons = (*action_buttons, ("fire",))
@@ -636,7 +640,7 @@ def _worker(job: tuple) -> tuple[str, dict]:
         env.close()
 
 
-AGENT_ENV_KEYS = ("attack", "history", "dig")  # env_params a checkpoint needs to play
+AGENT_ENV_KEYS = ("attack", "history", "dig", "down")  # env_params a checkpoint needs to play
 
 
 def run_world(args, results: dict, policies: list[tuple[str, str, bool]], checkpoint: Path | None,
