@@ -450,7 +450,7 @@ def test_dig_throws_a_bomb_down_and_ahead_three_times_per_game(game):  # noqa: F
     assert game.eval("#thrown") == 3  # three per game
 
 
-def test_dig_shoots_luminous_drill_without_a_limit_when_the_dig_setting_is_drill(game):  # noqa: F811
+def test_dig_fires_digging_blast_without_a_limit_when_the_dig_setting_is_drill(game):  # noqa: F811
     game.execute(BIT)
     game.execute(AGENT.read_text())
     game.execute(AGENT_MOCKS)
@@ -471,4 +471,4 @@ def test_dig_shoots_luminous_drill_without_a_limit_when_the_dig_setting_is_drill
     for frame in range(100, 200, 4):  # held for 100 frames: one every DRILL_FRAMES (8)
         game.execute(f'frame = {frame}; press({{"dig"}})')
     assert game.eval("#shot") == 13
-    assert game.eval("shot[1]") == "data/entities/projectiles/deck/luminous_drill.xml"
+    assert game.eval("shot[1]") == "data/entities/projectiles/deck/powerdigger.xml"

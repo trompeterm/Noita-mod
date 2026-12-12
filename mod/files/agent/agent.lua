@@ -290,16 +290,18 @@ A.BOMB = "data/entities/projectiles/bomb.xml"
 A.BOMBS = 3
 A.BOMB_FRAMES = 30
 
--- With the noita_rl.dig setting "drill", dig shoots Luminous Drill instead: a short beam that
--- digs through most terrain and, unlike a bomb, can't hurt the player. At most one every
--- DRILL_FRAMES frames, no limit per game (a real drill wand recharges and costs little mana).
-A.DRILL = "data/entities/projectiles/deck/luminous_drill.xml"
+-- With the noita_rl.dig setting "drill", dig fires Digging Blast instead: a radius-7 hole
+-- (explosion_dont_damage_shooter, so unlike a bomb it can't hurt the player) a little ahead
+-- along the aim, so holding dig tunnels that way. At most one every DRILL_FRAMES frames, no
+-- limit per game. (Luminous Drill, a fast beam, made no visible hole when shot this way.)
+A.DRILL = "data/entities/projectiles/deck/powerdigger.xml"
 A.DRILL_FRAMES = 8
+A.DRILL_REACH = 10 -- px ahead of the wand
 
 function A.shoot_drill(player, state, frame, ax, ay)
     if frame - (state.drill_frame or -1000) < A.DRILL_FRAMES then return false end
     local x, y = EntityGetTransform(player)
-    y = y - 4
+    x, y = x + ax * A.DRILL_REACH, y - 4 + ay * A.DRILL_REACH
     local drill = EntityLoad(A.DRILL, x, y)
     if not drill or drill == 0 then return false end
     GameShootProjectile(player, x, y, x + ax * 100, y + ay * 100, drill)

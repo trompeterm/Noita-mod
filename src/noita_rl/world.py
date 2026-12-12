@@ -194,7 +194,7 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
             self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(size,), dtype=np.float32)
         self.seeds = None if seeds is None else [int(s) for s in seeds]
         self.seconds = int(seconds)
-        # drill: the dig action shoots Luminous Drill (digs, can't hurt the player; agent.lua
+        # drill: the dig action fires Digging Blast (digs, can't hurt the player; agent.lua
         # A.shoot_drill) instead of throwing one of three bombs
         self.drill = bool(drill)
         self.rewards = {"depth": float(reward_depth), "explore": float(reward_explore), "death": float(reward_death),
