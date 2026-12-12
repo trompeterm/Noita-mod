@@ -448,3 +448,27 @@ def test_dig_throws_a_bomb_down_and_ahead_three_times_per_game(game):  # noqa: F
     for frame in (131, 161, 191, 221):
         game.execute(f'frame = {frame}; press({{"dig"}})')
     assert game.eval("#thrown") == 3  # three per game
+
+
+def test_dig_shoots_luminous_drill_without_a_limit_when_the_dig_setting_is_drill(game):  # noqa: F811
+    game.execute(BIT)
+    game.execute(AGENT.read_text())
+    game.execute(AGENT_MOCKS)
+    game.execute('''
+        shot = {}
+        function ModSettingGet(key) if key == "noita_rl.dig" then return "drill" end end
+        function EntityLoad(file, x, y) return {file = file} end
+        function GameShootProjectile(shooter, x, y, tx, ty, entity) table.insert(shot, entity.file) end
+        state = {}
+        function press(names)
+            local mask = 0
+            for i, button in ipairs(NoitaAgent.BUTTONS) do
+                for _, name in ipairs(names) do if button.name == name then mask = mask + 2 ^ (i - 1) end end
+            end
+            return NoitaAgent.apply_controls("player", "ControlsComponent", state, mask)
+        end
+    ''')
+    for frame in range(100, 200, 4):  # held for 100 frames: one every DRILL_FRAMES (8)
+        game.execute(f'frame = {frame}; press({{"dig"}})')
+    assert game.eval("#shot") == 13
+    assert game.eval("shot[1]") == "data/entities/projectiles/deck/luminous_drill.xml"

@@ -139,7 +139,7 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
                  launch_timeout_s: float = 240.0, max_restarts: int = 20, instance=None,
                  make_instance=None, prelaunch: bool = False, seed_rng: int | Sequence[int] = 0,
                  reward_depth: float = 0.01, reward_explore: float = 0.001, reward_death: float = 5.0,
-                 reward_west: float = 1.0, attack: bool = False, history: int = 1, reward_cell: float = 0.0, dig: bool = False, progress: bool = False,
+                 reward_west: float = 1.0, attack: bool = False, history: int = 1, reward_cell: float = 0.0, dig: bool = False, progress: bool = False, drill: bool = False,
                  down: bool = False) -> None:
         if seeds is not None and not seeds:
             raise ValueError("seeds: give at least one world seed, or None for random training seeds")
@@ -194,6 +194,9 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
             self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(size,), dtype=np.float32)
         self.seeds = None if seeds is None else [int(s) for s in seeds]
         self.seconds = int(seconds)
+        # drill: the dig action shoots Luminous Drill (digs, can't hurt the player; agent.lua
+        # A.shoot_drill) instead of throwing one of three bombs
+        self.drill = bool(drill)
         self.rewards = {"depth": float(reward_depth), "explore": float(reward_explore), "death": float(reward_death),
                         "west": float(reward_west)}
         # reward_cell: paid in Python (not world.lua) for each CELL x CELL px cell of the world
@@ -214,6 +217,7 @@ class WorldNoitaEnv(HeadlessNoitaEnv):
         settings = {"noita_rl.mode": "world", "noita_rl.world_seed": float(seed),
                     "noita_rl.world_frames": float(self.seconds * 60)}
         settings.update({f"noita_rl.world_reward_{k}": v for k, v in self.rewards.items()})
+        settings["noita_rl.dig"] = "drill" if self.drill else "bomb"
         return settings
 
     def _next_seed(self) -> int:
@@ -670,7 +674,7 @@ def _worker(job: tuple) -> tuple[str, dict]:
         env.close()
 
 
-AGENT_ENV_KEYS = ("attack", "history", "dig", "down", "progress")  # env_params a checkpoint needs to play
+AGENT_ENV_KEYS = ("attack", "history", "dig", "down", "progress", "drill")  # env_params a checkpoint needs to play
 
 
 def run_world(args, results: dict, policies: list[tuple[str, str, bool]], checkpoint: Path | None,

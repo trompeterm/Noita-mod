@@ -290,6 +290,31 @@ A.BOMB = "data/entities/projectiles/bomb.xml"
 A.BOMBS = 3
 A.BOMB_FRAMES = 30
 
+-- With the noita_rl.dig setting "drill", dig shoots Luminous Drill instead: a short beam that
+-- digs through most terrain and, unlike a bomb, can't hurt the player. At most one every
+-- DRILL_FRAMES frames, no limit per game (a real drill wand recharges and costs little mana).
+A.DRILL = "data/entities/projectiles/deck/luminous_drill.xml"
+A.DRILL_FRAMES = 8
+
+function A.shoot_drill(player, state, frame, ax, ay)
+    if frame - (state.drill_frame or -1000) < A.DRILL_FRAMES then return false end
+    local x, y = EntityGetTransform(player)
+    y = y - 4
+    local drill = EntityLoad(A.DRILL, x, y)
+    if not drill or drill == 0 then return false end
+    GameShootProjectile(player, x, y, x + ax * 100, y + ay * 100, drill)
+    state.drill_frame = frame
+    return true
+end
+
+function A.dig(player, state, frame, ax, ay)
+    if state.dig_kind == nil then
+        state.dig_kind = ModSettingGet and ModSettingGet("noita_rl.dig") or "bomb"
+    end
+    if state.dig_kind == "drill" then return A.shoot_drill(player, state, frame, ax, ay) end
+    return A.throw_bomb(player, state, frame, ax, ay)
+end
+
 function A.throw_bomb(player, state, frame, ax, ay)
     state.bombs = state.bombs or A.BOMBS
     if state.bombs <= 0 or frame - (state.bomb_frame or -1000) < A.BOMB_FRAMES then return false end
@@ -329,7 +354,7 @@ function A.apply_controls(player, controls, state, from_mask)
     set("mButtonDownKick", "kick", held.kick == true)
     set("mButtonDownInteract", "interact", held.interact == true)
     local ax, ay = A.aim(held, state)
-    if held.dig then A.throw_bomb(player, state, frame, ax, ay) end
+    if held.dig then A.dig(player, state, frame, ax, ay) end
     local x, y = EntityGetTransform(player)
     -- Levitation climbs toward mFlyingTargetY. Noita's own input moves that target up while
     -- the key is held; nothing does that once the mod drives the controls, so the player
