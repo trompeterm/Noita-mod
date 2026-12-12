@@ -291,8 +291,8 @@ A.BOMBS = 3
 A.BOMB_FRAMES = 30
 
 -- With the noita_rl.dig setting "drill", dig fires Digging Blast instead: a radius-7 hole
--- (explosion_dont_damage_shooter, so unlike a bomb it can't hurt the player) a little ahead
--- along the aim, so holding dig tunnels that way. At most one every DRILL_FRAMES frames, no
+-- (explosion_dont_damage_shooter, so unlike a bomb it can't hurt the player) a little along
+-- the aim, straight down by default (A.dig), so holding dig sinks through the ground. At most one every DRILL_FRAMES frames, no
 -- limit per game. (Luminous Drill, a fast beam, made no visible hole when shot this way.)
 A.DRILL = "data/entities/projectiles/deck/powerdigger.xml"
 A.DRILL_FRAMES = 8
@@ -309,11 +309,16 @@ function A.shoot_drill(player, state, frame, ax, ay)
     return true
 end
 
-function A.dig(player, state, frame, ax, ay)
+function A.dig(player, state, frame, held, ax, ay)
     if state.dig_kind == nil then
         state.dig_kind = ModSettingGet and ModSettingGet("noita_rl.dig") or "bomb"
     end
-    if state.dig_kind == "drill" then return A.shoot_drill(player, state, frame, ax, ay) end
+    -- the drill digs straight down (unless aimed), so holding dig sinks the player through
+    -- the ground, as players do with Digging Blast; walk first to choose where
+    if state.dig_kind == "drill" then
+        if not (held.aim_left or held.aim_right or held.aim_up or held.aim_down) then ax, ay = 0, 1 end
+        return A.shoot_drill(player, state, frame, ax, ay)
+    end
     return A.throw_bomb(player, state, frame, ax, ay)
 end
 
@@ -356,7 +361,7 @@ function A.apply_controls(player, controls, state, from_mask)
     set("mButtonDownKick", "kick", held.kick == true)
     set("mButtonDownInteract", "interact", held.interact == true)
     local ax, ay = A.aim(held, state)
-    if held.dig then A.dig(player, state, frame, ax, ay) end
+    if held.dig then A.dig(player, state, frame, held, ax, ay) end
     local x, y = EntityGetTransform(player)
     -- Levitation climbs toward mFlyingTargetY. Noita's own input moves that target up while
     -- the key is held; nothing does that once the mod drives the controls, so the player
