@@ -38,21 +38,22 @@ Slurm job (one node)
 ## The team folder
 
 `/data/ai_club/noita-rl` holds what we share. Everyone on Rosie can
-read and change everything in it, so be careful with `rm`. A checkpoint can run code when it's
+read and change everything in it except `game/`, so be careful with `rm`. A checkpoint can run code when it's
 loaded, so only load ones from people you know.
 
 ```
 /data/ai_club/noita-rl/
 ├─ noita-headless.sif   the container (Wine, Mesa, VirtualGL, Python, torch, SB3, MLflow)
+├─ game/                Noita, only for the bukowy-maic group: it's a paid game, so never open it up
 ├─ nvidia32/            32-bit GPU libraries, one folder per driver version
 ├─ runs/<user>/<run>/   everyone's runs: config, CSV logs, checkpoints
 ├─ mlflow/mlflow.db     settings and curves of all runs (SQLite)
 └─ backups/             a copy of the database for each day someone trained
 ```
 
-You keep two things of your own: a clone of this repo (the code you train with, so nobody's
-edits change your runs) and your own copy of Noita in
-`~/noita/game`: it's a paid game, so never put it in the team folder.
+You keep your own clone of this repo (the code you train with, so nobody's edits change your
+runs). If you own Noita but aren't in `bukowy-maic`, you also need your own copy of it in
+`~/noita/game`, which is used first if it exists.
 
 ## One-time setup
 
@@ -61,6 +62,8 @@ edits change your runs) and your own copy of Noita in
    ```bash
    mkdir -p ~/noita && git clone https://github.com/trompeterm/Noita-mod.git ~/noita/Noita-mod
    ```
+
+If you're in `bukowy-maic`, that's all. Otherwise:
 
 2. **On your PC** (Git Bash, with Noita installed), pack your copy of the game and send it:
 
