@@ -8,4 +8,4 @@ PORT=${PORT:-$((20000 + $(id -u) % 20000))}  # your own port, so teammates can b
 echo "On your PC:  ssh -N -L 5000:127.0.0.1:$PORT $(hostname -f)     then open http://localhost:5000"
 exec singularity exec --cleanenv --bind "$NOITA_SHARED:$NOITA_SHARED" "$NOITA_SHARED/noita-headless.sif" \
     mlflow server --host 127.0.0.1 --port "$PORT" --workers 1 \
-    --backend-store-uri "sqlite:///$NOITA_SHARED/mlflow.db?timeout=60" --default-artifact-root "$NOITA_SHARED/mlflow-artifacts"
+    --backend-store-uri "sqlite:///$NOITA_SHARED/mlflow/mlflow.db?timeout=60" --default-artifact-root "$NOITA_SHARED/mlflow/artifacts"
