@@ -84,6 +84,7 @@ def run(args: argparse.Namespace) -> int:
     import signal
 
     def stop(signum, frame):  # Slurm (time limit, scancel) stops jobs with SIGTERM
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a repeat must not interrupt the saving
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)

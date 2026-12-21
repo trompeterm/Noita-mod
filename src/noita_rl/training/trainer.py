@@ -58,8 +58,10 @@ class Trainer:
         status, ending = 0, "FAILED"
         try:
             if self.agent.owns_loop:
-                self.agent.learn(self.env, self.steps, self)
-                self.step = self.agent.steps_done
+                try:
+                    self.agent.learn(self.env, self.steps, self)
+                finally:
+                    self.step = self.agent.steps_done
             else:
                 self._loop()
             ending = "FINISHED"
@@ -67,15 +69,16 @@ class Trainer:
             print("Training interrupted; saving the current agent.", flush=True)
             status, ending = 130, "KILLED"
         finally:
-            # Release Noita's controls and save the agent even if training failed; an
-            # ordinary exception still propagates after this.
+            # Save the agent and release Noita's controls even if training failed; an
+            # ordinary exception still propagates after this. Save first: a stopped Slurm
+            # job is killed after 30 s, and closing many games can take longer.
             try:
-                self.env.close()
-            finally:
                 self.agent.steps_done = self.step
                 self.agent.save(self.output / "latest")
-                self.logger.close(ending)
                 print(f"Saved {self.output / 'latest'}", flush=True)
+                self.logger.close(ending)
+            finally:
+                self.env.close()
         return status
 
     def _loop(self) -> None:

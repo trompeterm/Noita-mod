@@ -73,8 +73,9 @@ Slurm job (one node)
   its own saves and its own X display.
 - **Crashes.** A game that dies or stops answering is restarted, and its episode is
   recorded as truncated (`reason = crash` in `episodes.csv`); the other envs keep going.
-- **Stopping.** Slurm stops a job with SIGTERM (time limit or `scancel`); training saves
-  `latest/` first, and the games die with the job.
+- **Stopping.** `train.sbatch` stops training 2-3 minutes before the time limit, or when you
+  `scancel` the job. Training saves `latest/`, then the games close. After `scancel`, Slurm
+  allows 30 seconds for this.
 
 ## The team folder
 
