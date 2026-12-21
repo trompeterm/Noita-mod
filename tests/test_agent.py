@@ -266,7 +266,8 @@ def test_agent_mode_plays_the_course_and_obeys_numpad_commands(game):  # noqa: F
     assert not game.eval("overlay_drawn")
     game.execute("keys_down = {}; frame = 173; hp = 0; noita_editor_update()")  # dies
     p = strip_packet(game)
-    assert p.terminal and p.reason == Reason.DIED and p.reward < -0.2
+    assert p.terminal and p.reason == Reason.DIED
+    assert p.reward == pytest.approx(-0.001 - 2 - 3)  # time, a full HP bar, dying
 
 
 def test_goal_progress_rewards_movement_and_resets_baseline(game):  # noqa: F811
@@ -295,6 +296,23 @@ def test_goal_progress_rewards_movement_and_resets_baseline(game):  # noqa: F811
     game.execute("keys_down = {[88] = true}; frame = 107; noita_editor_update()")
     assert strip_packet(game).room_index == 2
     assert strip_packet(game).reward == pytest.approx(-0.001)
+
+
+def test_goal_rooms_charge_for_health_lost_not_for_time_spent_hurting(game):  # noqa: F811
+    game.execute(BIT)
+    game.execute(AGENT.read_text())
+    game.execute(AGENT_MOCKS)
+    export_two_lessons(game)
+    game.execute('''
+        settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+        settings["noita_rl.mode"] = "agent"
+    ''')
+    game.execute((EDITOR / "editor.lua").read_text())
+    game.execute("frame = 100; boot(); frame = 101; noita_editor_update()")
+    before = strip_packet(game).episode_return
+    for _ in range(10):  # 10 burning frames that take a quarter of the health in all
+        game.execute("hp = hp - 0.1; frame = frame + 1; noita_editor_update()")
+    assert strip_packet(game).episode_return - before == pytest.approx(-0.01 - 2 * 0.25, abs=0.002)
 
 
 def test_goal_distance_uses_rectangle_edges_and_world_origin(lua):  # noqa: F811

@@ -360,8 +360,9 @@ Noita doesn't pause while Python learns. After an update that takes longer than 
 same reason. Only one controller can use Noita, so there is no simultaneous evaluation.
 
 The trainer uses the mod's rewards. For **Reach goal**,
-these are -0.001 each active game frame, -0.2 on each frame where HP decreases, and +5
-on reaching the goal. Gold and kills add nothing for this objective. The Python step
+these are -0.001 each active game frame, -2 per full HP bar lost (in proportion to the
+damage), -3 for dying and +5 on reaching the goal. Burning to death therefore costs about 5,
+always more than a timeout (1.8). Gold and kills add nothing for this objective. The Python step
 reward is the change in cumulative room return between observations: four ordinary
 frames give approximately -0.004 before progress shaping. In RL agent mode, reach-goal
 rooms also add `0.01 * (previous_distance - current_distance)` each frame, using

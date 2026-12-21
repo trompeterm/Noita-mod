@@ -611,11 +611,12 @@ local function agent_reward(run, room, success, reason)
             reward = reward + M.goal_progress_scale * (run.last_goal_distance - distance)
         end
         run.last_goal_distance = distance
+        if reason == NoitaAgent.REASON.died then reward = reward + rewards.died end
     end
     local damage = component("DamageModelComponent")
     local hp = damage and ComponentGetValue2(damage, "hp") or 0
     if hp < run.last_hp - 0.0001 then
-        if objective == "kill_all" then
+        if objective == "kill_all" or objective == "reach_goal" then -- by health lost, not per frame
             local max_hp = math.max((damage and ComponentGetValue2(damage, "max_hp")) or 4, 0.0001)
             reward = reward + rewards.damage_taken * (math.max(0, run.last_hp) - math.max(0, hp)) / max_hp
         else
