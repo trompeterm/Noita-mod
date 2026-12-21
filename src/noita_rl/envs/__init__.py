@@ -113,6 +113,24 @@ def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[st
         room=room, action_repeat=action_repeat, render_threads=render_threads, overlay=overlay)
 
 
+@register_env("noita-world")
+def _noita_world(game_dir: str = "", workdir: str = "", action_repeat: int = 4, index: int = 0,
+                 render_threads: int = 2, overlay: bool = False, seconds: int = 180, seed: int = 1) -> gym.Env:
+    """Linux: Noita's real game, one new game per episode (noita_rl.world). For evaluating:
+    `noita-rl evaluate runs/<run> --env noita-world`."""
+    import os
+    from pathlib import Path
+
+    from noita_rl.world import WorldNoitaEnv
+
+    game_dir = game_dir or os.environ.get("NOITA_GAME_DIR", "")
+    workdir = workdir or os.environ.get("NOITA_WORKDIR", "")
+    if not game_dir or not workdir:
+        raise ValueError("noita-world needs game_dir and workdir (or NOITA_GAME_DIR / NOITA_WORKDIR)")
+    return WorldNoitaEnv(game_dir=game_dir, workdir=Path(workdir) / f"world{index}", seconds=seconds, seed=seed,
+                         action_repeat=action_repeat, render_threads=render_threads, overlay=overlay)
+
+
 @register_env("toy")
 def _toy(**params) -> gym.Env:
     from noita_rl.envs.toy import ToyCourseEnv

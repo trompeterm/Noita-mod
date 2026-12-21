@@ -44,10 +44,6 @@ def run(args: argparse.Namespace) -> int:
     config = run_config(checkpoint)
     env_name = args.env or config.get("env", "noita")
     env_params = dict(config.get("env_params", {})) if env_name == config.get("env", "noita") else {}
-    if env_name in {"noita", "noita-headless"}:
-        action_set = config.get("env_params", {}).get("action_set")
-        if action_set is not None:
-            env_params["action_set"] = action_set
     if args.action_repeat is not None:
         env_params["action_repeat"] = args.action_repeat
     elif "action_repeat" not in env_params:
@@ -61,8 +57,8 @@ def run(args: argparse.Namespace) -> int:
         agent = load_agent(checkpoint, env.observation_space, env.action_space)
         if args.output:
             output = args.output.open("x", newline="", encoding="utf-8")
-        combat_fields = ["hp_remaining", "gold", "damage_dealt", "enemies_killed"]
-        fields = ["episode", "room", "reason", "is_success", "return", "game_seconds", *combat_fields]
+        extra_fields = ["hp_remaining", "gold", "damage_dealt", "enemies_killed", "depth", "biome"]
+        fields = ["episode", "room", "reason", "is_success", "return", "game_seconds", *extra_fields]
         writer = csv.DictWriter(output, fieldnames=fields) if output else None
         if writer:
             writer.writeheader()
@@ -79,13 +75,14 @@ def run(args: argparse.Namespace) -> int:
             row = dict(episode=episode, room=info["room"], reason=info["reason"],
                        is_success=bool(info["is_success"]),
                        **{"return": episode_return, "game_seconds": info["steps"] / 60})
-            row.update({key: info.get(key, "") for key in combat_fields})
+            row.update({key: info.get(key, "") for key in extra_fields})
             results.append(row)
             if writer:
                 writer.writerow(row)
                 output.flush()
             print(f"Attempt {episode}/{args.episodes} | room {row['room']} | {row['reason']} | "
-                  f"return {episode_return:.3f} | {row['game_seconds']:.1f}s", flush=True)
+                  f"return {episode_return:.3f} | {row['game_seconds']:.1f}s"
+                  + (f" | depth {row['depth']:.0f} px, {row['biome']}" if row["depth"] != "" else ""), flush=True)
     except KeyboardInterrupt:
         print("Evaluation interrupted.", flush=True)
         status = 130

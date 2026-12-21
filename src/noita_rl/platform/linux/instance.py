@@ -39,13 +39,15 @@ class NoitaInstance:
     def __init__(self, game_dir: Path, workdir: Path, rooms: Sequence[Room | str], *,
                  width: int = 1280, height: int = 720, internal_size: tuple[int, int] | None = None,
                  render_threads: int = 2, overlay: bool = False, mod_source: Path = MOD_SOURCE,
-                 prefix_template: Path | None = None, log=print) -> None:
+                 prefix_template: Path | None = None, settings: dict | None = None,
+                 log=print) -> None:
         self.game_dir = Path(game_dir)
         self.workdir = Path(workdir)
         self.rooms = list(rooms)
         self.width, self.height, self.internal_size = width, height, internal_size
         self.render_threads = render_threads
         self.overlay = overlay
+        self.settings = dict(settings or {})  # extra mod settings, written at every (re)start
         self.mod_source = Path(mod_source)
         # Shared by the instances in one workdir parent: a Wine prefix template and a staged copy
         # of the mod. A directory of our own: Wine refuses a prefix whose parent isn't ours.
@@ -123,7 +125,7 @@ class NoitaInstance:
         (mod / "mod.xml").write_text(unrestricted, encoding="utf-8")
         provision(self.game, self.rooms, overlay=self.overlay, width=self.width, height=self.height,
                   internal_size=self.internal_size, sandbox=False,
-                  extra={"noita_rl.channel": "."})  # the channel files live in the game dir
+                  extra={"noita_rl.channel": ".", **self.settings})  # the channel files live in the game dir
 
     def _start_xvfb(self) -> None:
         read, write = os.pipe()

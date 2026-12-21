@@ -285,7 +285,7 @@ Training is built from three interchangeable parts:
   scratch, the template for your own), and `random` (the baseline to beat).
 - **Environment**: `noita` (the live game, your saved course) or `toy` (a fast fake, below).
   Both have the same observations, actions, rewards and episode endings, so any agent
-  runs on either.
+  runs on either. `noita-world` plays Noita's real game, for evaluating (below).
 - **Trainer** (`src/noita_rl/training/trainer.py`): the one training loop. It handles logging,
   checkpoints, Ctrl+C, and the live game's quirks, so algorithms never deal with them.
 
@@ -307,6 +307,20 @@ before you spend real time in the game. Its rooms, chosen with
 `--set "env_params.layouts=['flat','step']"`, are `flat` (walk right), `step` (jump a block),
 `gap` (jump a pit) and `wall` (jump, then levitate). Like a saved course, it advances on
 success and retries on failure; `--room N` works for evaluation.
+
+### Checking an agent in the real game
+
+Rooms are only useful if what an agent learns there carries over. On Linux, `noita-world`
+starts a new game per episode (vanilla terrain, enemies and loadout) and lets a saved agent
+play it through the same observations and actions as in rooms:
+
+```bash
+uv run noita-rl evaluate runs/<run> --env noita-world --episodes 10
+```
+
+It gives no reward. The CSV records `depth` (pixels below the spawn point reached
+underground) and `biome` (where that was). An episode ends on death or after
+`env_params.seconds` (default 180); `env_params.seed` is the first world.
 
 ### Experiment configs
 
@@ -474,6 +488,7 @@ player behavior may interfere.
 - `mod/files/editor/editor.lua`: GUI, persistence, controls, scored play tests, courses,
   Human and RL agent modes.
 - `mod/files/agent/agent.lua`: agent sensors, telemetry strip, overlay and numpad commands.
+- `mod/files/agent/world.lua`, `src/noita_rl/world.py`: the real-game mode.
 - `mod/files/editor/biome_map.lua`, `biomes.xml`, `empty.xml`: isolated empty world.
 - `mod/files/editor/terrain/`: native Noita material-color tile scenes.
 - `mod/files/editor/ui/`: canvas swatches.

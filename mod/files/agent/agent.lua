@@ -459,7 +459,7 @@ function A.open_channel(dir, sleep)
     if string.sub(dir, -1) ~= "/" and string.sub(dir, -1) ~= "\\" then dir = dir .. "/" end
     sleep = sleep or ms_sleeper()
     if not sleep then return nil end
-    return {obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
+    return {dir = dir, obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
             next_frame = nil, timeout_ms = 30 * 60 * 1000, lost = false}
 end
 
