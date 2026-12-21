@@ -27,6 +27,7 @@ def stale_mod_files(source: Path, dest: Path) -> list[str]:
     """Files in the repo's mod folder that are missing or different in the installed copy."""
     import filecmp
 
+    filecmp.clear_cache()  # its cache keys on size and mtime, which a copy can leave equal
     stale = []
     for path in sorted(source.rglob("*")):
         if path.is_file():
