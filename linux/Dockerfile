@@ -22,7 +22,8 @@ RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y --no-in
 RUN python3 -m venv --system-site-packages /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch \
     && /opt/venv/bin/pip install --no-cache-dir "gymnasium>=1.0" "stable-baselines3>=2.7,<3" \
-        "pydantic>=2.14" "pydantic-settings>=2.16" python-xlib pytest lupa
+        "pydantic>=2.14" "pydantic-settings>=2.16" python-xlib pytest lupa \
+        "mlflow==3.19.0" "numpy<2"
 ENV PATH=/opt/venv/bin:/opt/VirtualGL/bin:$PATH \
     WINEDEBUG=-all \
     WINEDLLOVERRIDES="mscoree,mshtml=" \

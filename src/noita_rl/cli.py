@@ -344,6 +344,17 @@ def cmd_configure_noita(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mlflow_import(args: argparse.Namespace) -> int:
+    from noita_rl.training.tracking import import_run
+
+    failed = 0
+    for folder in args.runs:
+        result = import_run(folder, args.user)
+        print(f"{folder}: {result or 'FAILED'}")
+        failed += result is None
+    return 1 if failed else 0
+
+
 def cmd_agents(args: argparse.Namespace) -> int:
     from noita_rl.agents import agent_class, available_agents
     from noita_rl.envs import available_envs
@@ -432,6 +443,11 @@ def build_parser() -> argparse.ArgumentParser:
                           help="Course JSON from export-course, or built-in rooms (default: flat,step)")
     headless.add_argument("--render-threads", type=int, default=2)
     headless.set_defaults(func=cmd_headless)
+
+    track = sub.add_parser("mlflow-import", help="Copy finished run folders into MLflow (MLFLOW_TRACKING_URI)")
+    track.add_argument("runs", type=Path, nargs="+", help="Run folders with a config.json")
+    track.add_argument("--user", default="", help="Whose runs these are (default: you)")
+    track.set_defaults(func=cmd_mlflow_import)
 
     agents = sub.add_parser("agents", help="List the available agents and their parameters")
     agents.set_defaults(func=cmd_agents)
