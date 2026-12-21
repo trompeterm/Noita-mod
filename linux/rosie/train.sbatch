@@ -25,7 +25,7 @@ if [ -z "${GAME:-}" ]; then
 fi
 REPO=${REPO:-${SLURM_SUBMIT_DIR:-$PWD}}
 [ -f "$REPO/src/noita_rl/cli.py" ] || { echo "Submit this from the top folder of your clone (or set REPO); $REPO isn't one"; exit 1; }
-[ -d "$GAME" ] || { echo "No Noita at $GAME: see 'One-time setup' in linux/rosie/README.md"; exit 1; }
+[ -d "$GAME" ] || { echo "No Noita at $GAME: see 'Setup' in linux/rosie/README.md"; exit 1; }
 WHO=${USER%%@*}
 RUNS=$NOITA_SHARED/runs/$WHO
 RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-${SLURM_JOB_ID:-local}

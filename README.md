@@ -407,7 +407,8 @@ grants only to its private copy of the mod; the installed Windows mod stays sand
 uv run noita-rl export-course --slot 1 --out course.json   # a course from your editor saves
 ```
 
-Setup, the container image and the Slurm job are in `linux/rosie/README.md`. Once set
+Setup steps for new people, the container image and the Slurm job are in
+[`linux/rosie/README.md`](linux/rosie/README.md#setup). Once set
 up, a run on Rosie is one command:
 
 ```bash
