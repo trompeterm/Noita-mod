@@ -185,6 +185,10 @@ _rosie_job() {
   GAME_ENV=()
   [ -n "$GAME" ] && GAME_ENV=(NOITA_GAME_DIR=/game)
   PYDEPS=/scratch/home/.local/lib/python3.12/site-packages
+  OUT_ARGS=()
+  if [ "${1:-}" = train ]; then
+    OUT_ARGS=(--output "$RUNS/$RUN")
+  fi
   singularity exec --cleanenv "${NV[@]}" \
     --bind "$BINDS" --pwd /repo "$SIF" \
     env PIP_CACHE_DIR=/scratch/pip-cache HOME=/scratch/home \
@@ -195,7 +199,7 @@ _rosie_job() {
     env PYTHONPATH="$PYDEPS:/repo/src" "${GAME_ENV[@]}" NOITA_WORKDIR=/scratch/envs \
       HOME=/scratch/home NOITA_GPU="$NOITA_GPU" MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
       NOITA_USER="$WHO" NOITA_GIT="$COMMIT" NOITA_JOB="${SLURM_JOB_ID:-}" NOITA_RUN_DIR="$RUNS/$RUN" \
-      /opt/venv/bin/python -m noita_rl.cli "$@" --output "$RUNS/$RUN" &
+      /opt/venv/bin/python -m noita_rl.cli "$@" "${OUT_ARGS[@]}" &
   TRAINING=$!
   trap 'kill -TERM $TRAINING 2>/dev/null || true' TERM INT
   STATUS=0
@@ -343,13 +347,22 @@ evaluate)
   _rosie_job evaluate "$CHECKPOINT" ${EPISODES:+--episodes "$EPISODES"}
   ;;
 
+record)
+  rosie_default_gpu
+  NAME=${NAME:-record}
+  : "${CHECKPOINT:?set CHECKPOINT to a run checkpoint directory (e.g. latest)}"
+  _rosie_job record "$CHECKPOINT" ${COURSE:+--course "$COURSE"} ${ROOM:+--room "$ROOM"} \
+    ${STEPS:+--steps "$STEPS"} ${EXTRA:-}
+  ;;
+
 *)
-  echo "usage: rosie [package|setup|setup-game|mlflow|train|dump|dump-all|verify|evaluate]" >&2
+  echo "usage: rosie [package|setup|setup-game|mlflow|train|dump|dump-all|verify|evaluate|record]" >&2
   echo "  sbatch rosie          train (default)" >&2
   echo "  sbatch rosie dump       live dump-obs one course (COURSE=flat|lava|water|enemies)" >&2
   echo "  sbatch rosie dump-all   all builtins + 18 buttons each (GPU)" >&2
   echo "  sbatch rosie verify   manufactured verify + live dump (HEADLESS=0 for Python only)" >&2
   echo "  sbatch rosie evaluate CHECKPOINT=.../latest  evaluation on cluster" >&2
+  echo "  CHECKPOINT=.../latest COURSE=flat EXTRA='--video' sbatch rosie record  MP4 of trained agent" >&2
   exit 1
   ;;
 esac

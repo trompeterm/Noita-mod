@@ -51,9 +51,21 @@ NUM_ENVS=30 sbatch --cpus-per-task=64 --mem=80G --gres=gpu:t4:4 --time=2-00:00:0
 
 ```bash
 bash rosie mlflow
-EXTRA='--resume /data/ai_club/noita-rl/runs/<user>/<run>' sbatch rosie
+EXTRA='--resume /data/ai_club/noita-rl/runs/<user>/<run>/latest' sbatch rosie
 uv run noita-rl compare /data/ai_club/noita-rl/runs/<user>/<run>
 ```
+
+## Checkpoints, evaluate, video
+
+Each run under `output/runs/<timestamp>-<agent>-<name>/` (or the team copy in `/data/ai_club/noita-rl/runs/<user>/`) keeps `config.json`, `episodes.csv`, `latest/` (weights on every exit), and `checkpoints/step_<N>/` every `checkpoint_every` steps from config. Resume loads weights into a **new** run directory; pass `.../latest` or a `checkpoints/step_*` folder.
+
+| Goal | Command |
+| --- | --- |
+| Metrics on a saved agent | `CHECKPOINT=.../latest EPISODES=20 sbatch rosie evaluate` |
+| Watch a trained agent (MP4) | `CHECKPOINT=.../latest COURSE=flat EXTRA='--video --steps 2000' sbatch rosie record` → `output/videos/<run>_<course>_r<room>_s<seed>.mp4` |
+| Room layout oracle (not the policy) | `COURSE=flat EXTRA='--video' sbatch rosie dump` → MP4 next to `dump.json` |
+
+Use the same `COURSE` / `ROOM` for `dump` and `record` when checking that headless rooms match what the agent was trained on. `record` needs `ffmpeg` (same as `dump --video`).
 
 ## Containers
 

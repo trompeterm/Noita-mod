@@ -3,7 +3,10 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from noita_rl.agents.registry import resolve_checkpoint
+from noita_rl.cli.evaluate_cmd import run_config
 from noita_rl.cli.paths import RUNS_DIR, under_output
+from noita_rl.env_params import HeadlessEnvParams
 from noita_rl.game import NoitaInstance, load_course
 from noita_rl.game.channel import FileChannel
 from noita_rl.game.dump import (
@@ -284,17 +287,58 @@ def describe_agent_packet(packet: AgentPacket) -> str:
     return "\n".join([header, timing, body, meta, aim, f"  rays {rays}"])
 
 
+def _record_headless_params(
+    checkpoint: Path | None,
+    course: str | None,
+    room: int | None,
+) -> HeadlessEnvParams:
+    if checkpoint is None:
+        return HeadlessEnvParams(
+            course=course or "flat",
+            room=1 if room is None else room,
+            action_repeat=4,
+        )
+    resolved = resolve_checkpoint(checkpoint)
+    config = run_config(resolved)
+    headless_block = config.get("headless")
+    if not isinstance(headless_block, dict):
+        msg = "run config.json needs a headless section from training"
+        raise TypeError(msg)
+    params = HeadlessEnvParams.from_mapping(headless_block)
+    if course is not None:
+        params.course = course
+    if room is not None:
+        params.room = room
+    return params
+
+
+def _record_video_path(
+    checkpoint: Path | None,
+    course: str,
+    room: int,
+    seed: int,
+) -> Path:
+    if checkpoint is not None:
+        resolved = resolve_checkpoint(checkpoint)
+        run_name = resolved.parent.name if resolved.name == "latest" else resolved.name
+        return under_output(f"videos/{run_name}_{course}_r{room}_s{seed}.mp4")
+    return under_output(f"catalog/videos/{course}_s{seed}.mp4")
+
+
 def record(  # noqa: PLR0913
+    checkpoint: Path | None = None,
     *,
     game_dir: str | None = None,
     workdir: str | None = None,
-    course: str = "flat",
-    room: int = 1,
+    course: str | None = None,
+    room: int | None = None,
     steps: int = 64,
     seed: int = 0,
     agent: str = "random",
     video: bool = False,
 ) -> int:
+    if checkpoint is not None and agent != "random":
+        print("record with --checkpoint ignores --agent", flush=True)
     try:
         game = Path(game_dir) if game_dir else resolve_game_dir()
     except FileNotFoundError as error:
@@ -304,16 +348,22 @@ def record(  # noqa: PLR0913
     if not work:
         print("record needs --workdir (or NOITA_WORKDIR)")
         return 1
+    try:
+        params = _record_headless_params(checkpoint, course, room)
+    except (FileNotFoundError, TypeError, ValueError) as error:
+        print(error)
+        return 1
+    course_name = params.course if isinstance(params.course, str) else "skills"
     rollout = Path(work) / "rollout.jsonl"
-    video_path = under_output(f"catalog/videos/{course}_s{seed}.mp4") if video else None
+    video_path = _record_video_path(checkpoint, course_name, params.room, seed) if video else None
     record_rollout(
         game,
         Path(work),
-        course=course,
-        room=room,
+        params=params,
         steps=steps,
         seed=seed,
         agent_name=agent,
+        checkpoint=checkpoint,
         video=video_path,
     )
     print(f"Wrote rollout to {rollout}")

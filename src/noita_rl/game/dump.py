@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from noita_rl.agents import agent_class
+from noita_rl.agents import agent_class, load_agent
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.catalog.load import load_course
 from noita_rl.combat import combat_from_buttons, combat_to_wire, idle_combat_action
@@ -587,35 +587,47 @@ def record_rollout(  # noqa: PLR0913
     game_dir: Path,
     workdir: Path,
     *,
+    params: HeadlessEnvParams | None = None,
     course: str = "flat",
     room: int = 1,
     steps: int = 64,
     seed: int = 0,
     agent_name: str = "random",
+    checkpoint: Path | None = None,
     video: Path | None = None,
+    explore: bool | None = None,
 ) -> Path:
-    params = HeadlessEnvParams(course=course, room=room, action_repeat=4)
-    env = open_headless(game_dir, workdir, params)
+    if checkpoint is not None and agent_name != "random":
+        msg = "record_rollout takes checkpoint or agent_name, not both"
+        raise ValueError(msg)
+    headless = params or HeadlessEnvParams(course=course, room=room, action_repeat=4)
+    env = open_headless(game_dir, workdir, headless)
     out = Path(workdir) / "rollout.jsonl"
     rows: list[dict[str, object]] = []
     recorder: X11Recorder | None = None
     try:
-        if agent_name == "random":
+        if checkpoint is not None:
+            policy = load_agent(checkpoint, env.observation_space, env.action_space)
+            do_explore = False if explore is None else explore
+        elif agent_name == "random":
             policy = RandomAgent(env.observation_space, env.action_space, seed=seed)
+            do_explore = True if explore is None else explore
         else:
             policy = agent_class(agent_name)(env.observation_space, env.action_space, {}, seed)
+            do_explore = True if explore is None else explore
         obs, _info = env.reset(seed=seed)
         if video is not None:
             display, width, height = _headless_capture(env)
             recorder = X11Recorder(display, width, height, video)
             recorder.start()
         for _ in range(steps):
-            action = policy.act(obs, explore=True)
+            action = policy.act(obs, explore=do_explore)
             next_obs, reward, term, trunc, _info = env.step(action)
+            act_row = action.tolist() if isinstance(action, np.ndarray) else int(action)
             rows.append(
                 {
                     "obs": obs.tolist(),
-                    "action": int(action),
+                    "action": act_row,
                     "reward": float(reward),
                     "done": bool(term or trunc),
                 }
