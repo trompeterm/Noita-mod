@@ -291,6 +291,11 @@ def test_catalog() -> None:
     hold = Curriculum(failure_p=0.0)
     seeds = {hold.sample(random.Random(0)).seed for _ in range(200)}
     check("curriculum.heldout", seeds.isdisjoint(hold.evaluate_seeds()))
+    c0, c1 = Curriculum(failure_p=0.0), Curriculum(failure_p=0.0)
+    r0, r1 = random.Random(0), random.Random(1)
+    stream0 = [c0.sample(r0).seed for _ in range(8)]
+    stream1 = [c1.sample(r1).seed for _ in range(8)]
+    check("curriculum.worker_streams", stream0 != stream1, f"{stream0} vs {stream1}")
     fail = Curriculum(failure_p=1.0)
     snap_room = build_cave(skill=Skill.ENEMIES, difficulty=1, seed=3)
     snap_bp = encode(snap_room)

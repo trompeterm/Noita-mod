@@ -36,13 +36,14 @@ class CourseEnv(gym.Env):
         room: int = 1,
         action_repeat: int = 4,
         action_buttons: Sequence[Sequence[str]] = MOVEMENT_ACTIONS,
+        rng_seed: int = 0,
     ) -> None:
         super().__init__()
         if action_repeat < 1:
             raise ValueError("action_repeat must be at least one game frame")
         self.game = game
         self.curriculum = curriculum
-        self._rng = random.Random(0)
+        self._rng = random.Random(rng_seed)
         self.action_repeat = action_repeat
         self._progress = CourseProgress(room=room)
         self._assignment: Assignment | None = None

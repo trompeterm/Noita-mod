@@ -56,6 +56,7 @@ def open_headless(
         room=params.room,
         action_repeat=params.action_repeat,
         action_buttons=action_buttons,
+        rng_seed=index,
     )
 
 
