@@ -1,9 +1,8 @@
 """The hand-drawn movement course: valid rooms, and generated files that match the drawings."""
 import importlib.util
 
-from test_editor import ROOT, lua  # noqa: F401 (fixture)
-
 from noita_rl.envs import course_rooms
+from test_editor import ROOT, lua  # noqa: F401 (fixture)
 
 spec = importlib.util.spec_from_file_location("build_movement", ROOT / "courses/build_movement.py")
 build_movement = importlib.util.module_from_spec(spec)
