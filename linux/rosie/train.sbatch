@@ -13,6 +13,7 @@
 #SBATCH --mem=48G                      # ~1 GB per game + PPO
 #SBATCH --time=12:00:00
 #SBATCH --output=noita-rl-%j.out
+#SBATCH --signal=B:TERM@120            # stop 2-3 min before the time limit, to save first
 set -euo pipefail
 
 export NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
@@ -76,10 +77,20 @@ fi
 
 echo "run $RUNS/$RUN  code ${COMMIT:-unknown}"
 echo "node $(hostname)  cpus ${SLURM_CPUS_PER_TASK:-?}  envs $NUM_ENVS  gpus ${CUDA_VISIBLE_DEVICES:-none}  scratch $SCRATCH"
+# In the background, so this script can pass a stop signal on to training and wait while it
+# saves; if the script just died, Slurm would kill training with it.
 singularity exec --cleanenv "${NV[@]}" \
     --bind "$BINDS" --pwd /repo "$SIF" \
     env PYTHONPATH=/repo/src NOITA_GAME_DIR=/game NOITA_WORKDIR=/scratch/envs HOME=/scratch/home NOITA_GPU="$NOITA_GPU" \
     MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
     NOITA_USER="$WHO" NOITA_GIT="$COMMIT" NOITA_JOB="${SLURM_JOB_ID:-}" \
     python -m noita_rl.cli train --config "$CONFIG" --num-envs "$NUM_ENVS" \
-        ${STEPS:+--steps "$STEPS"} --output "$RUNS/$RUN" $EXTRA
+        ${STEPS:+--steps "$STEPS"} --output "$RUNS/$RUN" $EXTRA &
+TRAINING=$!
+trap 'kill -TERM $TRAINING 2>/dev/null || true' TERM INT
+while true; do  # a signal also ends `wait`, so wait again until training is really over
+    STATUS=0
+    wait $TRAINING || STATUS=$?
+    kill -0 $TRAINING 2>/dev/null || break
+done
+exit $STATUS

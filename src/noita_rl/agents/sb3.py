@@ -82,8 +82,10 @@ class SB3Agent(Agent):
             self.model.set_env(env)
         self.model.set_logger(configure(str(trainer.output / "sb3"), ["csv"]))
         callback = _trainer_callback(trainer, reset_between_rollouts=self.on_policy and trainer.realtime)
-        self.model.learn(steps, callback=callback, reset_num_timesteps=self.steps_done == 0)
-        self.steps_done = int(self.model.num_timesteps)
+        try:
+            self.model.learn(steps, callback=callback, reset_num_timesteps=self.steps_done == 0)
+        finally:  # an interrupted run is saved with its real step count too
+            self.steps_done = int(self.model.num_timesteps)
 
     def save_weights(self, directory: Path) -> None:
         self.model.save(Path(directory) / MODEL_FILE)

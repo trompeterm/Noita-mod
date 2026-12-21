@@ -125,3 +125,29 @@ def test_any_agent_on_the_toy_env_from_the_command_line(tmp_path):
     config = json.loads((tmp_path / "toy" / "config.json").read_text())
     assert config["agent"] == "reinforce" and config["env_params"] == {"layouts": ["flat"]}
     assert not FakeCourse.instances  # the game was never touched
+
+
+def test_a_stopped_ppo_run_saves_its_step_count_before_closing_the_env(tmp_path, monkeypatch):
+    from noita_rl.agents import make_agent
+    from noita_rl.training.trainer import Trainer
+
+    class Stopped(FakeCourse):
+        realtime = False
+        total = 0
+
+        def step(self, action):
+            self.total += 1
+            if self.total == 40:
+                raise KeyboardInterrupt  # what SIGTERM and Ctrl+C turn into
+            return super().step(action)
+
+        def close(self):
+            self.saved_before_close = (tmp_path / "run" / "latest").exists()
+            super().close()
+
+    env = Stopped()
+    agent = make_agent("ppo", env.observation_space, env.action_space, {"n_steps": 16, "batch_size": 16}, 0)
+    assert Trainer(agent, env, tmp_path / "run", steps=1000, quiet=True).run() == 130
+    assert env.closed and env.saved_before_close
+    saved = json.loads((tmp_path / "run" / "latest" / "agent.json").read_text(encoding="utf-8"))
+    assert saved["steps_done"] == agent.steps_done == 39
