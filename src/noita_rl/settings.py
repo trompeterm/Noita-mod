@@ -1,21 +1,111 @@
 from __future__ import annotations
 
+import tomllib
+from dataclasses import asdict, fields
 from pathlib import Path
+from typing import Any
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+import noita_rl.agents  # noqa: F401
+from noita_rl.agents.params import ReinforceParams
+from noita_rl.agents.registry import agent_class
+from noita_rl.env_params import HeadlessEnvParams
 
 NOITA_DIR = Path("C:/Program Files (x86)/Steam/steamapps/common/Noita")
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="NOITA_RL_", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="NOITA_RL_", extra="forbid")
 
     noita_exe: Path = NOITA_DIR / "noita.exe"
-    mod_source: Path = Field(default_factory=lambda: Path(__file__).resolve().parents[2] / "mod")
+    mod_source: Path = Field(
+        default_factory=lambda: Path(__file__).resolve().parents[2] / "game" / "mod"
+    )
     mod_install: Path = NOITA_DIR / "mods" / "noita_rl"
     window_title: str = "Noita"
-    action_repeat: int = 4
     launch_timeout_s: float = 90.0
     step_timeout_s: float = 5.0
     frame_wait_s: float = 0.05
+
+    agent: str = "reinforce"
+    steps: int = 50_000
+    seed: int = 0
+    checkpoint_every: int = 5_000
+    num_envs: int = 1
+    name: str = ""
+    headless: HeadlessEnvParams = Field(default_factory=HeadlessEnvParams)
+    reinforce: ReinforceParams = Field(default_factory=ReinforceParams)
+
+    _agent_mapping: dict[str, Any] = PrivateAttr(default_factory=dict)
+
+    def validate_train(self) -> None:
+        for key in ("steps", "checkpoint_every", "num_envs"):
+            value = getattr(self, key)
+            if not isinstance(value, int) or value < 1:
+                raise ValueError(f"{key} must be a positive integer")
+
+    def agent_params(self) -> dict[str, Any]:
+        cls = agent_class(self.agent)
+        if cls.Params is None:
+            if self._agent_mapping:
+                raise ValueError(f"Agent {self.agent!r} accepts no parameters")
+            return {}
+        return cls.Params.from_mapping(self._agent_mapping).to_dict()
+
+    def apply_agent_overrides(self, **overrides: Any) -> None:
+        cls = agent_class(self.agent)
+        if cls.Params is None:
+            return
+        params = cls.Params.from_mapping(self._agent_mapping)
+        known = {f.name for f in fields(cls.Params)}
+        for key, value in overrides.items():
+            if value is not None and key in known:
+                setattr(params, key, value)
+        self._agent_mapping = params.to_dict()
+        if self.agent == "reinforce":
+            self.reinforce = ReinforceParams.from_mapping(self._agent_mapping)
+
+    def to_record(
+        self, *, agent_config: dict[str, Any], resumed_from: str | None = None
+    ) -> dict[str, Any]:
+        data = self.model_dump(mode="json")
+        data["headless"] = asdict(self.headless)
+        data["reinforce"] = asdict(self.reinforce)
+        data["agent_params"] = agent_config
+        data["resumed_from"] = resumed_from
+        if self.agent != "reinforce":
+            data[self.agent] = agent_config
+        return data
+
+    @classmethod
+    def from_toml(cls, path: Path) -> Settings:
+        with Path(path).open("rb") as file:
+            return cls.from_mapping(tomllib.load(file))
+
+    @classmethod
+    def from_mapping(cls, data: dict[str, Any]) -> Settings:
+        agent_name = str(data.get("agent") or "reinforce")
+        known = set(cls.model_fields) - {"headless", "reinforce"}
+        headless_block = data.get("headless")
+        if not isinstance(headless_block, dict):
+            raise ValueError("config needs a [headless] table")
+        headless = HeadlessEnvParams.from_mapping(headless_block)
+        agent_block = data.get(agent_name)
+        if not isinstance(agent_block, dict):
+            agent_block = {}
+        reinforce = (
+            ReinforceParams.from_mapping(agent_block)
+            if agent_name == "reinforce"
+            else ReinforceParams.from_mapping(data.get("reinforce") or {})
+        )
+        settings = cls(
+            **{k: v for k, v in data.items() if k in known},
+            headless=headless,
+            reinforce=reinforce,
+        )
+        settings._agent_mapping = dict(agent_block)
+        settings.validate_train()
+        settings.agent_params()
+        return settings

@@ -1,0 +1,168 @@
+import os
+import signal
+from datetime import datetime
+from pathlib import Path
+
+from noita_rl.agents import agent_class, load_agent
+from noita_rl.cli.paths import RUNS_DIR, under_output
+from noita_rl.game.session import open_headless, open_headless_vec, resolve_headless_paths
+from noita_rl.settings import Settings
+from noita_rl.training.trainer import Trainer
+
+
+def _positive(name: str, value: int | None) -> None:
+    if value is not None and value < 1:
+        raise ValueError(f"{name} must be positive")
+
+
+def build_settings(
+    *,
+    config: Path | None = None,
+    agent: str | None = None,
+    steps: int | None = None,
+    seed: int | None = None,
+    checkpoint_every: int | None = None,
+    num_envs: int | None = None,
+    course: str | None = None,
+    action_repeat: int | None = None,
+    render_threads: int | None = None,
+    learning_rate: float | None = None,
+    gamma: float | None = None,
+    hidden: int | None = None,
+    resume: Path | None = None,
+) -> Settings:
+    settings = Settings.from_toml(config) if config else Settings()
+    if agent is not None:
+        settings.agent = agent
+    if steps is not None:
+        settings.steps = steps
+    if seed is not None:
+        settings.seed = seed
+    if checkpoint_every is not None:
+        settings.checkpoint_every = checkpoint_every
+    if num_envs is not None:
+        settings.num_envs = num_envs
+    if course is not None:
+        settings.headless.course = course
+    if action_repeat is not None:
+        settings.headless.action_repeat = action_repeat
+    if render_threads is not None:
+        settings.headless.render_threads = render_threads
+    settings.apply_agent_overrides(
+        learning_rate=learning_rate,
+        gamma=gamma,
+        hidden=hidden,
+    )
+    for name, value in (
+        ("steps", steps or settings.steps),
+        ("checkpoint_every", checkpoint_every or settings.checkpoint_every),
+        ("num_envs", num_envs or settings.num_envs),
+        ("action_repeat", action_repeat or settings.headless.action_repeat),
+        ("render_threads", render_threads or settings.headless.render_threads),
+    ):
+        _positive(name, value)
+    if hidden is not None:
+        _positive("hidden", hidden)
+    settings.validate_train()
+    if resume is None:
+        agent_class(settings.agent).resolve_config(settings.agent_params())
+    return settings
+
+
+def train(
+    *,
+    config: Path | None = None,
+    agent: str | None = None,
+    steps: int | None = None,
+    seed: int | None = None,
+    checkpoint_every: int | None = None,
+    num_envs: int | None = None,
+    course: str | None = None,
+    action_repeat: int | None = None,
+    render_threads: int | None = None,
+    learning_rate: float | None = None,
+    gamma: float | None = None,
+    hidden: int | None = None,
+    output: Path | None = None,
+    resume: Path | None = None,
+    quiet: bool = False,
+) -> int:
+    settings = build_settings(
+        config=config,
+        agent=agent,
+        steps=steps,
+        seed=seed,
+        checkpoint_every=checkpoint_every,
+        num_envs=num_envs,
+        course=course,
+        action_repeat=action_repeat,
+        render_threads=render_threads,
+        learning_rate=learning_rate,
+        gamma=gamma,
+        hidden=hidden,
+        resume=resume,
+    )
+    suffix = settings.name or "headless"
+    out_dir = (
+        RUNS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{settings.agent}-{suffix}"
+        if output is None
+        else under_output(output)
+    )
+    out_dir.mkdir(parents=True, exist_ok=False)
+    game_dir, workdir = resolve_headless_paths(
+        os.environ.get("NOITA_GAME_DIR"),
+        os.environ.get("NOITA_WORKDIR"),
+    )
+    if settings.num_envs > 1:
+        gym_env = open_headless_vec(game_dir, workdir, settings.headless, settings.num_envs)
+    else:
+        gym_env = open_headless(game_dir, workdir, settings.headless)
+    try:
+        if resume:
+            policy = load_agent(resume, gym_env.observation_space, gym_env.action_space)
+            if policy.name != settings.agent:
+                print(
+                    f"Resuming a {policy.name} agent (the checkpoint decides the algorithm).",
+                    flush=True,
+                )
+        else:
+            policy = agent_class(settings.agent)(
+                gym_env.observation_space,
+                gym_env.action_space,
+                settings.agent_params(),
+                settings.seed,
+            )
+    except BaseException:
+        gym_env.close()
+        raise
+
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    run_tags = {"run_name": settings.name} if settings.name else None
+    trainer = Trainer(
+        policy,
+        gym_env,
+        out_dir,
+        steps=settings.steps,
+        checkpoint_every=settings.checkpoint_every,
+        quiet=quiet,
+        run_tags=run_tags,
+    )
+    record = settings.to_record(
+        agent_config=policy.config, resumed_from=str(resume) if resume else None
+    )
+    if settings.num_envs > 1:
+        buttons = gym_env.get_attr("action_buttons")[0]
+    else:
+        buttons = getattr(gym_env.unwrapped, "action_buttons", ())
+    record["actions"] = [sorted(b) for b in buttons]
+    trainer.logger.write_config(record)
+    envs = f"{settings.num_envs} parallel headless games" if settings.num_envs > 1 else "headless"
+    print(
+        f"Training {policy.name} on {envs} for {settings.steps} steps; output: {out_dir.resolve()}",
+        flush=True,
+    )
+    print("Ctrl+C saves the agent and closes envs.", flush=True)
+    return trainer.run()

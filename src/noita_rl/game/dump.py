@@ -1,0 +1,588 @@
+import json
+from dataclasses import dataclass
+from enum import IntEnum
+from pathlib import Path
+
+import numpy as np
+
+from noita_rl.agents import agent_class
+from noita_rl.agents.random_agent import RandomAgent
+from noita_rl.catalog.load import load_course
+from noita_rl.env import MOVEMENT_ACTIONS, CourseEnv
+from noita_rl.env_params import HeadlessEnvParams
+from noita_rl.game.session import open_headless
+from noita_rl.spaces import (
+    BUTTONS,
+    LEGAL_BUTTON_SWEEPS,
+    PACKET_BYTES,
+    RAYS,
+    SENSOR_VECTOR_SIZE,
+    AgentPacket,
+    HeldKind,
+    Material,
+    Objective,
+    Stain,
+    packet_legend,
+    sensor_vector,
+)
+
+RIGHT_ACTION = 1
+PROBE_IDLE = 0
+PROBE_LEFT = 1
+PROBE_RIGHT = 2
+PROBE_SHORT_STEPS = 30
+PROBE_LONG_STEPS = 90
+PROBE_LEFT_CAP = 200
+PROBE_RIGHT_CAP = 400
+
+
+def _json_default(value: object) -> object:
+    if isinstance(value, IntEnum):
+        return value.name
+    if isinstance(value, frozenset):
+        return sorted(value)
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    raise TypeError(f"Not JSON serializable: {type(value)}")
+
+
+def packet_record(packet: AgentPacket, *, sensor: bool = True) -> dict[str, object]:
+    row: dict[str, object] = {
+        "frame": packet.frame,
+        "episode": packet.episode,
+        "room_index": packet.room_index,
+        "objective": packet.objective.name,
+        "terminal": packet.terminal,
+        "reason": packet.reason.name,
+        "steps": packet.steps,
+        "max_steps": packet.max_steps,
+        "reward": packet.reward,
+        "episode_return": packet.episode_return,
+        "x": packet.x,
+        "y": packet.y,
+        "vx": packet.vx,
+        "vy": packet.vy,
+        "hp": packet.hp,
+        "max_hp": packet.max_hp,
+        "on_ground": packet.on_ground,
+        "has_goal": packet.has_goal,
+        "in_goal": packet.in_goal,
+        "goal_dx": packet.goal_dx,
+        "goal_dy": packet.goal_dy,
+        "goal_dist": packet.goal_dist,
+        "enemies_alive": packet.enemies_alive,
+        "gold_left": packet.gold_left,
+        "held_slot": packet.held_slot,
+        "held_kind": packet.held_kind.name,
+        "stains": packet.stains,
+        "materials": list(packet.materials),
+        "buttons": sorted(packet.buttons),
+        "aim_x": packet.aim_x,
+        "aim_y": packet.aim_y,
+        "rays": packet.rays,
+        "liquid_rays": packet.liquid_rays,
+    }
+    if sensor:
+        vec = sensor_vector(packet)
+        row["sensor_len"] = int(vec.shape[0])
+        row["sensor"] = vec
+    return row
+
+
+@dataclass(slots=True)
+class DumpRow:
+    kind: str
+    checks: list[str]
+    obs_shape: tuple[int, ...]
+    packet: AgentPacket
+    action: int | None = None
+    reward: float | None = None
+    terminated: bool | None = None
+    truncated: bool | None = None
+
+    def to_json(self) -> dict[str, object]:
+        row: dict[str, object] = {
+            "kind": self.kind,
+            "checks": self.checks,
+            "obs_shape": list(self.obs_shape),
+            **packet_record(self.packet),
+        }
+        if self.action is not None:
+            row["action"] = self.action
+            if self.action < len(BUTTONS):
+                row["button"] = BUTTONS[self.action].value
+        if self.reward is not None:
+            row["reward"] = self.reward
+        if self.terminated is not None:
+            row["terminated"] = self.terminated
+        if self.truncated is not None:
+            row["truncated"] = self.truncated
+        return row
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeTrace:
+    name: str
+    reason: str
+    episode_return: float
+    length: int
+    game_seconds: float
+    x: float
+    y: float
+    hp: float
+    gold: int
+    stains: int
+    enemies_alive: int
+    gold_left: int
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "kind": "probe",
+            "name": self.name,
+            "reason": self.reason,
+            "episode_return": self.episode_return,
+            "length": self.length,
+            "game_seconds": self.game_seconds,
+            "x": self.x,
+            "y": self.y,
+            "hp": self.hp,
+            "gold": self.gold,
+            "stains": self.stains,
+            "enemies_alive": self.enemies_alive,
+            "gold_left": self.gold_left,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeFinding:
+    name: str
+    held: bool
+    detail: str
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "kind": "probe_finding",
+            "name": self.name,
+            "held": self.held,
+            "detail": self.detail,
+        }
+
+
+@dataclass(slots=True)
+class DumpResult:
+    records: list[DumpRow]
+    course: str
+    room: int
+    probes: list[ProbeTrace] | None = None
+    probe_findings: list[ProbeFinding] | None = None
+    probe_checks: list[str] | None = None
+
+    def checks_failed(self) -> int:
+        return sum(len(row.checks) for row in self.records)
+
+    def action_echo_ok(self) -> float:
+        echo_rows = [r for r in self.records if r.kind == "step" and r.action is not None]
+        if len(echo_rows) < len(LEGAL_BUTTON_SWEEPS):
+            return 0.0
+        sweep = echo_rows[: len(LEGAL_BUTTON_SWEEPS)]
+        failed = sum(1 for row in sweep if row.checks)
+        return 1.0 if failed == 0 else 0.0
+
+    def right_dx(self) -> float:
+        motion = [r for r in self.records if r.kind == "motion"]
+        if not motion:
+            return 0.0
+        return float(motion[-1].packet.x - motion[0].packet.x)
+
+
+def write_dump(path: Path, result: DumpResult) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = [packet_legend(), *[row.to_json() for row in result.records]]
+    if result.probes:
+        payload.extend(trace.to_json() for trace in result.probes)
+    if result.probe_findings:
+        payload.extend(finding.to_json() for finding in result.probe_findings)
+    if result.probe_checks:
+        payload.append({"kind": "probe_checks", "checks": result.probe_checks})
+    with path.open("w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2, default=_json_default)
+
+
+def _room_name(course: str) -> str:
+    blueprint = load_course(course)[0]
+    return blueprint.split(":")[-1]
+
+
+def flat_room_checks(packet: AgentPacket) -> list[str]:
+    errors: list[str] = []
+    if packet.objective != Objective.REACH_GOAL:
+        errors.append(f"objective {packet.objective.name}, expected REACH_GOAL")
+    if packet.enemies_alive != 0:
+        errors.append(f"enemies_alive={packet.enemies_alive}, expected 0")
+    if packet.gold_left != 0:
+        errors.append(f"gold_left={packet.gold_left}, expected 0")
+    if not packet.has_goal:
+        errors.append("has_goal false")
+    if packet.goal_dx <= 0:
+        errors.append(f"goal_dx={packet.goal_dx:.1f}, expected positive (goal is right of spawn)")
+    if len(packet.rays) != RAYS:
+        errors.append(f"ray count {len(packet.rays)}, expected {RAYS}")
+    return errors
+
+
+def room_reset_checks(course: str, packet: AgentPacket) -> list[str]:
+    name = _room_name(course)
+    if name == "flat":
+        return flat_room_checks(packet)
+    if name == "lava":
+        if Material.LAVA not in packet.materials:
+            return ["material patch missing lava"]
+        return []
+    if name == "water":
+        if Material.WATER not in packet.materials:
+            return ["material patch missing water"]
+        return []
+    if name == "enemies":
+        if packet.objective != Objective.KILL_ALL:
+            return [f"objective {packet.objective.name}, expected KILL_ALL"]
+        if packet.enemies_alive < 1:
+            return [f"enemies_alive={packet.enemies_alive}, expected at least 1"]
+        return []
+    return []
+
+
+def space_checks(env: CourseEnv, obs: np.ndarray) -> list[str]:
+    errors: list[str] = []
+    shape = tuple(int(s) for s in obs.shape)
+    if shape != (SENSOR_VECTOR_SIZE,):
+        errors.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
+    return errors
+
+
+def button_echo_checks(action: int, env: CourseEnv, packet: AgentPacket) -> list[str]:
+    expected = env.action_buttons[action]
+    if packet.buttons != expected:
+        got = sorted(packet.buttons)
+        want = sorted(expected)
+        return [f"action {action} buttons {got}, expected {want}"]
+    return []
+
+
+def slot_switch_checks(packet: AgentPacket) -> list[str]:
+    errors: list[str] = []
+    if packet.held_slot not in (1, 2):
+        errors.append(f"held_slot {packet.held_slot}, expected 1 or 2 after wand select")
+    if packet.held_kind != HeldKind.WAND:
+        errors.append(f"held_kind {packet.held_kind.name}, expected WAND")
+    return errors
+
+
+def _run_dump(env: CourseEnv, *, course: str, room: int) -> DumpResult:
+    records: list[DumpRow] = []
+    obs, info = env.reset()
+    packet = info["telemetry"]
+    reset_checks = space_checks(env, obs) + room_reset_checks(course, packet)
+    records.append(
+        DumpRow(
+            kind="reset",
+            checks=reset_checks,
+            obs_shape=tuple(int(s) for s in obs.shape),
+            packet=packet,
+        )
+    )
+
+    action_n = env.action_space.n
+    for action in range(action_n):
+        obs, reward, term, trunc, info = env.step(action)
+        packet = info["telemetry"]
+        step_checks = button_echo_checks(action, env, packet)
+        shape = tuple(int(s) for s in obs.shape)
+        if shape != (SENSOR_VECTOR_SIZE,):
+            step_checks.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
+        button = BUTTONS[action].value if action < len(BUTTONS) else ""
+        if button == "slot_2":
+            step_checks.extend(slot_switch_checks(packet))
+        records.append(
+            DumpRow(
+                kind="step",
+                checks=step_checks,
+                obs_shape=shape,
+                packet=packet,
+                action=action,
+                reward=float(reward),
+                terminated=bool(term),
+                truncated=bool(trunc),
+            )
+        )
+        if term or trunc:
+            break
+
+    if not any(r.terminated or r.truncated for r in records if r.kind == "step"):
+        x_before = records[-1].packet.x
+        for _ in range(3):
+            obs, reward, term, trunc, info = env.step(RIGHT_ACTION)
+            packet = info["telemetry"]
+            motion_checks: list[str] = []
+            shape = tuple(int(s) for s in obs.shape)
+            if shape != (SENSOR_VECTOR_SIZE,):
+                motion_checks.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
+            records.append(
+                DumpRow(
+                    kind="motion",
+                    checks=motion_checks,
+                    obs_shape=shape,
+                    packet=packet,
+                    action=RIGHT_ACTION,
+                    reward=float(reward),
+                    terminated=bool(term),
+                    truncated=bool(trunc),
+                )
+            )
+            if term or trunc:
+                break
+        x_after = records[-1].packet.x
+        if x_after <= x_before:
+            records[-1].checks.append(
+                f"x {x_after:.2f} did not increase from {x_before:.2f} after right steps"
+            )
+
+    return DumpResult(records=records, course=course, room=room)
+
+
+def _run_probe_trace(env: CourseEnv, name: str, action: int, cap: int) -> ProbeTrace:
+    _obs, info = env.reset()
+    episode_return = 0.0
+    length = 0
+    for _ in range(cap):
+        _obs, reward, terminated, truncated, info = env.step(action)
+        episode_return += float(reward)
+        length += 1
+        if terminated or truncated:
+            break
+    packet = info["telemetry"]
+    return ProbeTrace(
+        name=name,
+        reason=str(info.get("reason") or packet.reason.name.lower()),
+        episode_return=episode_return,
+        length=length,
+        game_seconds=packet.steps / 60,
+        x=packet.x,
+        y=packet.y,
+        hp=packet.hp,
+        gold=packet.gold,
+        stains=packet.stains,
+        enemies_alive=packet.enemies_alive,
+        gold_left=packet.gold_left,
+    )
+
+
+def probe_findings(traces: dict[str, ProbeTrace], *, course: str = "flat") -> list[ProbeFinding]:
+    idle_short = traces["idle_short"]
+    idle_long = traces["idle_long"]
+    left = traces["left"]
+    right = traces["right"]
+    right_short = traces["right_short"]
+    findings = [
+        ProbeFinding(
+            "living_cost",
+            idle_long.episode_return < idle_short.episode_return,
+            (
+                f"idle_long {idle_long.episode_return:+.3f} vs "
+                f"idle_short {idle_short.episode_return:+.3f}"
+            ),
+        ),
+        ProbeFinding(
+            "fail_fast",
+            left.reason == "left_room" and left.episode_return > idle_long.episode_return,
+            (
+                f"left {left.reason} {left.episode_return:+.3f} vs "
+                f"idle_long {idle_long.episode_return:+.3f}"
+            ),
+        ),
+        ProbeFinding(
+            "success_ranks",
+            right.reason == "success" and right.episode_return > left.episode_return,
+            (
+                f"right {right.reason} {right.episode_return:+.3f} vs "
+                f"left {left.reason} {left.episode_return:+.3f}"
+            ),
+        ),
+        ProbeFinding(
+            "goal_shaping",
+            right_short.episode_return > idle_short.episode_return,
+            (
+                f"right_short {right_short.episode_return:+.3f} vs "
+                f"idle_short {idle_short.episode_return:+.3f}"
+            ),
+        ),
+    ]
+    name = course.split(",", maxsplit=1)[0]
+    if name == "lava":
+        findings.append(
+            ProbeFinding(
+                "lava_hurts",
+                right_short.hp < idle_short.hp - 0.01
+                or right.reason == "died"
+                or right_short.episode_return < idle_short.episode_return - 0.05,
+                (
+                    f"right_short hp {right_short.hp:.2f} ret {right_short.episode_return:+.3f} vs "
+                    f"idle hp {idle_short.hp:.2f} ret {idle_short.episode_return:+.3f}"
+                ),
+            )
+        )
+    elif name == "water":
+        findings.append(
+            ProbeFinding(
+                "water_stains",
+                bool(right_short.stains & Stain.WET) or bool(right.stains & Stain.WET),
+                f"right_short stains {right_short.stains} right stains {right.stains}",
+            )
+        )
+    elif name == "gold":
+        findings.append(
+            ProbeFinding(
+                "gold_pays",
+                right.gold > idle_short.gold or right.episode_return > idle_short.episode_return,
+                (
+                    f"right gold {right.gold} ret {right.episode_return:+.3f} vs "
+                    f"idle gold {idle_short.gold} ret {idle_short.episode_return:+.3f}"
+                ),
+            )
+        )
+    elif name == "enemies":
+        findings.append(
+            ProbeFinding(
+                "combat_hurts",
+                left.reason == "died"
+                or right.reason == "died"
+                or min(left.hp, right.hp, idle_long.hp) < idle_short.hp - 0.01,
+                f"left {left.reason} hp {left.hp:.2f} right {right.reason} hp {right.hp:.2f}",
+            )
+        )
+    return findings
+
+
+def probe_run_checks(traces: dict[str, ProbeTrace]) -> list[str]:
+    errors: list[str] = []
+    left = traces["left"]
+    right = traces["right"]
+    if left.reason != "left_room":
+        errors.append(f"left reason {left.reason}, expected left_room")
+    if right.reason != "success":
+        errors.append(f"right reason {right.reason}, expected success")
+    return errors
+
+
+def run_reward_probes(
+    env: CourseEnv,
+    *,
+    course: str = "flat",
+) -> tuple[list[ProbeTrace], list[ProbeFinding], list[str]]:
+    traces = {
+        "idle_short": _run_probe_trace(env, "idle_short", PROBE_IDLE, PROBE_SHORT_STEPS),
+        "idle_long": _run_probe_trace(env, "idle_long", PROBE_IDLE, PROBE_LONG_STEPS),
+        "right_short": _run_probe_trace(env, "right_short", PROBE_RIGHT, PROBE_SHORT_STEPS),
+        "left": _run_probe_trace(env, "left", PROBE_LEFT, PROBE_LEFT_CAP),
+        "right": _run_probe_trace(env, "right", PROBE_RIGHT, PROBE_RIGHT_CAP),
+    }
+    return list(traces.values()), probe_findings(traces, course=course), probe_run_checks(traces)
+
+
+def run_headless_dump(
+    game_dir: Path,
+    workdir: Path,
+    *,
+    course: str = "flat",
+    room: int = 1,
+    action_buttons=LEGAL_BUTTON_SWEEPS,
+    probes: bool = False,
+) -> DumpResult:
+    params = HeadlessEnvParams(course=course, room=room, action_repeat=4, gpu="auto")
+    buttons = MOVEMENT_ACTIONS if probes else action_buttons
+    env = open_headless(
+        game_dir,
+        workdir,
+        params,
+        action_buttons=buttons,
+    )
+    try:
+        if probes:
+            obs, info = env.reset()
+            packet = info["telemetry"]
+            result = DumpResult(
+                records=[
+                    DumpRow(
+                        kind="reset",
+                        checks=space_checks(env, obs) + room_reset_checks(course, packet),
+                        obs_shape=tuple(int(s) for s in obs.shape),
+                        packet=packet,
+                    )
+                ],
+                course=course,
+                room=room,
+            )
+            traces, findings, checks = run_reward_probes(env, course=course)
+            result.probes = traces
+            result.probe_findings = findings
+            result.probe_checks = checks
+            return result
+        return _run_dump(env, course=course, room=room)
+    finally:
+        env.close()
+
+
+def dump_metrics(result: DumpResult) -> dict[str, float]:
+    metrics = {
+        "spaces/obs_dim": float(SENSOR_VECTOR_SIZE),
+        "spaces/action_n": float(len(LEGAL_BUTTON_SWEEPS)),
+        "spaces/packet_bytes": float(PACKET_BYTES),
+        "dump/checks_failed": float(result.checks_failed()),
+        "action/echo_ok": result.action_echo_ok(),
+        "action/right_dx": result.right_dx(),
+    }
+    if result.probe_checks is not None:
+        metrics["dump/probe_checks_failed"] = float(len(result.probe_checks))
+    if result.probe_findings:
+        for finding in result.probe_findings:
+            metrics[f"probe/{finding.name}"] = 1.0 if finding.held else 0.0
+    return metrics
+
+
+def record_rollout(
+    game_dir: Path,
+    workdir: Path,
+    *,
+    course: str = "flat",
+    room: int = 1,
+    steps: int = 64,
+    seed: int = 0,
+    agent_name: str = "random",
+) -> Path:
+    params = HeadlessEnvParams(course=course, room=room, action_repeat=4)
+    env = open_headless(game_dir, workdir, params, action_buttons=MOVEMENT_ACTIONS)
+    out = Path(workdir) / "rollout.jsonl"
+    rows: list[dict[str, object]] = []
+    try:
+        if agent_name == "random":
+            policy = RandomAgent(env.observation_space, env.action_space, seed=seed)
+        else:
+            policy = agent_class(agent_name)(env.observation_space, env.action_space, {}, seed)
+        obs, _info = env.reset(seed=seed)
+        for _ in range(steps):
+            action = policy.act(obs, explore=True)
+            next_obs, reward, term, trunc, _info = env.step(action)
+            rows.append(
+                {
+                    "obs": obs.tolist(),
+                    "action": int(action),
+                    "reward": float(reward),
+                    "done": bool(term or trunc),
+                }
+            )
+            obs = next_obs
+            if term or trunc:
+                obs, _info = env.reset()
+        out.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+        return out
+    finally:
+        env.close()

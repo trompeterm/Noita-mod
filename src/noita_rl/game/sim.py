@@ -1,0 +1,84 @@
+from dataclasses import replace
+from pathlib import Path
+
+from noita_rl.catalog.curriculum import Assignment
+from noita_rl.game.fixture import build_packet_bytes
+from noita_rl.spaces import BUTTONS, AgentPacket, Reason, parse_packet
+
+
+class SimGame:
+    def __init__(self, workdir: Path) -> None:
+        self._workdir = workdir
+        self._episode = 1
+        self._frame = 0
+        self._room = 1
+        self._x = 24.0
+        self._steps = 0
+        self._episode_return = 0.0
+        self._new_episode_after_terminal = False
+
+    @property
+    def workdir(self) -> str:
+        return str(self._workdir)
+
+    def _packet(self) -> AgentPacket:
+        packet = parse_packet(build_packet_bytes())
+        return replace(
+            packet,
+            frame=self._frame,
+            episode=self._episode,
+            room_index=self._room,
+            room_count=1,
+            steps=self._steps,
+            x=self._x,
+            episode_return=self._episode_return,
+            terminal=False,
+            reason=Reason.NONE,
+            buttons=frozenset(),
+        )
+
+    def reset(self, assignment: Assignment | None = None, *, room: int = 1) -> AgentPacket:
+        if self._new_episode_after_terminal:
+            self._episode += 1
+            self._new_episode_after_terminal = False
+        self._frame += 1
+        self._room = room
+        self._x = 24.0
+        self._steps = 0
+        self._episode_return = 0.0
+        return self._packet()
+
+    def step(self, mask: int, repeat: int) -> AgentPacket:
+        buttons = frozenset(name for bit, name in enumerate(BUTTONS) if mask >> bit & 1)
+        self._frame += repeat
+        self._steps += repeat
+        if "right" in buttons:
+            self._x += 0.5 * repeat
+        if "left" in buttons:
+            self._x -= 0.5 * repeat
+        reward_delta = 0.01 * repeat
+        self._episode_return += reward_delta
+        terminal = False
+        reason = Reason.NONE
+        in_goal = False
+        if self._x >= 148.0:
+            terminal = True
+            reason = Reason.SUCCESS
+            in_goal = True
+            self._episode_return += 5.0
+            self._new_episode_after_terminal = True
+        return replace(
+            self._packet(),
+            buttons=buttons,
+            reward=reward_delta,
+            episode_return=self._episode_return,
+            terminal=terminal,
+            reason=reason,
+            in_goal=in_goal,
+        )
+
+    def reconnect(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass

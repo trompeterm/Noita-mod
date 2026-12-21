@@ -7,25 +7,23 @@ requires-python = ">=3.12"
 dependencies = [
     "gymnasium>=1.0",
     "numpy>=1.26",
-    "pillow>=10",
     "pydantic>=2.14",
     "pydantic-settings>=2.16",
-    "pywin32>=306; sys_platform == 'win32'",
-    "mss>=9.0; sys_platform == 'win32'",
+    "cyclopts>=5.8.1",
 ]
 
 [project.scripts]
 noita-rl = "noita_rl.cli:main"
 
 [project.optional-dependencies]
-training = ["stable-baselines3>=2.7,<3"]
+training = ["torch>=2.2"]
+tracking = ["mlflow>=2.14"]
 
 [dependency-groups]
-dev = [
-    "lupa>=2.8",
-    "pytest>=8",
-    "ruff>=0.8",
-]
+dev = ["ruff>=0.8", "pytest>=8.0", "pillow>=10.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [build-system]
 requires = ["hatchling"]
@@ -37,15 +35,25 @@ packages = ["src/noita_rl"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
-ignore = ["E501"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-markers = [
-    "game: requires a local Noita install and launches the game",
+select = [
+    "E", "W", "F", "I", "UP", "B", "SIM", "C4", "PIE", "PLC", "RUF", "TCH", "TID",
 ]
-addopts = "-m 'not game'"
+ignore = [
+    "E501",
+    "SIM108",
+    "B008",
+    "TC001",
+    "TC002",
+    "TC003",
+    "SIM105",
+    "SIM115",
+    "B027",
+]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+
