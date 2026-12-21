@@ -38,8 +38,8 @@ Slurm job (one node)
 ## The team folder
 
 `/data/ai_club/noita-rl` holds what we share. Everyone on Rosie can
-read it and add runs, but not change the container or anyone else's runs. A checkpoint can run
-code when it's loaded, so only load ones from people you know.
+read and change everything in it, so be careful with `rm`. A checkpoint can run code when it's
+loaded, so only load ones from people you know.
 
 ```
 /data/ai_club/noita-rl/
