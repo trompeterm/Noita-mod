@@ -184,6 +184,63 @@ function M.goal_distance(room, ox, oy, x, y)
     return math.sqrt(dx * dx + dy * dy)
 end
 
+-- How far every open cell is from the goal zone when walking or flying around obstacles:
+-- index -> pixels, nil where there is no way through. Solid cells and lava block the way,
+-- water doesn't. Steps go to the 8 neighbours but never cut a blocked corner.
+function M.goal_paths(room)
+    local paths, queue = {}, {}
+    if not room.goal then return paths end
+    local function open(x, y)
+        local material = x >= 0 and y >= 0 and x < M.width and y < M.height
+            and M.materials[room.tiles[y * M.width + x + 1]]
+        return material == "air" or material == "water"
+    end
+    for index = 1, M.width * M.height do
+        if M.in_goal(room, index) and open(M.cell_xy(index)) then
+            paths[index] = 0
+            table.insert(queue, index)
+        end
+    end
+    local head = 1
+    while queue[head] do -- relax until nothing gets shorter
+        local index = queue[head]
+        head = head + 1
+        local x, y = M.cell_xy(index)
+        for dy = -1, 1 do
+            for dx = -1, 1 do
+                if (dx ~= 0 or dy ~= 0) and open(x + dx, y + dy) and open(x + dx, y) and open(x, y + dy) then
+                    local neighbour = index + dy * M.width + dx
+                    local distance = paths[index] + M.cell * math.sqrt(dx * dx + dy * dy)
+                    if not paths[neighbour] or distance < paths[neighbour] - 0.001 then
+                        paths[neighbour] = distance
+                        table.insert(queue, neighbour)
+                    end
+                end
+            end
+        end
+    end
+    return paths
+end
+
+-- Distance to the goal zone along those paths from world (x, y): via the best cell around
+-- the player, zero in the goal. nil where no path is near (inside a wall or deep in lava).
+function M.path_distance(room, paths, ox, oy, x, y)
+    if M.in_goal_world(room, ox, oy, x, y) then return 0 end
+    local cx, cy = math.floor((x - ox) / M.cell), math.floor((y - oy) / M.cell)
+    local best
+    for ny = cy - 1, cy + 1 do
+        for nx = cx - 1, cx + 1 do
+            local index = ny * M.width + nx + 1
+            if nx >= 0 and nx < M.width and paths[index] then
+                local px, py = M.position(index)
+                local distance = paths[index] + math.sqrt((ox + px - x) ^ 2 + (oy + py - y) ^ 2)
+                best = math.min(best or distance, distance)
+            end
+        end
+    end
+    return best
+end
+
 -- Agent-only progress shaping, in reward per pixel, for reach-goal rooms.
 M.goal_progress_scale = 0.01
 

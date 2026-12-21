@@ -366,11 +366,12 @@ always more than a timeout (1.8). Gold and kills add nothing for this objective.
 reward is the change in cumulative room return between observations: four ordinary
 frames give approximately -0.004 before progress shaping. In RL agent mode, reach-goal
 rooms also add `0.01 * (previous_distance - current_distance)` each frame, using
-straight-line distance to the nearest point of the goal rectangle (zero inside).
+the distance to the goal zone along the way around walls and lava (zero inside;
+`EditorModel.goal_paths`). A room whose goal is walled off uses the straight line.
 Moving 10 pixels closer earns +0.1; moving 10 pixels away costs -0.1. Standing still
 earns no progress reward, and a round trip cancels its progress rewards before PPO
-discounting. This is a local distance hint, not pathfinding around obstacles, and
-does not guarantee the same optimal policy as the original rewards.
+discounting. A detour therefore earns progress, where a straight-line distance would
+charge for it. The path only feeds the reward: the agent's inputs never include it.
 The distance baseline resets on each room attempt, so respawns and room teleports
 earn no progress bonus. `EditorModel.goal_progress_scale` in `model.lua` controls
 the strength (0 disables it). Existing checkpoints remain compatible, but returns

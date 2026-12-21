@@ -208,7 +208,7 @@ local function start_room()
         end
     end
     local x, y = EntityGetTransform(E.player)
-    run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
+    run.last_goal_distance = nil -- the first frame sets it
     -- Keep controls disabled until the GUI mouse click has been released.
     controls(false)
     heal(60)
@@ -598,6 +598,19 @@ local function combat_reward(run, rewards, reason)
     return reward
 end
 
+-- How far the player still has to go, for the progress reward. Follows the way around
+-- obstacles, or a straight line in a room where the goal is walled off.
+local function distance_left(run, room, ox, oy, x, y)
+    run.paths = run.paths or {}
+    local paths = run.paths[run.index]
+    if not paths then
+        paths = M.goal_paths(room)
+        run.paths[run.index] = paths
+    end
+    if not paths[room.spawn] then return M.goal_distance(room, ox, oy, x, y) end
+    return M.path_distance(room, paths, ox, oy, x, y)
+end
+
 -- This frame's reward, from the room's objective rewards (EditorModel.rewards).
 local function agent_reward(run, room, success, reason)
     local objective = M.objectives[room.objective].id
@@ -606,7 +619,7 @@ local function agent_reward(run, room, success, reason)
     if objective == "reach_goal" then
         local ox, oy = M.room_origin(run.index)
         local x, y = EntityGetTransform(E.player)
-        local distance = M.goal_distance(room, ox, oy, x, y)
+        local distance = distance_left(run, room, ox, oy, x, y) or run.last_goal_distance
         if distance and run.last_goal_distance then
             reward = reward + M.goal_progress_scale * (run.last_goal_distance - distance)
         end

@@ -243,7 +243,7 @@ def test_agent_mode_plays_the_course_and_obeys_numpad_commands(game):  # noqa: F
     game.execute("frame = 130; px, py = 230, 130; noita_editor_update()")  # reach the goal
     p = strip_packet(game)
     assert p.terminal and p.reason == Reason.SUCCESS and p.in_goal
-    assert p.reward == pytest.approx(5 - 0.001 + (216 - 28) * 0.01)
+    assert p.reward == pytest.approx(5 - 0.001 + 1.92)  # 192 px to the middle of the nearest goal cell
     game.execute("noita_editor_pre_update()")
     assert game.eval("control.mButtonDownRight") is False  # buttons released while the result shows
     game.execute("frame = 145; noita_editor_update()")
