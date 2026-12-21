@@ -80,7 +80,15 @@ The game waits on the file channel. Each env has its own Wine prefix, X display,
 
 Team folder `/data/ai_club/noita-rl/`: `noita-headless.sif`, read-only `game/`, `nvidia32/`, `runs/<user>/<run>/`, MLflow. Do not `rm` other people's runs. Only load checkpoints you trust.
 
-Optional private game: `bash rosie package` where Noita is installed, `scp` the tar to `~/noita/`, `CLEAN=1 bash ~/noita/Noita-mod/rosie setup`. Shared image: `bash rosie package --image` then `bash rosie setup` on Rosie.
+Optional private game: `bash rosie package` where Noita is installed, `scp` the tar to `~/noita/`, `CLEAN=1 bash ~/noita/Noita-mod/rosie setup`.
+
+**Rebuild team `noita-headless.sif`** (needs Docker on a compute node):
+
+```bash
+sbatch --cpus-per-task=8 --mem=24G --time=03:00:00 --wrap 'bash rosie build-image'
+```
+
+Or from a machine in the `docker` group: `bash rosie build-image`. Deploy writes `/data/ai_club/noita-rl/noita-headless.sif` and verifies `ffmpeg` inside the image.
 
 ## If it breaks
 

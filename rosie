@@ -355,8 +355,12 @@ record)
     ${STEPS:+--steps "$STEPS"} ${EXTRA:-}
   ;;
 
+build-image)
+  exec bash "$ROOT/scripts/rebuild-headless-sif.sh"
+  ;;
+
 *)
-  echo "usage: rosie [package|setup|setup-game|mlflow|train|dump|dump-all|verify|evaluate|record]" >&2
+  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record]" >&2
   echo "  sbatch rosie          train (default)" >&2
   echo "  sbatch rosie dump       live dump-obs one course (COURSE=flat|lava|water|enemies)" >&2
   echo "  sbatch rosie dump-all   all builtins + 18 buttons each (GPU)" >&2
