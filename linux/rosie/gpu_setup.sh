@@ -9,7 +9,7 @@
 # Result: $NOITA_SHARED/nvidia32/<version>/ (prints the path last), shared by the team.
 set -euo pipefail
 NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
-umask 002  # teammates use and lock these files too
+umask 000  # everyone uses and locks these files
 VERSION=${VERSION:-$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)}
 OUT=$NOITA_SHARED/nvidia32/$VERSION
 if [ -f "$OUT/10_nvidia.json" ]; then echo "$OUT"; exit 0; fi

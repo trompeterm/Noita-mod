@@ -16,7 +16,7 @@
 set -euo pipefail
 
 export NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
-umask 002  # what we write in the shared folder stays writable for teammates
+umask 000  # everyone on Rosie can read and change what we write in the shared folder
 SIF=${SIF:-$NOITA_SHARED/noita-headless.sif}
 GAME=${GAME:-$HOME/noita/game}  # your own copy of the game
 REPO=${REPO:-${SLURM_SUBMIT_DIR:-$PWD}}
@@ -35,7 +35,7 @@ if [ -z "${MLFLOW_TRACKING_URI+set}" ]; then
          singularity exec --cleanenv --bind "$NOITA_SHARED:$NOITA_SHARED" "$SIF" mlflow db upgrade "$MLFLOW_TRACKING_URI"
         ) 9>"$NOITA_SHARED/mlflow/.lock" || echo "Could not create the MLflow database; training anyway"
     fi
-    # Anyone on Rosie can write to the database, so keep a copy per day that they can't change.
+    # Anyone on Rosie can write to the database, so keep a copy per day.
     BACKUP=$NOITA_SHARED/backups/mlflow-$(date +%Y%m%d).db
     if [ -w "$NOITA_SHARED/backups" ] && [ ! -e "$BACKUP" ]; then
         python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1], timeout=60).backup(sqlite3.connect(sys.argv[2]))' \
