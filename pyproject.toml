@@ -1,7 +1,7 @@
 [project]
 name = "noita-rl"
 version = "0.1.0"
-description = "Noita room and course editor mod, live-game Gymnasium environment, and plug-in RL agents."
+description = "Noita room editor mod, headless Gymnasium training on Rosie, and plug-in RL agents."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

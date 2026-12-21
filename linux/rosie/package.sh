@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# On your Windows PC (Git Bash, Docker Desktop running): build the image and pack what
-# Rosie needs into dist/: the container image and the Noita install.
+# On a machine where Noita is installed (Git Bash is fine): pack what Rosie needs into
+# dist/. With Docker available, also build the container image (see GAME_ONLY).
 #   bash linux/rosie/package.sh
 #   GAME_ONLY=1 bash ...    # just the game: the container is shared on Rosie
 #   NOITA=/path/to/Noita bash linux/rosie/package.sh     # a non-default install

@@ -1,6 +1,6 @@
-# PPO (Stable-Baselines3) on the live game. Try it on the toy env first: --env toy
+# PPO (Stable-Baselines3) on the toy env. Production runs use configs/ppo_headless.toml on Rosie.
 agent = "ppo"
-env = "noita"
+env = "toy"
 steps = 50000
 seed = 0
 checkpoint_every = 5000

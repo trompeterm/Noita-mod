@@ -26,7 +26,7 @@ Slurm job (one node)
   (`src/noita_rl/channel.py`, `NoitaAgent.exchange` in `mod/files/agent/agent.lua`).
   The game waits for every action, so a slow policy update or a busy node never makes it
   run ahead of the agent. This needs Noita's unrestricted mod API, which is granted only
-  to the private copy of the mod each instance gets; your Windows install is unchanged.
+  to the private copy of the mod each instance gets; the repo mod stays sandboxed.
 - **Isolation.** Every env gets its own working directory (`$SCRATCH/envs/env<i>`): a
   Wine prefix copied from a shared template, a game directory of symlinks to the install,
   its own saves and its own X display.
@@ -58,7 +58,7 @@ edits change your runs) and your own copy of Noita in `~/noita/game`.
    mkdir -p ~/noita && git clone https://github.com/trompeterm/Noita-mod.git ~/noita/Noita-mod
    ```
 
-2. **On your PC** (Git Bash, with Noita installed), pack your copy of the game and send it:
+2. On a machine where **Noita is installed** (see **Room authoring** in the root README), pack the game and send it:
 
    ```bash
    GAME_ONLY=1 bash linux/rosie/package.sh     # -> dist/noita-game.tar.gz (~1.4 GB)
@@ -74,7 +74,7 @@ edits change your runs) and your own copy of Noita in `~/noita/game`.
 For code changes, `git pull` in your clone is enough: the container reads the code from it.
 
 **Updating the shared container** (only when `linux/Dockerfile` changes, and it changes for
-everyone): run `package.sh` without `GAME_ONLY` (needs Docker Desktop), copy both files from
+everyone): run `package.sh` without `GAME_ONLY` on a host with Docker, copy both files from
 `dist/` to `~/noita/` on Rosie and run `setup.sh`. It checks the new image before swapping
 it in, and running jobs keep the old one.
 
@@ -133,16 +133,12 @@ is why they're picked per node, at job start.
 
 ### Your own course
 
-By default the env trains on two generated rooms (`flat` and `step`). To train on a
-course you built in the editor, export it on Windows and put it in the repo on Rosie:
-
-```powershell
-uv run noita-rl export-course --slot 1 --out course.json
-scp course.json dh-mgmt1.hpc.msoe.edu:noita/Noita-mod/
-```
+By default the env trains on two generated rooms (`flat` and `step`). Commit course JSON
+from `courses/` in the repo (or `export-course` on the authoring shim—see the root README),
+then on Rosie:
 
 ```bash
-EXTRA='--set env_params.course="course.json"' sbatch linux/rosie/train.sbatch
+EXTRA='--set env_params.course="courses/slot-1.json"' sbatch linux/rosie/train.sbatch
 ```
 
 ### Comparing runs in MLflow
@@ -151,7 +147,7 @@ Every run logs its settings, success rate, mean return and training metrics to t
 database, with who ran it, the commit and the run folder. To look at them, on the login node:
 
 ```bash
-bash linux/rosie/mlflow.sh     # prints an ssh command for your PC, then open http://localhost:5000
+bash linux/rosie/mlflow.sh     # prints an ssh command for your laptop, then open http://localhost:5000
 ```
 
 The CSV files in the run folder are the full record. If the database can't be reached, a run
@@ -165,9 +161,9 @@ EXTRA='--resume /data/ai_club/noita-rl/runs/<user>/<run>' sbatch linux/rosie/tra
 ```
 
 Runs are ordinary run directories (`config.json`, `episodes.csv`, checkpoints,
-`latest/`). Copy one back with `scp -r dh-mgmt1.hpc.msoe.edu:/data/ai_club/noita-rl/runs/<user>/<run> runs/`
-and use `noita-rl compare` or `noita-rl evaluate runs/<run> --env noita` on Windows to
-watch the agent in the real game.
+`latest/`). Copy one to your clone with
+`scp -r dh-mgmt1.hpc.msoe.edu:/data/ai_club/noita-rl/runs/<user>/<run> runs/`, then
+`noita-rl compare` or `noita-rl evaluate runs/<run> --env toy` on Rosie (or inspect the CSVs).
 
 ## Rosie
 
@@ -184,15 +180,15 @@ watch the agent in the real game.
 
 ## Measured
 
-| | Rosie, 2 games | Rosie, 16 games | PC (Docker), 8 games |
-|---|---|---|---|
-| Job | 8 CPUs, 2,000 steps | 36 CPUs, 16,384 steps | 16 threads, 8,192 steps |
-| Wall time | 4 min 16 s | 5 min 22 s | 4 min 45 s |
-| Start-up (prefix + launch) | ~1.5 min | ~1.5 min | ~1 min |
-| Steady throughput | | ~58 agent steps/s | ~33 agent steps/s |
-| CPU used | ~3 cores | ~24 cores | |
-| Peak memory | 5.5 GB | 28.7 GB | |
-| Result | 75% success at the end | 100% success; time to goal ~22 s → ~5 s | both rooms learned |
+| | Rosie, 2 games | Rosie, 16 games |
+|---|---|---|
+| Job | 8 CPUs, 2,000 steps | 36 CPUs, 16,384 steps |
+| Wall time | 4 min 16 s | 5 min 22 s |
+| Start-up (prefix + launch) | ~1.5 min | ~1.5 min |
+| Steady throughput | | ~58 agent steps/s |
+| CPU used | ~3 cores | ~24 cores |
+| Peak memory | 5.5 GB | 28.7 GB |
+| Result | 75% success at the end | 100% success; time to goal ~22 s → ~5 s |
 
 So plan for about **1.5-2 cores and 2 GB per game**, plus a few cores for PPO:
 `--cpus-per-task` ≈ 2 × `NUM_ENVS` + 4, `--mem` ≈ 2 GB × `NUM_ENVS` + 8 GB. Noita never

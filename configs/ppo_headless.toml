@@ -1,4 +1,4 @@
-# PPO on N headless Noita instances in parallel (Linux: Docker locally, Singularity on Rosie).
+# PPO on N headless Noita instances in parallel (Singularity on Rosie).
 # Each instance is a separate Wine + Xvfb game running in lockstep with Python, so a slow
 # update never makes the game run ahead of the agent. Paths come from env_params or from
 # NOITA_GAME_DIR / NOITA_WORKDIR (set by linux/rosie/train.sbatch).
