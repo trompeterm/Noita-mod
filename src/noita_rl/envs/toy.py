@@ -2,7 +2,7 @@
 
 It is NOT a Noita simulator. It is a crude 2D platformer with the same room size
 (32 x 20 tiles of 8 px), the same sensors (built as an AgentPacket and turned into the
-exact sensor_vector the real env returns), the same actions (MOVEMENT_ACTIONS), the same
+exact sensor_vector the real env returns), the same actions (ACTIONS; firing does nothing), the same
 reward terms and the same episode endings. That makes "does my algorithm learn at all?"
 a matter of seconds and lets it run in tests, with Noita as the final check.
 
@@ -21,8 +21,9 @@ from collections.abc import Sequence
 import gymnasium as gym
 import numpy as np
 
-from noita_rl.env import MOVEMENT_ACTIONS
+from noita_rl.env import ACTIONS
 from noita_rl.telemetry.agent_packet import (
+    ARROW_RANGE,
     RAY_RANGE,
     RAYS,
     SENSOR_VECTOR_SIZE,
@@ -84,7 +85,7 @@ class ToyCourseEnv(gym.Env):
         self.action_repeat = int(action_repeat)
         self.max_frames = int(time_limit_s * 60)
         self.random_rooms = random_rooms
-        self.action_buttons = tuple(frozenset(b) for b in MOVEMENT_ACTIONS)
+        self.action_buttons = tuple(frozenset(b) for b in ACTIONS)
         self.action_space = gym.spaces.Discrete(len(self.action_buttons))
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(SENSOR_VECTOR_SIZE,), dtype=np.float32)
         self.frame = 0
@@ -162,6 +163,7 @@ class ToyCourseEnv(gym.Env):
         x0, y0, x1, y1 = self._goal()
         gdx, gdy = (x0 + x1) / 2 - self.x, (y0 + y1) / 2 - self.y
         rays = [self._ray(i) for i in range(RAYS)]
+        arrow = max(math.hypot(gdx, gdy), ARROW_RANGE)
         return AgentPacket(
             frame=self.frame, episode=self.episode, cmd_seq=0, room_index=self.room,
             room_count=len(self.rooms), attempt=self.attempts, objective=Objective.REACH_GOAL,
@@ -171,6 +173,7 @@ class ToyCourseEnv(gym.Env):
             overlay=False, buttons=frozenset(self.buttons), aim_x=self.aim_x, aim_y=0.0,
             mana=0, mana_max=0, goal_dx=gdx, goal_dy=gdy, goal_dist=math.hypot(gdx, gdy),
             enemies_alive=0, gold_left=0, rays=rays, liquid_rays=list(rays),
+            arrow_x=gdx / arrow, arrow_y=gdy / arrow, fuel=max(self.flight, 0) / FLIGHT_SECONDS,
         )
 
     def _info(self, packet: AgentPacket, elapsed: int = 0) -> dict:

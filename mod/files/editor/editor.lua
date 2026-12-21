@@ -664,7 +664,8 @@ local function update_agent(gui)
     end
 
     local ox, oy = M.room_origin(run.index)
-    local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, spawned = E.spawned, model = M})
+    local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, model = M,
+        target = M.goal_center(room, ox, oy)})
     s.frame, s.episode, s.cmd_seq = now, E.episode, E.cmd_seq
     s.room_index, s.room_count, s.attempt, s.objective = run.index, #run.rooms, run.attempts, room.objective
     s.terminal, s.reason = run.done ~= nil, run.done and run.done.reason or 0

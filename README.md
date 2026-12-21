@@ -191,10 +191,13 @@ whole training session: rooms are reset in game, not by restarting Noita.
   - frame, episode, room number and count, attempt, objective, done flag and reason
   - steps and limit, this frame's reward and the episode return
   - position in the room, velocity, on-ground flag, HP, gold, wand mana
-  - goal offset, distance and in-goal flag
-  - the nearest 12 enemies (offset, HP) and 8 gold pickups, including enemy drops
+  - an arrow to the goal zone (straight down when there is none), and for logging the goal
+    offset, distance and in-goal flag
+  - levitation fuel, breath, and whether the player is burning or in a liquid that hurts
+  - the nearest 12 enemies (offset, HP) and 8 gold pickups within 256 pixels
   - cumulative enemy health depleted and enemies killed
-  - 16 raycasts for terrain distance, plus 16 that also stop at liquids
+  - 16 raycasts for terrain distance, 16 that also stop at liquids, and whether the liquid
+    each of those hits is harmful
 - **Rewards** use the objective's defaults (`EditorModel.rewards`):
   a per-step cost, damage, gold, kills, and a bonus on success.
 - **Overlay** (Mod settings **Agent overlay**, or numpad \*): ray hits (yellow terrain,
@@ -246,13 +249,15 @@ For training, construct `NoitaRLEnv()` and use a numerical-observation policy
 (for example an MLP policy). The environment starts at room 1, advances after success,
 retries after failure, and loops after the final room. `reset()` during an unfinished
 attempt retries the current room. `reset(options={"room": 2})` explicitly jumps to room 2,
-then continues course progression from there. Observations are the
-normalised sensor vector from `agent_packet.py`. The six default actions are idle, left,
-right, levitate, left + levitate, and right + levitate. Pass `action_buttons` to define
-additional button combinations, or select `action_set = "combat"` in an experiment's
-`[env_params]` table for 54 movement and aimed-fire actions. Combat observations include
-12 enemies with their HP and 8 gold pickups. The default movement observations retain
-their original dimensions for existing policies.
+then continues course progression from there.
+
+Every room, every course and the real game share one observation and one action set, so a
+policy cannot tell which one it is in and one policy can play them all. Observations are the
+132-value sensor vector from `agent_packet.py` (`sensor_vector`). It leaves out position,
+time left, the objective, the goal zone and room numbers, because those would give a room
+away; `tests/test_agent.py` and `tests/test_world.py` check this. The 54 actions are idle,
+left, right, levitate, left + levitate and right + levitate, each either without firing or
+firing in one of 8 directions. Policies saved before this layout cannot be loaded into it.
 
 Rewards are differences in cumulative episode return so skipped screenshots do not lose
 rewards. Success, death and leaving the room terminate an episode. A combat timeout is a
@@ -384,8 +389,7 @@ record health remaining, gold, enemy HP depleted (in full enemy HP equivalents),
 room, success, return and game time.
 
 For Rosie, see [the cluster instructions](linux/rosie/README.md#fighting-curriculum).
-Use a new combat policy because its observation and action spaces differ from the
-movement policy's spaces. The updated Lua mod and Python code must be deployed together.
+The updated Lua mod and Python code must be deployed together.
 
 ### Watching or evaluating a saved agent
 

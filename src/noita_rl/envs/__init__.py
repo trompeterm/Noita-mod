@@ -1,5 +1,5 @@
-"""Environments by name. Noita supports movement and combat observation/action layouts.
-The toy environment uses the movement layout.
+"""Environments by name. All share one observation and action layout (sensor_vector and
+ACTIONS), so any agent runs on any of them.
 
     "noita"  the live game (noita_rl.env.NoitaRLEnv): real, real-time, one instance
     "toy"    ToyCourseEnv: a crude, fast, deterministic stand-in for debugging algorithms
@@ -64,12 +64,12 @@ def is_realtime(env) -> bool:
 
 
 @register_env("noita")
-def _noita(action_repeat: int = 4, room: int = 1, action_set: str = "movement") -> gym.Env:
+def _noita(action_repeat: int = 4, room: int = 1) -> gym.Env:
     # Looked up at call time so tests can substitute noita_rl.env.NoitaRLEnv.
     from noita_rl import env as env_module
     from noita_rl.settings import Settings
 
-    return env_module.NoitaRLEnv(settings=Settings(action_repeat=action_repeat), room=room, action_set=action_set)
+    return env_module.NoitaRLEnv(settings=Settings(action_repeat=action_repeat), room=room)
 
 
 def course_rooms(course: str | list[str] | None) -> list[str]:
@@ -90,7 +90,7 @@ def course_rooms(course: str | list[str] | None) -> list[str]:
 @register_env("noita-headless")
 def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[str] = "flat,step",
                     action_repeat: int = 4, index: int = 0, room: int = 1, render_threads: int = 2,
-                    overlay: bool = False, action_set: str = "movement") -> gym.Env:
+                    overlay: bool = False) -> gym.Env:
     """Linux: launch and own a headless Noita (Wine + Xvfb), stepped in lockstep.
 
     game_dir: the Noita install (read-only is fine). workdir: scratch space; this env uses
@@ -110,8 +110,7 @@ def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[st
 
     return env_module.HeadlessNoitaEnv(
         game_dir=game_dir, workdir=Path(workdir) / f"env{index}", rooms=course_rooms(course),
-        room=room, action_repeat=action_repeat, render_threads=render_threads, overlay=overlay,
-        action_set=action_set)
+        room=room, action_repeat=action_repeat, render_threads=render_threads, overlay=overlay)
 
 
 @register_env("toy")

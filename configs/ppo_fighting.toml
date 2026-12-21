@@ -18,6 +18,5 @@ net_arch = [128, 128]
 
 [env_params]
 course = "courses/slot-1.json"
-action_set = "combat"
 action_repeat = 4
 render_threads = 2

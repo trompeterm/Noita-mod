@@ -5,9 +5,9 @@ import gymnasium as gym
 import numpy as np
 import pytest
 
-from noita_rl.env import COMBAT_ACTIONS, NoitaRLEnv
+from noita_rl.env import ACTIONS, NoitaRLEnv
 from noita_rl.settings import Settings
-from noita_rl.telemetry.agent_packet import AgentPacket, Objective, Reason, Target
+from noita_rl.telemetry.agent_packet import BODY_VALUES, AgentPacket, Objective, Reason, Target
 
 
 def packet(**changes):
@@ -94,15 +94,16 @@ def test_missed_terminal_never_returns_cross_episode_reward(env):
         env.step(2)
 
 
-def test_combat_action_set_and_full_enemy_observations():
-    env = NoitaRLEnv(action_set="combat")
-    assert env.action_space.n == 54 == len(set(COMBAT_ACTIONS))
+def test_one_action_set_and_full_enemy_observations():
+    env = NoitaRLEnv()
+    assert env.action_space.n == 54 == len(set(ACTIONS))
     assert frozenset({"left", "jump", "fire", "aim_right", "aim_down"}) in env.action_buttons
     previous = packet(objective=Objective.KILL_ALL, enemies_alive=11,
                       enemies=[Target(i, -4, 0.5) for i in range(11)])
     obs = env._observe(previous)
     assert env.observation_space.contains(obs)
-    assert obs[18 + 10 * 4 + 2] == 1 and obs[18 + 10 * 4 + 3] == 0.5
+    eleventh = BODY_VALUES + 10 * 4
+    assert obs[eleventh + 2] == 1 and obs[eleventh + 3] == 0.5
     final = replace(previous, terminal=True, reason=Reason.TIMEOUT, episode_return=-1,
                     damage_dealt=0.5, kills=1)
     _, reward, terminated, truncated, info = env._transition(previous, final)
@@ -196,7 +197,7 @@ def test_step_requires_reset_and_valid_action(env):
         env.step(0)
     start(env)
     with pytest.raises(ValueError, match="outside"):
-        env.step(6)
+        env.step(len(ACTIONS))
     env._input.hold.assert_not_called()
 
 

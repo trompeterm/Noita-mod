@@ -9,7 +9,7 @@ NoitaAgent = {}
 local A = NoitaAgent
 local bit = bit
 
-A.VERSION = 4
+A.VERSION = 5
 A.CELL = 2          -- GUI units per cell (about 4 screen pixels at 1280x720)
 A.COLS = 96         -- cells per strip row
 A.ORIGIN_X, A.ORIGIN_Y = 1, 1
@@ -17,6 +17,8 @@ A.RAYS = 16
 A.RAY_RANGE = 160   -- world pixels
 A.ENEMY_SLOTS = 12
 A.GOLD_SLOTS = 8
+A.NEARBY = 256      -- world pixels: enemies and gold this close are sensed
+A.ARROW_RANGE = 160 -- world pixels: the arrow to the target is full length from here on
 A.FLY_LEAD = 20     -- world pixels above the player that levitation aims for
 A.HOLD_FRAMES = 30  -- a finished episode stays on screen this long before it continues
 A.PIXEL = "mods/noita_rl/files/agent/pixel.png"
@@ -111,7 +113,7 @@ function A.pack(s)
     w:i16(s.x * 10); w:i16(s.y * 10); w:i16(s.vx * 10); w:i16(s.vy * 10)
     w:u16(s.hp * 100); w:u16(s.max_hp * 100); w:u32(s.gold)
     local flags = (s.on_ground and 1 or 0) + (s.has_goal and 2 or 0) + (s.in_goal and 4 or 0)
-        + (s.overlay and 8 or 0)
+        + (s.overlay and 8 or 0) + (s.on_fire and 16 or 0) + (s.in_danger and 32 or 0)
     w:u8(flags)
     w:u16(s.buttons or 0); w:i16((s.aim_x or 0) * 1000); w:i16((s.aim_y or 0) * 1000)
     w:u16(s.mana); w:u16(s.mana_max)
@@ -129,6 +131,11 @@ function A.pack(s)
     for i = 1, A.RAYS do w:u16(s.rays[i] * 10) end
     for i = 1, A.RAYS do w:u16(s.liquid_rays[i] * 10) end
     w:u32((s.damage_dealt or 0) * 1000); w:u16(s.kills or 0)
+    w:i16(s.arrow_x * 1000); w:i16(s.arrow_y * 1000)
+    w:u8(s.fuel * 255); w:u8(s.air * 255); w:u8(s.wet * 255)
+    local danger = 0
+    for i = 1, A.RAYS do if s.danger[i] then danger = danger + 2 ^ (i - 1) end end
+    w:u16(danger)
     local length = #w.bytes
     w.bytes[4], w.bytes[5] = length % 256, math.floor(length / 256)
     w:u32(A.checksum(w.bytes, length))
@@ -179,70 +186,137 @@ local function nearest(list, count)
     return out
 end
 
--- ctx: {player, room, ox, oy, spawned, model}. Positions are relative to the room origin,
--- offsets (dx, dy) are target minus player, in world pixels.
+-- The arrow: which way to go, as a vector of length 0..1 (1 = ARROW_RANGE px away or more).
+-- Without a target it points straight down, which is where Noita's next area is.
+function A.arrow(wx, wy, target)
+    if not target then return 0, 1 end
+    local dx, dy = (target.x - wx) / A.ARROW_RANGE, (target.y - wy) / A.ARROW_RANGE
+    local length = math.max(1, math.sqrt(dx * dx + dy * dy))
+    return dx / length, dy / length
+end
+
+-- Which liquids hurt: the game's own list for this player.
+local function harmful_materials(damage)
+    local list = damage and ComponentGetValue2(damage, "materials_that_damage")
+    local names = {}
+    for name in string.gmatch(type(list) == "string" and list or "", "[^,%s]+") do names[name] = true end
+    return names
+end
+
+-- The liquid an entity is in (its name, or nil) and how much of it is covered (0..1).
+local function liquid_around(damage)
+    local cells = damage and ComponentGetValue2(damage, "mLiquidCount") or 0
+    if cells <= 0 then return nil, 0 end
+    local material = ComponentGetValue2(damage, "mLiquidMaterialWeAreIn") or -1
+    local total = math.max(ComponentGetValue2(damage, "mTotalCells") or 0, cells)
+    return material >= 0 and CellFactory_GetName(material) or nil, cells / total
+end
+
+-- Noita has no "what material is at this point" call. But any entity with a hitbox and a
+-- DamageModelComponent is told which liquid it is in, so one invisible, inert probe per ray
+-- sits where that ray meets a liquid. The game fills in the answer on its next frame, so a
+-- reading belongs to the previous frame's hit. This never looks at a room's blueprint: it
+-- works the same way in Noita's own world.
+local probes = {}
+local PROBE_SIZE = 2 -- half the hitbox; it sits just past the liquid's surface
+
+local function place_probe(i, x, y)
+    local probe = probes[i]
+    if not probe or not EntityGetIsAlive(probe.entity) then
+        local entity = EntityCreateNew("noita_rl_probe")
+        EntityAddComponent2(entity, "HitboxComponent", {is_player = false, is_enemy = false,
+            aabb_min_x = -PROBE_SIZE, aabb_max_x = PROBE_SIZE, aabb_min_y = -PROBE_SIZE, aabb_max_y = PROBE_SIZE})
+        probe = {entity = entity, damage = EntityAddComponent2(entity, "DamageModelComponent", {
+            hp = 1000, max_hp = 1000, materials_damage = false, air_needed = false, falling_damages = false,
+            fire_probability_of_ignition = 0, ui_report_damage = false})}
+        probes[i] = probe
+    end
+    EntitySetTransform(probe.entity, x, y)
+    probe.placed = true
+end
+
+-- Is the liquid that ray i hits harmful? (x, y) is this frame's hit, nil if it hits none.
+local function probe_liquid(i, x, y, harmful)
+    local probe = probes[i]
+    local danger = false
+    if x and probe and probe.placed and EntityGetIsAlive(probe.entity) then
+        danger = harmful[liquid_around(probe.damage) or ""] or false
+    end
+    if x then place_probe(i, x, y) elseif probe then probe.placed = false end
+    return danger
+end
+
+-- Everything the agent perceives comes from here, in a room and in Noita's real world alike.
+-- ctx.player and ctx.target ({x, y} in the world, or nil) are all it depends on; nothing the
+-- policy reads may come from the room, the course or the mode. test_agent.py checks that.
+-- ctx.ox, ctx.oy (the origin x and y are reported from) and ctx.room, ctx.model (the goal zone)
+-- only fill bookkeeping fields that Python logs and never shows the policy.
 function A.sense(ctx)
-    local M, player, room = ctx.model, ctx.player, ctx.room
+    local player = ctx.player
     local wx, wy = EntityGetTransform(player)
     -- Sensors are measured from the body, not the feet (the transform is at the feet).
     local cx, cy = wx, wy - 4
-    local s = {x = wx - ctx.ox, y = wy - ctx.oy, vx = 0, vy = 0, on_ground = false}
+    local s = {x = wx - ctx.ox, y = wy - ctx.oy, vx = 0, vy = 0, on_ground = false, fuel = 0}
     local character = first(player, "CharacterDataComponent")
     if character then
         s.vx, s.vy = ComponentGetValue2(character, "mVelocity")
         s.vx, s.vy = s.vx or 0, s.vy or 0
         s.on_ground = ComponentGetValue2(character, "is_on_ground") and true or false
+        s.fuel = clamp((ComponentGetValue2(character, "mFlyingTimeLeft") or 0)
+            / math.max(ComponentGetValue2(character, "fly_time_max") or 0, 0.01), 0, 1)
     end
     s.hp, s.max_hp = A.entity_hp(player)
+    local damage = first(player, "DamageModelComponent")
+    local harmful = harmful_materials(damage)
+    s.air = damage and clamp((ComponentGetValue2(damage, "air_in_lungs") or 0)
+        / math.max(ComponentGetValue2(damage, "air_in_lungs_max") or 0, 0.01), 0, 1) or 0
+    s.on_fire = damage and (ComponentGetValue2(damage, "is_on_fire") == true
+        or ComponentGetValue2(damage, "mIsOnFire") == true) or false
+    local liquid
+    liquid, s.wet = liquid_around(damage)
+    s.in_danger = harmful[liquid or ""] or false
     local wallet = first(player, "WalletComponent")
     s.gold = wallet and ComponentGetValue2(wallet, "money") or 0
     s.mana, s.mana_max = active_wand_mana(player)
+    s.arrow_x, s.arrow_y = A.arrow(wx, wy, ctx.target)
 
-    s.has_goal = room.goal ~= nil
-    s.in_goal = s.has_goal and M.in_goal_world(room, ctx.ox, ctx.oy, wx, wy) or false
+    local room = ctx.room
+    s.has_goal = room ~= nil and room.goal ~= nil
+    s.in_goal = s.has_goal and ctx.model.in_goal_world(room, ctx.ox, ctx.oy, wx, wy) or false
     s.goal_dx, s.goal_dy, s.goal_dist = 0, 0, 0
-    if s.has_goal then
-        local r = M.goal_rect(room)
-        local gx = ctx.ox + (r[1] + r[3]) / 2
-        local gy = ctx.oy + (r[2] + r[4]) / 2
-        s.goal_dx, s.goal_dy = gx - wx, gy - wy
+    if ctx.target then
+        s.goal_dx, s.goal_dy = ctx.target.x - wx, ctx.target.y - wy
         s.goal_dist = math.sqrt(s.goal_dx ^ 2 + s.goal_dy ^ 2)
     end
 
-    local enemies, golds, seen_gold = {}, {}, {}
-    for _, spawned in ipairs(ctx.spawned) do
-        if EntityGetIsAlive(spawned.entity) then
-            local ex, ey = EntityGetTransform(spawned.entity)
-            local entry = {dx = ex - wx, dy = ey - wy}
-            entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
-            local info = M.entities[spawned.kind]
-            if info.enemy then
-                entry.hp = A.entity_hp(spawned.entity)
-                table.insert(enemies, entry)
-            elseif info.gold then
-                table.insert(golds, entry)
-                seen_gold[spawned.entity] = true
+    local function near(tag, with_hp)
+        local list = {}
+        for _, entity in ipairs(EntityGetInRadiusWithTag(wx, wy, A.NEARBY, tag) or {}) do
+            if EntityGetIsAlive(entity) and EntityGetRootEntity(entity) ~= player then
+                local ex, ey = EntityGetTransform(entity)
+                local entry = {dx = ex - wx, dy = ey - wy, hp = with_hp and A.entity_hp(entity) or nil}
+                entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
+                table.insert(list, entry)
             end
         end
+        return list
     end
-    -- Enemy drops use gold_nugget (not item_pickup) and aren't in the blueprint.
-    for _, entity in ipairs(EntityGetInRadiusWithTag(ctx.ox + 128, ctx.oy + 80, 160, "gold_nugget") or {}) do
-        if not seen_gold[entity] and EntityGetIsAlive(entity) and EntityGetRootEntity(entity) ~= player then
-            local ex, ey = EntityGetTransform(entity)
-            if ex >= ctx.ox and ex < ctx.ox + 256 and ey >= ctx.oy and ey < ctx.oy + 160 then
-                local dx, dy = ex - wx, ey - wy
-                table.insert(golds, {dx = dx, dy = dy, dist = math.sqrt(dx * dx + dy * dy)})
-            end
-        end
-    end
+    local enemies, golds = near("enemy", true), near("gold_nugget", false)
     s.enemies_alive, s.gold_left = #enemies, #golds
     s.enemies, s.golds = nearest(enemies, A.ENEMY_SLOTS), nearest(golds, A.GOLD_SLOTS)
 
-    s.rays, s.liquid_rays = {}, {}
+    s.rays, s.liquid_rays, s.danger = {}, {}, {}
     for i = 1, A.RAYS do
         local dx, dy = A.ray_direction(i)
-        s.rays[i] = cast(RaytraceSurfaces, cx, cy, dx, dy)
-        s.liquid_rays[i] = cast(RaytraceSurfacesAndLiquiform, cx, cy, dx, dy)
+        local solid = cast(RaytraceSurfaces, cx, cy, dx, dy)
+        local wet = cast(RaytraceSurfacesAndLiquiform, cx, cy, dx, dy)
+        s.rays[i], s.liquid_rays[i] = solid, wet
+        local x, y
+        if wet < solid - 1 then -- a liquid is in front of the terrain
+            local depth = wet + PROBE_SIZE + 1
+            x, y = cx + dx * depth, cy + dy * depth
+        end
+        s.danger[i] = probe_liquid(i, x, y, harmful)
     end
     return s
 end
@@ -470,9 +544,12 @@ function A.draw_overlay(gui, s, wx, wy, top, labels)
         local d = s.rays[i]
         if d < A.RAY_RANGE then dot(gui, id + i, cx + dx * d, cy + dy * d, 1, 1, 0.2, 2) end
         local l = s.liquid_rays[i]
-        if l < d - 1 then dot(gui, id + 20 + i, cx + dx * l, cy + dy * l, 0.2, 0.6, 1, 2) end
+        if l < d - 1 then -- blue: safe liquid, red: harmful
+            local bad = s.danger[i]
+            dot(gui, id + 20 + i, cx + dx * l, cy + dy * l, bad and 1 or 0.2, bad and 0.1 or 0.6, bad and 0.1 or 1, 2)
+        end
     end
-    if s.has_goal then dot(gui, id + 40, wx + s.goal_dx, wy + s.goal_dy, 0.3, 1, 0.3, 4) end
+    dot(gui, id + 40, wx + s.arrow_x * 24, wy - 4 + s.arrow_y * 24, 0.3, 1, 0.3, 4) -- the arrow's tip
     for i, e in ipairs(s.enemies) do dot(gui, id + 50 + i, wx + e.dx, wy + e.dy, 1, 0.25, 0.25, 4) end
     for i, g in ipairs(s.golds) do dot(gui, id + 60 + i, wx + g.dx, wy + g.dy, 1, 0.85, 0.2, 3) end
 

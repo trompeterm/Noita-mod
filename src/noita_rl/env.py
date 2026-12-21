@@ -12,7 +12,6 @@ from noita_rl.channel import NO_COMMAND, FileChannel, button_mask
 from noita_rl.settings import Settings
 from noita_rl.telemetry.agent_packet import (
     BUTTONS,
-    COMBAT_SENSOR_VECTOR_SIZE,
     SENSOR_VECTOR_SIZE,
     AgentPacket,
     Objective,
@@ -25,7 +24,8 @@ MOVEMENT_ACTIONS = ((), ("left",), ("right",), ("jump",), ("left", "jump"), ("ri
 _AIM_DIRECTIONS = (("aim_left",), ("aim_right",), ("aim_up",), ("aim_down",),
                    ("aim_left", "aim_up"), ("aim_right", "aim_up"),
                    ("aim_left", "aim_down"), ("aim_right", "aim_down"))
-COMBAT_ACTIONS = MOVEMENT_ACTIONS + tuple(
+# The one action set, for every room and the real world: move, or move and fire in 8 directions.
+ACTIONS = MOVEMENT_ACTIONS + tuple(
     movement + ("fire",) + aim for movement in MOVEMENT_ACTIONS for aim in _AIM_DIRECTIONS
 )
 
@@ -55,8 +55,7 @@ class NoitaRLEnv(gym.Env):
         room: int = 1,
         settings: Settings | None = None,
         auto_launch: bool = False,
-        action_buttons: Sequence[Sequence[str]] | None = None,
-        action_set: str = "movement",
+        action_buttons: Sequence[Sequence[str]] = ACTIONS,
     ) -> None:
         super().__init__()
         self.settings = settings or Settings()
@@ -67,18 +66,12 @@ class NoitaRLEnv(gym.Env):
             raise ValueError("step_timeout_s and frame_wait_s must be positive")
         self.room = room
         self.completed_courses = 0
-        if action_set not in ("movement", "combat"):
-            raise ValueError(f"Unknown action_set {action_set!r}: use 'movement' or 'combat'")
-        self.combat = action_set == "combat"
-        if action_buttons is None:
-            action_buttons = COMBAT_ACTIONS if self.combat else MOVEMENT_ACTIONS
         self.action_buttons = tuple(frozenset(buttons) for buttons in action_buttons)
         if not self.action_buttons or any(buttons - set(BUTTONS) for buttons in self.action_buttons):
             raise ValueError(f"Supply at least one action, using buttons from {BUTTONS}")
         self.action_space = gym.spaces.Discrete(len(self.action_buttons))
         self.observation_space = gym.spaces.Box(
-            -np.inf, np.inf, shape=(COMBAT_SENSOR_VECTOR_SIZE if self.combat else SENSOR_VECTOR_SIZE,),
-            dtype=np.float32,
+            -np.inf, np.inf, shape=(SENSOR_VECTOR_SIZE,), dtype=np.float32,
         )
         self._auto_launch = auto_launch
         self._process = None
@@ -155,7 +148,7 @@ class NoitaRLEnv(gym.Env):
         }
 
     def _observe(self, packet: AgentPacket) -> np.ndarray:
-        return sensor_vector(packet, combat=self.combat)
+        return sensor_vector(packet)
 
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
         super().reset(seed=seed)
@@ -255,12 +248,11 @@ class HeadlessNoitaEnv(NoitaRLEnv):
     realtime = False
 
     def __init__(self, *, game_dir: str | Path, workdir: str | Path, rooms: Sequence[str] = ("flat", "step"),
-                 room: int = 1, action_repeat: int = 4, action_buttons: Sequence[Sequence[str]] | None = None,
-                 action_set: str = "movement",
+                 room: int = 1, action_repeat: int = 4, action_buttons: Sequence[Sequence[str]] = ACTIONS,
                  render_threads: int = 2, overlay: bool = False, step_timeout_s: float = 60.0,
                  launch_timeout_s: float = 180.0, max_restarts: int = 20, instance=None) -> None:
         super().__init__(room=room, settings=Settings(action_repeat=action_repeat),
-                         action_buttons=action_buttons, action_set=action_set)
+                         action_buttons=action_buttons)
         if not rooms:
             raise ValueError("rooms: give at least one course room")
         if instance is None:

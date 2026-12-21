@@ -14,21 +14,21 @@ from enum import IntEnum
 
 import numpy as np
 
-AGENT_VERSION = 4
+AGENT_VERSION = 5
 AGENT_COLS = 96
 RAYS = 16
 ENEMY_SLOTS = 12
 GOLD_SLOTS = 8
-MOVEMENT_ENEMY_SLOTS = 8
-MOVEMENT_GOLD_SLOTS = 4
+NEARBY = 256.0  # world pixels: enemies and gold this close are sensed
 RAY_RANGE = 160.0
+ARROW_RANGE = 160.0  # world pixels: the arrow to the target is full length from here on
 # Action keys in the mod's bit order (mod/files/agent/agent.lua, A.BUTTONS).
 BUTTONS = ("left", "right", "up", "down", "jump", "fire", "kick", "interact",
            "aim_left", "aim_right", "aim_up", "aim_down")
 LOCATOR = (78, 82, AGENT_VERSION)
 
 _HEAD = "<2sBH" "II" "B" "BBHB" "BB" "II" "ii" "hhhh" "HHI" "B" "Hhh" "HH" "hhH" "BB"
-_BODY = "hhH" * ENEMY_SLOTS + "hh" * GOLD_SLOTS + "B" + "H" * RAYS * 2 + "IH"
+_BODY = "hhH" * ENEMY_SLOTS + "hh" * GOLD_SLOTS + "B" + "H" * RAYS * 2 + "IH" + "hhBBBH"
 
 
 def checksum(payload: bytes) -> int:
@@ -109,6 +109,14 @@ class AgentPacket:
     liquid_rays: list[float] = field(default_factory=list)  # distance to terrain or liquid
     damage_dealt: float = 0.0  # cumulative enemy HP fractions depleted
     kills: int = 0
+    arrow_x: float = 0.0  # which way to go: length 0..1, 1 = ARROW_RANGE px away or more
+    arrow_y: float = 1.0
+    fuel: float = 1.0  # levitation left, 0..1
+    air: float = 1.0  # breath left, 0..1
+    wet: float = 0.0  # how much of the body is in liquid, 0..1
+    on_fire: bool = False
+    in_danger: bool = False  # the liquid the player is in hurts
+    danger: list[bool] = field(default_factory=lambda: [False] * RAYS)  # the liquid each ray hits hurts
 
 
 def parse_packet(data: bytes) -> AgentPacket:
@@ -142,7 +150,7 @@ def parse_packet(data: bytes) -> AgentPacket:
     i += 1
     rays = [d / 10 for d in v[i : i + ray_count]]
     liquid = [d / 10 for d in v[i + ray_count : i + 2 * ray_count]]
-    damage_dealt, kills = v[i + 2 * RAYS : i + 2 * RAYS + 2]
+    damage_dealt, kills, arrow_x, arrow_y, fuel, air, wet, danger = v[i + 2 * RAYS : i + 2 * RAYS + 8]
     return AgentPacket(
         frame=frame, episode=episode, cmd_seq=cmd_seq, room_index=room_index, room_count=room_count,
         attempt=attempt, objective=Objective(objective), terminal=bool(terminal), reason=Reason(reason),
@@ -155,38 +163,41 @@ def parse_packet(data: bytes) -> AgentPacket:
         enemies_alive=enemies_alive, gold_left=gold_left, enemies=enemies, golds=golds,
         rays=rays, liquid_rays=liquid,
         damage_dealt=damage_dealt / 1000, kills=kills,
+        arrow_x=arrow_x / 1000, arrow_y=arrow_y / 1000, fuel=fuel / 255, air=air / 255, wet=wet / 255,
+        on_fire=bool(flags & 16), in_danger=bool(flags & 32),
+        danger=[bool(danger >> ray & 1) for ray in range(RAYS)],
     )
 
 
-def sensor_vector(packet: AgentPacket, *, combat: bool = False) -> np.ndarray:
-    """A flat float32 feature vector, roughly normalised, for a policy network."""
-    room_w, room_h = 256.0, 160.0
-    enemy_slots = ENEMY_SLOTS if combat else MOVEMENT_ENEMY_SLOTS
-    gold_slots = GOLD_SLOTS if combat else MOVEMENT_GOLD_SLOTS
+BODY_VALUES = 12
+
+
+def sensor_vector(packet: AgentPacket) -> np.ndarray:
+    """What the policy sees: a flat float32 vector, roughly normalised.
+
+    There is one layout for every room, course and Noita's real world, so nothing in it may
+    tell them apart. The packet also carries position, time left, objective, goal zone and
+    room numbers; those are for logging and must stay out of here (tests/test_agent.py).
+    """
     values = [
-        packet.x / room_w, packet.y / room_h, packet.vx / 200, packet.vy / 200,
-        packet.hp / max(packet.max_hp, 0.01), float(packet.on_ground),
-        packet.mana / max(packet.mana_max, 1),
-        1 - packet.steps / max(packet.max_steps, 1),
-        float(packet.has_goal), packet.goal_dx / room_w, packet.goal_dy / room_h, float(packet.in_goal),
-        packet.enemies_alive / enemy_slots, packet.gold_left / gold_slots,
+        packet.vx / 200, packet.vy / 200, float(packet.on_ground),
+        packet.hp / max(packet.max_hp, 0.01), packet.mana / max(packet.mana_max, 1),
+        packet.fuel, packet.air, float(packet.on_fire), packet.wet, float(packet.in_danger),
+        packet.arrow_x, packet.arrow_y,
     ]
-    values += [1.0 if packet.objective == o else 0.0 for o in Objective]
-    for slot in range(enemy_slots):
+    for slot in range(ENEMY_SLOTS):
         e = packet.enemies[slot] if slot < len(packet.enemies) else None
-        values += [e.dx / room_w, e.dy / room_h, 1.0] if e else [0.0, 0.0, 0.0]
-        if combat:
-            values.append(e.hp if e else 0.0)
-    for slot in range(gold_slots):
+        values += [e.dx / NEARBY, e.dy / NEARBY, 1.0, e.hp] if e else [0.0] * 4
+    for slot in range(GOLD_SLOTS):
         g = packet.golds[slot] if slot < len(packet.golds) else None
-        values += [g.dx / room_w, g.dy / room_h, 1.0] if g else [0.0, 0.0, 0.0]
+        values += [g.dx / NEARBY, g.dy / NEARBY, 1.0] if g else [0.0] * 3
     values += [d / RAY_RANGE for d in packet.rays]
     values += [d / RAY_RANGE for d in packet.liquid_rays]
+    values += [float(d) for d in packet.danger]
     return np.asarray(values, dtype=np.float32)
 
 
-SENSOR_VECTOR_SIZE = 14 + len(Objective) + 3 * MOVEMENT_ENEMY_SLOTS + 3 * MOVEMENT_GOLD_SLOTS + 2 * RAYS
-COMBAT_SENSOR_VECTOR_SIZE = 14 + len(Objective) + 4 * ENEMY_SLOTS + 3 * GOLD_SLOTS + 2 * RAYS
+SENSOR_VECTOR_SIZE = BODY_VALUES + 4 * ENEMY_SLOTS + 3 * GOLD_SLOTS + 3 * RAYS
 
 
 def _locate(pixels: np.ndarray, search: int = 240) -> tuple[int, int, int, int] | None:

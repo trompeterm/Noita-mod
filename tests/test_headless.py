@@ -38,7 +38,9 @@ class FakeGame(threading.Thread):
             "overlay": False, "mana": 0, "mana_max": 0, "goal_dx": GOAL_X - self.x, "goal_dy": 0,
             "goal_dist": GOAL_X - self.x, "enemies_alive": 0, "gold_left": 0,
             "enemies": self.lua.table(), "golds": self.lua.table(),
-            "rays": self.lua.table(*[160] * 16), "liquid_rays": self.lua.table(*[160] * 16)}))
+            "rays": self.lua.table(*[160] * 16), "liquid_rays": self.lua.table(*[160] * 16),
+            "danger": self.lua.table(*[False] * 16), "arrow_x": 1, "arrow_y": 0,
+            "fuel": 1, "air": 1, "wet": 0}))
         data = bytes(self.lua.globals().NoitaAgent.pack(s).values())
         (self.dir / OBS_FILE).write_bytes(MAGIC + self.seq.to_bytes(4, "little") + data)
 
@@ -108,7 +110,7 @@ def env(tmp_path):
 def test_lockstep_episode_reaches_goal_and_advances_rooms(env):
     obs, info = env.reset()
     assert obs.shape == (SENSOR_VECTOR_SIZE,) and info["room"] == 1 and env.realtime is False
-    right = 2  # MOVEMENT_ACTIONS index
+    right = 2  # index into ACTIONS
     total, steps = 0.0, 0
     while True:
         obs, reward, terminated, truncated, info = env.step(right)

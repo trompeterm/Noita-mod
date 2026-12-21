@@ -1,11 +1,11 @@
 """RL agent mode: the Lua packet writer and the Python strip decoder must agree exactly."""
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from noita_rl.telemetry.agent_packet import (
-    COMBAT_SENSOR_VECTOR_SIZE,
     PACKET_BYTES,
     SENSOR_VECTOR_SIZE,
     Objective,
@@ -42,8 +42,9 @@ s = {frame = 123456, episode = 7, cmd_seq = 300, room_index = 2, room_count = 3,
      overlay = true, buttons = 2 + 32 + 1024, aim_x = 0.7071, aim_y = -0.7071, mana = 80, mana_max = 120, goal_dx = 200.5, goal_dy = -14, goal_dist = 200.99,
      enemies_alive = 2, gold_left = 1,
      enemies = {{dx = 30, dy = -2.5, hp = 1.5}, {dx = -100, dy = 0, hp = 0.25}},
-     golds = {{dx = 5, dy = 6}}, rays = {}, liquid_rays = {}}
-for i = 1, 16 do s.rays[i] = i * 10; s.liquid_rays[i] = i * 5 end
+     golds = {{dx = 5, dy = 6}}, rays = {}, liquid_rays = {}, danger = {},
+     arrow_x = 0.6, arrow_y = -0.8, fuel = 0.4, air = 0.8, wet = 0.2, on_fire = true, in_danger = false}
+for i = 1, 16 do s.rays[i] = i * 10; s.liquid_rays[i] = i * 5; s.danger[i] = i == 1 or i == 16 end
 '''
 
 
@@ -73,12 +74,34 @@ def test_lua_packet_round_trips_through_python(agent):
     assert [(e.dx, e.dy, e.hp) for e in p.enemies] == [(30, -2.5, 1.5), (-100, 0, 0.25)]
     assert [(g.dx, g.dy) for g in p.golds] == [(5, 6)]
     assert p.rays == [i * 10 for i in range(1, 17)] and p.liquid_rays == [i * 5 for i in range(1, 17)]
+    assert (p.arrow_x, p.arrow_y) == (0.6, -0.8) and p.on_fire and not p.in_danger
+    assert (p.fuel, p.air, p.wet) == pytest.approx((0.4, 0.8, 0.2), abs=0.002)
+    assert [i for i, hurts in enumerate(p.danger) if hurts] == [0, 15]
     assert sensor_vector(p).shape == (SENSOR_VECTOR_SIZE,)
-    assert sensor_vector(p, combat=True).shape == (COMBAT_SENSOR_VECTOR_SIZE,)
     corrupt = bytearray(data)
     corrupt[20] ^= 1
     with pytest.raises(ValueError, match="checksum"):
         parse_packet(bytes(corrupt))
+
+
+def test_policy_never_sees_where_it_is_or_which_room_it_is_in(agent):
+    """Anything that differs only between rooms, or between a room and the real game."""
+    agent.execute(SAMPLE)
+    p = parse_packet(packed(agent))
+    elsewhere = replace(
+        p, frame=9, episode=99, cmd_seq=1, room_index=9, room_count=10, attempt=50,
+        objective=Objective.SURVIVE, steps=1, max_steps=99999, reward=7, episode_return=70,
+        x=-3000, y=9000, gold=0, has_goal=False, in_goal=True, overlay=False,
+        goal_dx=0, goal_dy=0, goal_dist=0, enemies_alive=0, gold_left=0, damage_dealt=9, kills=9)
+    assert np.array_equal(sensor_vector(p), sensor_vector(elsewhere))
+
+
+def test_arrow_points_at_the_target_or_down(agent):
+    def arrow(x, y, target):
+        return agent.eval(f"{{NoitaAgent.arrow({x}, {y}, {target})}}").values()
+    assert tuple(arrow(100, 50, "nil")) == (0, 1)
+    assert tuple(arrow(100, 50, "{x = 180, y = 50}")) == (0.5, 0)  # shorter once it is close
+    assert tuple(arrow(100, 50, "{x = 400, y = 450}")) == pytest.approx((0.6, 0.8))
 
 
 def render(data: bytes, pitch: float, left: int, top: int, size=(400, 700)) -> np.ndarray:
@@ -128,6 +151,20 @@ def test_ray_directions_cover_a_full_turn(agent):
 
 
 AGENT_MOCKS = '''
+-- Entity 1 is the player; every other entity (enemies, gold, lava probes) has its own place.
+places = {}
+local set_transform, get_transform = EntitySetTransform, EntityGetTransform
+function EntitySetTransform(id, x, y)
+    if id == 1 then return set_transform(id, x, y) end
+    places[id] = {x, y}
+end
+function EntityGetTransform(id)
+    if places[id] then return unpack(places[id]) end
+    return get_transform(id)
+end
+function EntityGetRootEntity(id) return id end
+function EntityCreateNew() return EntityLoad() end
+function EntityAddComponent2(entity, kind) return {entity = entity, kind = kind} end
 keys_down, held_keys, strip, overlay_drawn, control = {}, {}, {}, false, {}
 local color = {1, 1, 1}
 function InputIsKeyJustDown(key) return keys_down[key] == true end
@@ -286,6 +323,7 @@ def test_combat_rewards_damage_aim_gold_and_terminal_events(game):  # noqa: F811
         local load = EntityLoad
         function EntityLoad(path, x, y)
             local id = load()
+            if not path then return id end -- a lava probe
             positions[id] = {x, y}
             enemy_hp[id] = 0.5
             table.insert(enemies, id)
@@ -314,7 +352,7 @@ def test_combat_rewards_damage_aim_gold_and_terminal_events(game):  # noqa: F811
         function EntityKill(id) killed[id] = true; alive[id] = false end
         function EntityGetInRadiusWithTag(_, _, _, tag)
             if gold_drop and tag == "gold_nugget" then return {999} end
-            return {}
+            return tag == "enemy" and enemies or {}
         end
         function tick()
             frame = frame + 1

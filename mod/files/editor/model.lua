@@ -165,6 +165,13 @@ function M.in_goal_world(room, ox, oy, x, y)
     return x >= ox + r[1] and x <= ox + r[3] and y >= oy + r[2] and y <= oy + r[4]
 end
 
+-- The middle of the goal zone in the world, where the agent's arrow points (nil without one).
+function M.goal_center(room, ox, oy)
+    if not room.goal then return nil end
+    local r = M.goal_rect(room)
+    return {x = ox + (r[1] + r[3]) / 2, y = oy + (r[2] + r[4]) / 2}
+end
+
 -- Distance to the nearest point of the goal rectangle; zero anywhere inside it.
 function M.goal_distance(room, ox, oy, x, y)
     if not room.goal then return nil end
