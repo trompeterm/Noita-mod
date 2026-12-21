@@ -65,3 +65,17 @@ def test_a_walled_off_goal_has_no_path(lua):  # noqa: F811
         paths = EditorModel.goal_paths(room)
     """)
     assert lua.eval("paths[room.spawn]") is None
+
+
+def test_unseen_rooms_are_playable_and_not_in_training(lua):  # noqa: F811
+    def layout(text):
+        return text.split(":")[1:5]  # everything but the name
+
+    rooms = course_rooms(str(ROOT / "courses/movement_test.json"))
+    assert rooms == list(build_movement.build_test().values()) and len(rooms) == 20
+    trained = [layout(text) for text in build_movement.build().values()]
+    for text in rooms:
+        assert layout(text) not in trained
+        lua.globals().text = text
+        assert lua.eval("EditorModel.problem(EditorModel.decode(text))") is None
+        assert lua.eval("EditorModel.goal_paths(EditorModel.decode(text))[EditorModel.decode(text).spawn]") is not None
