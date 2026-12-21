@@ -18,7 +18,7 @@ set -euo pipefail
 export NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
 umask 000  # everyone on Rosie can read and change what we write in the shared folder
 SIF=${SIF:-$NOITA_SHARED/noita-headless.sif}
-# The game: your own copy if you have one, else the team's (only the bukowy-maic group can open it).
+# The game: your own copy if you have one, else the team's.
 if [ -z "${GAME:-}" ]; then
     GAME=$HOME/noita/game
     [ -d "$GAME" ] || [ ! -r "$NOITA_SHARED/game/noita.exe" ] || GAME=$NOITA_SHARED/game

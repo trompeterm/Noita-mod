@@ -44,7 +44,7 @@ loaded, so only load ones from people you know.
 ```
 /data/ai_club/noita-rl/
 ├─ noita-headless.sif   the container (Wine, Mesa, VirtualGL, Python, torch, SB3, MLflow)
-├─ game/                Noita, only for the bukowy-maic group: it's a paid game, so never open it up
+├─ game/                Noita (read-only)
 ├─ nvidia32/            32-bit GPU libraries, one folder per driver version
 ├─ runs/<user>/<run>/   everyone's runs: config, CSV logs, checkpoints
 ├─ mlflow/mlflow.db     settings and curves of all runs (SQLite)
@@ -52,8 +52,7 @@ loaded, so only load ones from people you know.
 ```
 
 You keep your own clone of this repo (the code you train with, so nobody's edits change your
-runs). If you own Noita but aren't in `bukowy-maic`, you also need your own copy of it in
-`~/noita/game`, which is used first if it exists.
+runs). Training uses the shared Noita unless you have your own copy in `~/noita/game`.
 
 ## One-time setup
 
@@ -63,7 +62,7 @@ runs). If you own Noita but aren't in `bukowy-maic`, you also need your own copy
    mkdir -p ~/noita && git clone https://github.com/trompeterm/Noita-mod.git ~/noita/Noita-mod
    ```
 
-If you're in `bukowy-maic`, that's all. Otherwise:
+That's all, unless you want to use your own copy of Noita:
 
 2. **On your PC** (Git Bash, with Noita installed), pack your copy of the game and send it:
 
