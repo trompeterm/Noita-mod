@@ -26,7 +26,15 @@ WHO=${USER%%@*}
 RUNS=$NOITA_SHARED/runs/$WHO
 RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-${SLURM_JOB_ID:-local}
 mkdir -p "$RUNS"
-[ -e "$NOITA_SHARED/mlflow.db" ] || touch "$NOITA_SHARED/mlflow.db"  # SQLite would make it writable only for you
+# The team database, made once (one job at a time, and writable for teammates).
+if [ -z "${MLFLOW_TRACKING_URI+set}" ]; then
+    MLFLOW_TRACKING_URI="sqlite:///$NOITA_SHARED/mlflow.db?timeout=60"
+    if [ ! -s "$NOITA_SHARED/mlflow.db" ]; then
+        (flock 9; touch "$NOITA_SHARED/mlflow.db"
+         singularity exec --cleanenv --bind "$NOITA_SHARED:$NOITA_SHARED" "$SIF" mlflow db upgrade "$MLFLOW_TRACKING_URI"
+        ) 9>"$NOITA_SHARED/.mlflow.lock" || echo "Could not create the MLflow database; training anyway"
+    fi
+fi
 COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || true)
 [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] || COMMIT=$COMMIT-modified
 CONFIG=${CONFIG:-configs/ppo_headless.toml}
@@ -60,7 +68,7 @@ echo "node $(hostname)  cpus ${SLURM_CPUS_PER_TASK:-?}  envs $NUM_ENVS  gpus ${C
 singularity exec --cleanenv "${NV[@]}" \
     --bind "$BINDS" --pwd /repo "$SIF" \
     env PYTHONPATH=/repo/src NOITA_GAME_DIR=/game NOITA_WORKDIR=/scratch/envs HOME=/scratch/home NOITA_GPU="$NOITA_GPU" \
-    MLFLOW_TRACKING_URI="${MLFLOW_TRACKING_URI-sqlite:///$NOITA_SHARED/mlflow.db?timeout=60}" \
+    MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
     NOITA_USER="$WHO" NOITA_GIT="$COMMIT" NOITA_JOB="${SLURM_JOB_ID:-}" \
     python -m noita_rl.cli train --config "$CONFIG" --num-envs "$NUM_ENVS" \
         ${STEPS:+--steps "$STEPS"} --output "$RUNS/$RUN" $EXTRA

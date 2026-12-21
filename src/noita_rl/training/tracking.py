@@ -38,8 +38,7 @@ class MlflowRun:
             from mlflow import MlflowClient
 
             self.client = MlflowClient()
-            experiment = self.client.get_experiment_by_name(EXPERIMENT)
-            experiment_id = experiment.experiment_id if experiment else self.client.create_experiment(EXPERIMENT)
+            experiment_id = self._experiment_id()
             env = os.environ
             described = {"mlflow.user": env.get("NOITA_USER") or getpass.getuser(),
                          "git_commit": env.get("NOITA_GIT", ""), "slurm_job": env.get("NOITA_JOB", ""),
@@ -48,6 +47,17 @@ class MlflowRun:
                                                  tags={k: v for k, v in described.items() if v}).info.run_id
         except Exception as error:
             self._give_up(error)
+
+    def _experiment_id(self) -> str:
+        experiment = self.client.get_experiment_by_name(EXPERIMENT)
+        if experiment is None:
+            try:
+                return self.client.create_experiment(EXPERIMENT)
+            except Exception:  # another run created it at the same moment
+                experiment = self.client.get_experiment_by_name(EXPERIMENT)
+                if experiment is None:
+                    raise
+        return experiment.experiment_id
 
     def _give_up(self, error: Exception) -> None:
         print(f"MLflow logging is off for this run ({type(error).__name__}: {error}); training continues.", flush=True)
