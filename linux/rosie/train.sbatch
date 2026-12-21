@@ -28,11 +28,18 @@ RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-${SLURM_JOB_ID:-local}
 mkdir -p "$RUNS"
 # The team database, made once (one job at a time, and writable for teammates).
 if [ -z "${MLFLOW_TRACKING_URI+set}" ]; then
-    MLFLOW_TRACKING_URI="sqlite:///$NOITA_SHARED/mlflow.db?timeout=60"
-    if [ ! -s "$NOITA_SHARED/mlflow.db" ]; then
-        (flock 9; touch "$NOITA_SHARED/mlflow.db"
+    MLFLOW_TRACKING_URI="sqlite:///$NOITA_SHARED/mlflow/mlflow.db?timeout=60"
+    if [ ! -s "$NOITA_SHARED/mlflow/mlflow.db" ]; then
+        mkdir -p "$NOITA_SHARED/mlflow"
+        (flock 9; touch "$NOITA_SHARED/mlflow/mlflow.db"; chmod a+rw "$NOITA_SHARED/mlflow/mlflow.db"
          singularity exec --cleanenv --bind "$NOITA_SHARED:$NOITA_SHARED" "$SIF" mlflow db upgrade "$MLFLOW_TRACKING_URI"
-        ) 9>"$NOITA_SHARED/.mlflow.lock" || echo "Could not create the MLflow database; training anyway"
+        ) 9>"$NOITA_SHARED/mlflow/.lock" || echo "Could not create the MLflow database; training anyway"
+    fi
+    # Anyone on Rosie can write to the database, so keep a copy per day that they can't change.
+    BACKUP=$NOITA_SHARED/backups/mlflow-$(date +%Y%m%d).db
+    if [ -w "$NOITA_SHARED/backups" ] && [ ! -e "$BACKUP" ]; then
+        python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1], timeout=60).backup(sqlite3.connect(sys.argv[2]))' \
+            "$NOITA_SHARED/mlflow/mlflow.db" "$BACKUP" || echo "Could not back up the MLflow database; training anyway"
     fi
 fi
 COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || true)

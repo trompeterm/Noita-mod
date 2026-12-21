@@ -12,6 +12,11 @@ NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
 umask 002  # teammates use and lock these files too
 VERSION=${VERSION:-$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)}
 OUT=$NOITA_SHARED/nvidia32/$VERSION
+if [ -f "$OUT/10_nvidia.json" ]; then echo "$OUT"; exit 0; fi
+if [ ! -w "$NOITA_SHARED/nvidia32" ]; then  # can't add to the team's: keep our own
+    NOITA_SHARED=$HOME/noita
+    OUT=$NOITA_SHARED/nvidia32/$VERSION
+fi
 mkdir -p "$NOITA_SHARED/nvidia32"
 exec 9>"$NOITA_SHARED/nvidia32/.$VERSION.lock"
 flock 9  # two jobs starting on new nodes at once: one downloads, the other waits

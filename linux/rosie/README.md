@@ -37,18 +37,22 @@ Slurm job (one node)
 
 ## The team folder
 
-`/data/ai_club/noita-rl` holds what we share. Only the `bukowy-maic` group can open it.
+`/data/ai_club/noita-rl` holds what we share. Everyone on Rosie can
+read it and add runs, but not change the container or anyone else's runs. A checkpoint can run
+code when it's loaded, so only load ones from people you know.
 
 ```
 /data/ai_club/noita-rl/
 ├─ noita-headless.sif   the container (Wine, Mesa, VirtualGL, Python, torch, SB3, MLflow)
 ├─ nvidia32/            32-bit GPU libraries, one folder per driver version
 ├─ runs/<user>/<run>/   everyone's runs: config, CSV logs, checkpoints
-└─ mlflow.db            settings and curves of all runs (SQLite)
+├─ mlflow/mlflow.db     settings and curves of all runs (SQLite)
+└─ backups/             a copy of the database for each day someone trained
 ```
 
 You keep two things of your own: a clone of this repo (the code you train with, so nobody's
-edits change your runs) and your own copy of Noita in `~/noita/game`.
+edits change your runs) and your own copy of Noita in
+`~/noita/game`: it's a paid game, so never put it in the team folder.
 
 ## One-time setup
 
