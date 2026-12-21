@@ -3,7 +3,8 @@
 #   sbatch linux/rosie/train.sbatch                              # defaults below
 #   NUM_ENVS=2 STEPS=2000 sbatch linux/rosie/train.sbatch        # quick smoke test
 #   GPU=1 NUM_ENVS=32 sbatch --gres=gpu:t4:4 -c 40 linux/rosie/train.sbatch   # render on GPUs
-# Paths default to ~/noita (see linux/rosie/README.md for the one-time setup).
+# Submit it from your clone of the repo: that code is what trains. The container, GPU
+# libraries, runs and MLflow database are the team's, in $NOITA_SHARED (linux/rosie/README.md).
 #SBATCH --job-name=noita-rl
 #SBATCH --partition=batch              # Rosie CPU nodes (`sinfo -s` lists partitions)
 #SBATCH --nodes=1
@@ -14,10 +15,28 @@
 #SBATCH --output=noita-rl-%j.out
 set -euo pipefail
 
-NOITA_HOME=${NOITA_HOME:-$HOME/noita}
-SIF=${SIF:-$NOITA_HOME/noita-headless.sif}
-GAME=${GAME:-$NOITA_HOME/game}
-REPO=${REPO:-$NOITA_HOME/Noita-mod}
+export NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
+umask 002  # what we write in the shared folder stays writable for teammates
+SIF=${SIF:-$NOITA_SHARED/noita-headless.sif}
+GAME=${GAME:-$HOME/noita/game}  # your own copy of the game
+REPO=${REPO:-${SLURM_SUBMIT_DIR:-$PWD}}
+[ -f "$REPO/src/noita_rl/cli.py" ] || { echo "Submit this from the top folder of your clone (or set REPO); $REPO isn't one"; exit 1; }
+[ -d "$GAME" ] || { echo "No Noita at $GAME: see 'One-time setup' in linux/rosie/README.md"; exit 1; }
+WHO=${USER%%@*}
+RUNS=$NOITA_SHARED/runs/$WHO
+RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-${SLURM_JOB_ID:-local}
+mkdir -p "$RUNS"
+# The team database, made once (one job at a time, and writable for teammates).
+if [ -z "${MLFLOW_TRACKING_URI+set}" ]; then
+    MLFLOW_TRACKING_URI="sqlite:///$NOITA_SHARED/mlflow.db?timeout=60"
+    if [ ! -s "$NOITA_SHARED/mlflow.db" ]; then
+        (flock 9; touch "$NOITA_SHARED/mlflow.db"
+         singularity exec --cleanenv --bind "$NOITA_SHARED:$NOITA_SHARED" "$SIF" mlflow db upgrade "$MLFLOW_TRACKING_URI"
+        ) 9>"$NOITA_SHARED/.mlflow.lock" || echo "Could not create the MLflow database; training anyway"
+    fi
+fi
+COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || true)
+[ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] || COMMIT=$COMMIT-modified
 CONFIG=${CONFIG:-configs/ppo_headless.toml}
 NUM_ENVS=${NUM_ENVS:-14}
 STEPS=${STEPS:-}
@@ -31,11 +50,11 @@ mkdir -p "$SCRATCH/home"  # Wine and Python caches stay off the shared home dire
 
 # GPU=1: render on the job's GPUs (sbatch --gres=gpu:t4:N) instead of the CPU, with the
 # 32-bit libraries of this node's driver (unpacked by gpu_setup.sh on first use).
-BINDS="$GAME:/game:ro,$REPO:/repo,$SCRATCH:/scratch"
+BINDS="$GAME:/game:ro,$REPO:/repo,$SCRATCH:/scratch,$NOITA_SHARED:$NOITA_SHARED"
 NV=()
 NOITA_GPU=
 if [ "${GPU:-0}" = 1 ]; then
-    NV32=$(NOITA_HOME=$NOITA_HOME bash "$REPO/linux/rosie/gpu_setup.sh" | tail -1)  # this node's driver
+    NV32=$(bash "$REPO/linux/rosie/gpu_setup.sh" | tail -1)  # this node's driver
     BINDS="$BINDS,$NV32:/nvidia32:ro"
     NV=(--nv)
     NOITA_GPU=auto
@@ -44,9 +63,12 @@ if [ "${GPU:-0}" = 1 ]; then
     export SINGULARITYENV_CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-}
 fi
 
+echo "run $RUNS/$RUN  code ${COMMIT:-unknown}"
 echo "node $(hostname)  cpus ${SLURM_CPUS_PER_TASK:-?}  envs $NUM_ENVS  gpus ${CUDA_VISIBLE_DEVICES:-none}  scratch $SCRATCH"
 singularity exec --cleanenv "${NV[@]}" \
     --bind "$BINDS" --pwd /repo "$SIF" \
     env PYTHONPATH=/repo/src NOITA_GAME_DIR=/game NOITA_WORKDIR=/scratch/envs HOME=/scratch/home NOITA_GPU="$NOITA_GPU" \
+    MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
+    NOITA_USER="$WHO" NOITA_GIT="$COMMIT" NOITA_JOB="${SLURM_JOB_ID:-}" \
     python -m noita_rl.cli train --config "$CONFIG" --num-envs "$NUM_ENVS" \
-        ${STEPS:+--steps "$STEPS"} --output "runs/$(date +%Y%m%d-%H%M%S)-rosie-${SLURM_JOB_ID:-local}" $EXTRA
+        ${STEPS:+--steps "$STEPS"} --output "$RUNS/$RUN" $EXTRA

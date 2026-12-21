@@ -6,13 +6,14 @@
 # version crash the game, so there's one directory per version. train.sbatch (GPU=1) runs
 # this itself on whatever node it gets; it's a no-op once that version is unpacked.
 #   srun -p batch --gres=gpu:t4:1 -c 2 --time=0:20:00 bash ~/noita/Noita-mod/linux/rosie/gpu_setup.sh
-# Result: $NOITA_HOME/nvidia32/<version>/ (prints the path last).
+# Result: $NOITA_SHARED/nvidia32/<version>/ (prints the path last), shared by the team.
 set -euo pipefail
-NOITA_HOME=${NOITA_HOME:-$HOME/noita}
+NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
+umask 002  # teammates use and lock these files too
 VERSION=${VERSION:-$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)}
-OUT=$NOITA_HOME/nvidia32/$VERSION
-mkdir -p "$NOITA_HOME/nvidia32"
-exec 9>"$NOITA_HOME/nvidia32/.$VERSION.lock"
+OUT=$NOITA_SHARED/nvidia32/$VERSION
+mkdir -p "$NOITA_SHARED/nvidia32"
+exec 9>"$NOITA_SHARED/nvidia32/.$VERSION.lock"
 flock 9  # two jobs starting on new nodes at once: one downloads, the other waits
 if [ -f "$OUT/10_nvidia.json" ]; then echo "$OUT"; exit 0; fi
 echo "Unpacking the 32-bit libraries of NVIDIA driver $VERSION into $OUT" >&2

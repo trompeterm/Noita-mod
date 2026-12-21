@@ -5,6 +5,8 @@
       episodes.csv       one row per finished episode (room, result, return, length, ...)
       metrics.csv        one row per logged value from update(): step, key, value
       checkpoints/step_N/  periodic checkpoints;  latest/  the final one
+
+With MLFLOW_TRACKING_URI set, settings and curves also go to MLflow (tracking.py).
 """
 
 from __future__ import annotations
@@ -14,6 +16,8 @@ import json
 from collections import deque
 from pathlib import Path
 from typing import Any
+
+from noita_rl.training.tracking import episode_metrics, tracked_run
 
 EPISODE_FIELDS = ["episode", "step", "room", "room_count", "reason", "is_success", "return",
                   "length", "game_seconds", "completed_courses", "hp_remaining", "gold",
@@ -27,6 +31,8 @@ class RunLogger:
         self.quiet = quiet
         self.episodes = 0
         self.recent = deque(maxlen=window)
+        self._recent_returns = deque(maxlen=window)
+        self._mlflow = tracked_run(self.output)
         self._episodes_file = (self.output / "episodes.csv").open("a", newline="", encoding="utf-8")
         self._episodes = csv.DictWriter(self._episodes_file, fieldnames=EPISODE_FIELDS)
         if self._episodes_file.tell() == 0:
@@ -38,11 +44,14 @@ class RunLogger:
 
     def write_config(self, config: dict[str, Any]) -> None:
         (self.output / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        if self._mlflow:
+            self._mlflow.config(config)
 
     def episode(self, info: dict[str, Any], episode_return: float, length: int, step: int) -> None:
         self.episodes += 1
         success = bool(info.get("is_success", False))
         self.recent.append(success)
+        self._recent_returns.append(float(episode_return))
         row = {
             "episode": self.episodes, "step": step, "room": info.get("room", ""),
             "room_count": info.get("room_count", ""), "reason": info.get("reason", ""),
@@ -67,11 +76,18 @@ class RunLogger:
             if isinstance(value, (int, float)):
                 self._metrics.writerow([step, key, value])
         self._metrics_file.flush()
+        if self._mlflow:
+            if self.recent:
+                values = {**values, **episode_metrics(list(zip(self.recent, self._recent_returns)))}
+            self._mlflow.metrics([(step, key, value) for key, value in values.items()
+                                  if isinstance(value, (int, float))])
 
     @property
     def success_rate(self) -> float:
         return sum(self.recent) / len(self.recent) if self.recent else 0.0
 
-    def close(self) -> None:
+    def close(self, status: str = "FINISHED") -> None:
         self._episodes_file.close()
         self._metrics_file.close()
+        if self._mlflow:
+            self._mlflow.close(status)

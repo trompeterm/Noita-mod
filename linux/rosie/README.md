@@ -35,50 +35,48 @@ Slurm job (one node)
 - **Stopping.** Slurm stops a job with SIGTERM (time limit or `scancel`); training saves
   `latest/` first, and the games die with the job.
 
+## The team folder
+
+`/data/ai_club/noita-rl` holds what we share. Only the `bukowy-maic` group can open it.
+
+```
+/data/ai_club/noita-rl/
+├─ noita-headless.sif   the container (Wine, Mesa, VirtualGL, Python, torch, SB3, MLflow)
+├─ nvidia32/            32-bit GPU libraries, one folder per driver version
+├─ runs/<user>/<run>/   everyone's runs: config, CSV logs, checkpoints
+└─ mlflow.db            settings and curves of all runs (SQLite)
+```
+
+You keep two things of your own: a clone of this repo (the code you train with, so nobody's
+edits change your runs) and your own copy of Noita in `~/noita/game`.
+
 ## One-time setup
 
-You need Docker Desktop on your Windows PC, and Noita installed (the Steam copy works;
-the Steam client is not needed on Rosie).
-
-1. **On your PC**, from the repo:
+1. **On Rosie**, clone the repo:
 
    ```bash
-   bash linux/rosie/package.sh     # -> dist/noita-headless.tar.gz (~1 GB), dist/noita-game.tar.gz (~1.4 GB)
+   mkdir -p ~/noita && git clone https://github.com/trompeterm/Noita-mod.git ~/noita/Noita-mod
    ```
 
-2. **Copy to Rosie** (login node `dh-mgmt1.hpc.msoe.edu`):
+2. **On your PC** (Git Bash, with Noita installed), pack your copy of the game and send it:
 
    ```bash
-   ssh dh-mgmt1.hpc.msoe.edu 'mkdir -p ~/noita'
-   scp dist/* dh-mgmt1.hpc.msoe.edu:noita/
-   ssh dh-mgmt1.hpc.msoe.edu 'git clone -b linux-headless https://github.com/trompeterm/Noita-mod.git ~/noita/Noita-mod'
+   GAME_ONLY=1 bash linux/rosie/package.sh     # -> dist/noita-game.tar.gz (~1.4 GB)
+   scp dist/noita-game.tar.gz dh-mgmt1.hpc.msoe.edu:noita/
    ```
 
-   Without GitHub access from Rosie, copy your working copy instead:
-   `git archive HEAD | ssh dh-mgmt1.hpc.msoe.edu 'mkdir -p ~/noita/Noita-mod && tar -x -C ~/noita/Noita-mod'`.
-
-3. **On Rosie**:
+3. **On Rosie**, unpack it:
 
    ```bash
-   CLEAN=1 bash ~/noita/Noita-mod/linux/rosie/setup.sh   # unpacks the game, builds noita-headless.sif
+   CLEAN=1 bash ~/noita/Noita-mod/linux/rosie/setup.sh
    ```
 
-   This builds the `.sif` from the Docker archive in about 2 minutes, without root, and
-   prints the Wine version when the image works. `CLEAN=1` then deletes the uploaded
-   archives; the home filesystem is shared and nearly full.
+For code changes, `git pull` in your clone is enough: the container reads the code from it.
 
-The result:
-
-```
-~/noita/
-├─ noita-headless.sif   the container (Wine, Xvfb, Mesa, Python, torch, SB3); no game or project code
-├─ game/                the Noita install, mounted read-only at /game
-└─ Noita-mod/           this repo, mounted at /repo; runs land in Noita-mod/runs/
-```
-
-Repeat steps 1-3 only when `linux/Dockerfile` or the game changes. For code changes,
-`git pull` in `~/noita/Noita-mod` (or re-run the `git archive` copy) is enough, since the
-container reads the code from the repo.
+**Updating the shared container** (only when `linux/Dockerfile` changes, and it changes for
+everyone): run `package.sh` without `GAME_ONLY` (needs Docker Desktop), copy both files from
+`dist/` to `~/noita/` on Rosie and run `setup.sh`. It checks the new image before swapping
+it in, and running jobs keep the old one.
 
 ## Run
 
@@ -97,7 +95,11 @@ NUM_ENVS=30 sbatch --cpus-per-task=64 --mem=80G --time=2-00:00:00 linux/rosie/tr
 | `STEPS` | from the config | total agent steps to train |
 | `CONFIG` | `configs/ppo_headless.toml` | experiment config, relative to the repo |
 | `EXTRA` | | more `noita-rl train` arguments, e.g. `--set agent_params.learning_rate=1e-4` |
-| `NOITA_HOME` | `~/noita` | where the `.sif`, `game/` and `Noita-mod/` live |
+| `NAME` | `rosie` | goes in the run's name: `<time>-<NAME>-<job>` |
+| `REPO` | the folder you submit from | the clone whose code trains |
+| `GAME` | `~/noita/game` | your copy of Noita |
+| `NOITA_SHARED` | `/data/ai_club/noita-rl` | the team folder |
+| `MLFLOW_TRACKING_URI` | the team database | set it empty (`MLFLOW_TRACKING_URI=`) to skip MLflow |
 
 Use `sbatch` options (`--cpus-per-task`, `--mem`, `--time`, `--partition`) to size the
 job; the script's `#SBATCH` lines are only defaults. Follow a job with
@@ -115,10 +117,9 @@ GPU=1 NUM_ENVS=32 sbatch --gres=gpu:t4:4 --cpus-per-task=64 --mem=96G linux/rosi
 GPU=1 NUM_ENVS=16 sbatch --gres=gpu:t4:1 --cpus-per-task=32 --mem=48G linux/rosie/train.sbatch
 ```
 
-The image needs VirtualGL (built in since Dec 2026: re-run `package.sh` and `setup.sh` if
-your `.sif` is older). Nothing else to set up: the first GPU job on a node with a new
+Nothing to set up: the first GPU job on a node with a new
 driver version downloads NVIDIA's installer for that version (~450 MB, about a minute)
-and unpacks its 32-bit libraries into `~/noita/nvidia32/<version>/`.
+and unpacks its 32-bit libraries into the team folder.
 
 How it works: Noita is a 32-bit Windows program, so it needs 32-bit OpenGL drivers, but
 the nodes only install NVIDIA's 64-bit ones. `gpu_setup.sh` takes the 32-bit libraries
@@ -182,17 +183,30 @@ dealt, kills, health remaining and gold. Resume a combat checkpoint with the sam
 configuration:
 
 ```bash
-CONFIG=configs/ppo_fighting.toml EXTRA='--resume runs/<run>' sbatch linux/rosie/train.sbatch
+CONFIG=configs/ppo_fighting.toml EXTRA='--resume /data/ai_club/noita-rl/runs/<user>/<run>' sbatch linux/rosie/train.sbatch
 ```
+
+### Comparing runs in MLflow
+
+Every run logs its settings, success rate, mean return and training metrics to the team
+database, with who ran it, the commit and the run folder. To look at them, on the login node:
+
+```bash
+bash linux/rosie/mlflow.sh     # prints an ssh command for your PC, then open http://localhost:5000
+```
+
+The CSV files in the run folder are the full record. If the database can't be reached, a run
+prints a warning and keeps training; add it afterwards (or an older run) with
+`noita-rl mlflow-import <run folder>`.
 
 ### Resuming and results
 
 ```bash
-EXTRA='--resume runs/<run>' sbatch linux/rosie/train.sbatch    # continue a run (any NUM_ENVS)
+EXTRA='--resume /data/ai_club/noita-rl/runs/<user>/<run>' sbatch linux/rosie/train.sbatch    # continue a run (any NUM_ENVS)
 ```
 
 Runs are ordinary run directories (`config.json`, `episodes.csv`, checkpoints,
-`latest/`). Copy one back with `scp -r dh-mgmt1.hpc.msoe.edu:noita/Noita-mod/runs/<run> runs/`
+`latest/`). Copy one back with `scp -r dh-mgmt1.hpc.msoe.edu:/data/ai_club/noita-rl/runs/<user>/<run> runs/`
 and use `noita-rl compare` or `noita-rl evaluate runs/<run> --env noita` on Windows to
 watch the agent in the real game.
 
@@ -256,13 +270,13 @@ frames back), so **about 32 games per node** is the sweet spot. Training 16 game
   srun -p batch -c 4 --mem=8G --time=1:00:00 --pty bash
   cd ~/noita/Noita-mod
   singularity exec --cleanenv --bind ~/noita/game:/game:ro,$PWD:/repo,/tmp:/scratch --pwd /repo \
-      ~/noita/noita-headless.sif env PYTHONPATH=/repo/src HOME=/scratch \
+      /data/ai_club/noita-rl/noita-headless.sif env PYTHONPATH=/repo/src HOME=/scratch \
       python -m noita_rl.cli headless --game-dir /game --workdir /scratch/debug
   ```
 
   It prints the game's telemetry every 10 s. In a second shell in the same container,
   `python linux/shot.py :<display> shot.png` screenshots it.
-- **Tests inside the image**: `singularity exec ~/noita/noita-headless.sif env
+- **Tests inside the image**: `singularity exec /data/ai_club/noita-rl/noita-headless.sif env
   PYTHONPATH=src python -m pytest` from the repo.
 - **Rebuild failures** in `setup.sh` usually mean `/tmp` on the login node is full;
   set `SINGULARITY_TMPDIR` to another node-local directory.

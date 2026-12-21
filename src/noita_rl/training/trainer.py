@@ -55,16 +55,17 @@ class Trainer:
 
     def run(self) -> int:
         """Train for self.steps more environment steps. Returns 0, or 130 after Ctrl+C."""
-        status = 0
+        status, ending = 0, "FAILED"
         try:
             if self.agent.owns_loop:
                 self.agent.learn(self.env, self.steps, self)
                 self.step = self.agent.steps_done
             else:
                 self._loop()
+            ending = "FINISHED"
         except KeyboardInterrupt:
             print("Training interrupted; saving the current agent.", flush=True)
-            status = 130
+            status, ending = 130, "KILLED"
         finally:
             # Release Noita's controls and save the agent even if training failed; an
             # ordinary exception still propagates after this.
@@ -73,7 +74,7 @@ class Trainer:
             finally:
                 self.agent.steps_done = self.step
                 self.agent.save(self.output / "latest")
-                self.logger.close()
+                self.logger.close(ending)
                 print(f"Saved {self.output / 'latest'}", flush=True)
         return status
 
