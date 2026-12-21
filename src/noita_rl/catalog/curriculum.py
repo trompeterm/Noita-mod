@@ -1,9 +1,12 @@
-import random
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
-from noita_rl.catalog.cave import SKILLS, Skill, build_cave
+from noita_rl.catalog.cave import SKILLS, Skill, build_cave, build_workshop_drill
 from noita_rl.catalog.nre3 import Room, decode, encode
+
+if TYPE_CHECKING:
+    import random
 
 HELDOUT_SEEDS = frozenset(range(9000, 9010))
 SNAPSHOT_REUSE = 4
@@ -11,6 +14,10 @@ WINDOW = 50
 FRONTIER_P = 0.35
 REHEARSAL_P = 0.30
 COMPOSE_P = 0.20
+PROMOTE_RATE = 0.65
+DEMOTE_RATE = 0.35
+MAX_DIFFICULTY = 3
+DEFAULT_WORKSHOP_P = 0.12
 
 
 class MixKind(StrEnum):
@@ -75,6 +82,7 @@ class _SkillState:
 class Curriculum:
     name: str = "skills"
     failure_p: float = 0.5
+    workshop_p: float = DEFAULT_WORKSHOP_P
     _state: dict[Skill, _SkillState] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -89,10 +97,10 @@ class Curriculum:
         st.visits += 1
         st.recent.append(outcome.success)
         st.recent = st.recent[-WINDOW * 3 :]
-        if outcome.success and st.rate() >= 0.65 and st.difficulty < 3:
+        if outcome.success and st.rate() >= PROMOTE_RATE and st.difficulty < MAX_DIFFICULTY:
             st.difficulty += 1
             st.recent.clear()
-        elif not outcome.success and st.rate() < 0.35 and st.difficulty > 0:
+        elif not outcome.success and st.rate() < DEMOTE_RATE and st.difficulty > 0:
             st.difficulty -= 1
         if outcome.reason == "died" and outcome.snap_text:
             st.snapshots.append(_Snapshot(blueprint=outcome.blueprint, snap_text=outcome.snap_text))
@@ -101,7 +109,7 @@ class Curriculum:
     def _frontier(self) -> Skill:
         return min(SKILLS, key=lambda s: (self._state[s].rate(), self._state[s].visits))
 
-    def _rehearsal(self, rng: random.Random) -> Skill:
+    def _rehearsal(self, rng: "random.Random") -> Skill:
         weights = [1.0 / (1 + self._state[s].visits) for s in SKILLS]
         return rng.choices(list(SKILLS), weights=weights, k=1)[0]
 
@@ -112,7 +120,20 @@ class Curriculum:
                 return snap
         return None
 
-    def sample(self, rng: random.Random) -> Assignment:
+    def sample(self, rng: "random.Random") -> Assignment:
+        if self.workshop_p > 0 and rng.random() < self.workshop_p:
+            seed = rng.randrange(0, 9000)
+            room = build_workshop_drill(difficulty=0, seed=seed)
+            return Assignment(
+                skill=Skill.GAP,
+                second=None,
+                difficulty=0,
+                seed=seed,
+                mix=MixKind.REHEARSAL,
+                start=StartKind.LIVE,
+                room=room,
+                blueprint=encode(room),
+            )
         roll = rng.random()
         second: Skill | None = None
         if roll < FRONTIER_P:

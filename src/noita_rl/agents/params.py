@@ -1,7 +1,5 @@
-from __future__ import annotations
-
 from dataclasses import asdict, dataclass, fields
-from typing import Any
+from typing import Any, Self
 
 
 @dataclass
@@ -14,15 +12,14 @@ class ReinforceParams:
     value_coef: float = 0.5
 
     @classmethod
-    def from_mapping(cls, data: dict[str, Any] | None) -> ReinforceParams:
+    def from_mapping(cls, data: dict[str, Any] | None) -> Self:
         if not data:
             return cls()
         known = {f.name for f in fields(cls)}
         unknown = sorted(set(data) - known)
         if unknown:
-            raise ValueError(
-                f"Unknown reinforce parameter(s) {unknown}. Valid: {', '.join(sorted(known))}"
-            )
+            msg = f"Unknown reinforce parameter(s) {unknown}. Valid: {', '.join(sorted(known))}"
+            raise ValueError(msg)
         return cls(**{k: data[k] for k in known if k in data})
 
     def to_dict(self) -> dict[str, Any]:

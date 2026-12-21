@@ -5,6 +5,7 @@ from typing import Any, Self
 @dataclass
 class HeadlessEnvParams:
     course: str | list[str] = "skills"
+    world: str = "skills"
     action_repeat: int = 4
     render_threads: int = 2
     room: int = 1
@@ -18,9 +19,8 @@ class HeadlessEnvParams:
         known = {f.name for f in fields(cls)}
         unknown = sorted(set(data) - known)
         if unknown:
-            raise ValueError(
-                f"Unknown headless parameter(s) {unknown}. Valid: {', '.join(sorted(known))}"
-            )
+            msg = f"Unknown headless parameter(s) {unknown}. Valid: {', '.join(sorted(known))}"
+            raise ValueError(msg)
         return cls(**{k: data[k] for k in known if k in data})
 
     def to_dict(self) -> dict[str, Any]:

@@ -1,7 +1,8 @@
-from __future__ import annotations
-
-from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 from noita_rl.game.modsettings import Value, write_mod_settings
 
@@ -10,6 +11,8 @@ MOD_CONFIG = """<Mods>
   </Mod>
 </Mods>
 """
+
+_MAX_SAVE_SLOT = 9
 
 CONFIG = """<Config
   application_pause_when_unfocused="0"
@@ -40,12 +43,13 @@ def room_blueprint(room: str) -> tuple[str, str]:
     if room.startswith(("NRE1:", "NRE2:", "NRE3:")):
         name = room.rsplit(":", 1)[-1] if room.startswith(("NRE2:", "NRE3:")) else "room"
         return name, room
-    raise ValueError(f"Expected NRE blueprint, got {room[:40]!r}")
+    msg = f"Expected NRE blueprint, got {room[:40]!r}"
+    raise ValueError(msg)
 
 
-def provision(
+def provision(  # noqa: PLR0913
     userdata: Path,
-    rooms: Sequence[str],
+    rooms: "Sequence[str]",
     *,
     slot: int = 1,
     overlay: bool = False,
@@ -58,8 +62,9 @@ def provision(
     framerate: int = 60,
     sandbox: bool = True,
 ) -> None:
-    if not 1 <= slot <= 9:
-        raise ValueError("slot must be 1..9")
+    if not 1 <= slot <= _MAX_SAVE_SLOT:
+        msg = f"slot must be 1..{_MAX_SAVE_SLOT}"
+        raise ValueError(msg)
     save00, shared = Path(userdata) / "save00", Path(userdata) / "save_shared"
     save00.mkdir(parents=True, exist_ok=True)
     shared.mkdir(parents=True, exist_ok=True)
@@ -86,12 +91,15 @@ def provision(
     settings: dict[str, Value] = {
         "noita_rl._version": 2.0,
         "noita_rl.mode": "agent",
+        "noita_rl.world": "skills",
+        "noita_rl.mines_win_depth": 12.0,
         "noita_rl.play_course": str(slot),
         "noita_rl.agent_overlay": overlay,
     }
     blueprints = [room_blueprint(room) for room in rooms]
     if not blueprints:
-        raise ValueError("A course needs at least one room")
+        msg = "A course needs at least one room"
+        raise ValueError(msg)
     settings[f"noita_rl.course_slot_{slot}"] = ",".join(name for name, _ in blueprints)
     settings.update({f"noita_rl.room_{name}": text for name, text in blueprints})
     settings.update(extra or {})

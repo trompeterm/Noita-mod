@@ -1,7 +1,8 @@
 import os
 import signal
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Never
 
 from noita_rl.agents import agent_class, load_agent
 from noita_rl.cli.paths import RUNS_DIR, under_output
@@ -12,10 +13,33 @@ from noita_rl.training.trainer import Trainer
 
 def _positive(name: str, value: int | None) -> None:
     if value is not None and value < 1:
-        raise ValueError(f"{name} must be positive")
+        msg = f"{name} must be positive"
+        raise ValueError(msg)
 
 
-def build_settings(
+def _enforce_positive(  # noqa: PLR0913
+    settings: Settings,
+    *,
+    steps: int | None,
+    checkpoint_every: int | None,
+    num_envs: int | None,
+    action_repeat: int | None,
+    render_threads: int | None,
+    hidden: int | None,
+) -> None:
+    for name, value in (
+        ("steps", steps or settings.steps),
+        ("checkpoint_every", checkpoint_every or settings.checkpoint_every),
+        ("num_envs", num_envs or settings.num_envs),
+        ("action_repeat", action_repeat or settings.headless.action_repeat),
+        ("render_threads", render_threads or settings.headless.render_threads),
+    ):
+        _positive(name, value)
+    if hidden is not None:
+        _positive("hidden", hidden)
+
+
+def build_settings(  # noqa: PLR0913
     *,
     config: Path | None = None,
     agent: str | None = None,
@@ -53,23 +77,22 @@ def build_settings(
         gamma=gamma,
         hidden=hidden,
     )
-    for name, value in (
-        ("steps", steps or settings.steps),
-        ("checkpoint_every", checkpoint_every or settings.checkpoint_every),
-        ("num_envs", num_envs or settings.num_envs),
-        ("action_repeat", action_repeat or settings.headless.action_repeat),
-        ("render_threads", render_threads or settings.headless.render_threads),
-    ):
-        _positive(name, value)
-    if hidden is not None:
-        _positive("hidden", hidden)
+    _enforce_positive(
+        settings,
+        steps=steps,
+        checkpoint_every=checkpoint_every,
+        num_envs=num_envs,
+        action_repeat=action_repeat,
+        render_threads=render_threads,
+        hidden=hidden,
+    )
     settings.validate_train()
     if resume is None:
         agent_class(settings.agent).resolve_config(settings.agent_params())
     return settings
 
 
-def train(
+def train(  # noqa: PLR0913
     *,
     config: Path | None = None,
     agent: str | None = None,
@@ -104,7 +127,7 @@ def train(
     )
     suffix = settings.name or "headless"
     out_dir = (
-        RUNS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{settings.agent}-{suffix}"
+        RUNS_DIR / f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{settings.agent}-{suffix}"
         if output is None
         else under_output(output)
     )
@@ -138,7 +161,7 @@ def train(
         gym_env.close()
         raise
 
-    def stop(signum, frame):
+    def stop(_signum: int, _frame: object) -> Never:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         raise KeyboardInterrupt
 
@@ -157,10 +180,10 @@ def train(
         agent_config=policy.config, resumed_from=str(resume) if resume else None
     )
     if settings.num_envs > 1:
-        buttons = gym_env.get_attr("action_buttons")[0]
+        space = gym_env.get_attr("action_space")[0]
     else:
-        buttons = getattr(gym_env.unwrapped, "action_buttons", ())
-    record["actions"] = [sorted(b) for b in buttons]
+        space = gym_env.unwrapped.action_space
+    record["actions"] = space.nvec.tolist()
     trainer.logger.write_config(record)
     envs = f"{settings.num_envs} parallel headless games" if settings.num_envs > 1 else "headless"
     print(

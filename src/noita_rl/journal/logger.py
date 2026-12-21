@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import csv
 import json
 from collections import deque
@@ -24,6 +22,10 @@ EPISODE_FIELDS = [
     "length",
     "game_seconds",
     "completed_courses",
+    "depth",
+    "biome_id",
+    "held_slot",
+    "in_workshop",
 ]
 
 
@@ -79,6 +81,10 @@ class RunLogger:
             "return": round(float(episode_return), 6),
             "length": length,
             "game_seconds": round(info.get("steps", 0) / 60, 3),
+            "depth": info.get("depth", ""),
+            "biome_id": info.get("biome_id", ""),
+            "held_slot": info.get("held_slot", ""),
+            "in_workshop": info.get("in_workshop", ""),
             "completed_courses": info.get("completed_courses", ""),
         }
         self._episodes.writerow(row)
@@ -86,9 +92,10 @@ class RunLogger:
         if not self.quiet:
             rate = sum(self.recent) / len(self.recent)
             print(
-                f"step {step} | room {row['room']}/{row['room_count']} | episode {self.episodes}: "
-                f"{row['reason']} | return {episode_return:.3f} | game time {row['game_seconds']:.1f}s | "
-                f"success {rate:.0%} over last {len(self.recent)}",
+                f"step {step} | room {row['room']}/{row['room_count']} | "
+                f"episode {self.episodes}: {row['reason']} | return {episode_return:.3f} | "
+                f"game time {row['game_seconds']:.1f}s | success {rate:.0%} over last "
+                f"{len(self.recent)}",
                 flush=True,
             )
             if info.get("course_complete"):

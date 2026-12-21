@@ -2,7 +2,10 @@ NoitaAgent = {}
 local A = NoitaAgent
 local bit = bit
 
-A.VERSION = 4
+A.VERSION = 5
+A.AIM_RADII = {32, 96, 192}
+A.QUICK_SLOTS = 4
+A.WAND_SPELLS = 6
 A.PATCH = 5
 A.CELL = 2
 A.COLS = 96
@@ -15,7 +18,7 @@ A.FLY_LEAD = 20
 A.HOLD_FRAMES = 30
 A.PIXEL = "mods/noita_rl/files/agent/pixel.png"
 
-A.REASON = {none = 0, success = 1, died = 2, left_room = 3, timeout = 4}
+A.REASON = {none = 0, success = 1, died = 2, left_room = 3, timeout = 4, won = 5}
 
 local KEY_DIGITS = {[98] = 0, [89] = 1, [90] = 2, [91] = 3, [92] = 4, [93] = 5, [94] = 6, [95] = 7, [96] = 8, [97] = 9}
 local KEY_ENTER, KEY_PERIOD, KEY_MULTIPLY = 88, 99, 85
@@ -117,6 +120,16 @@ function A.pack(s)
     w:u8(A.RAYS)
     for i = 1, A.RAYS do w:u16(s.rays[i] * 10) end
     for i = 1, A.RAYS do w:u16(s.liquid_rays[i] * 10) end
+    for i = 1, A.RAYS do w:u8((s.ray_materials or {})[i] or 1) end
+    w:u8(s.echo_aim_bin or 0)
+    w:u8(s.echo_aim_r or 0)
+    w:u8(s.in_workshop and 1 or 0)
+    w:u16(s.depth or 0)
+    w:u16(s.biome_id or 0)
+    w:u8(s.shop_legal or 0)
+    for i = 1, A.QUICK_SLOTS do w:u8((s.quick_kinds or {})[i] or 0) end
+    for i = 1, A.WAND_SPELLS do w:u16((s.wand_spells or {})[i] or 0) end
+    for i = 1, A.ENEMY_SLOTS do w:u8((s.enemy_kinds or {})[i] or 0) end
     local length = #w.bytes
     w.bytes[4], w.bytes[5] = length % 256, math.floor(length / 256)
     w:u32(A.checksum(w.bytes, length))
@@ -217,6 +230,76 @@ function A.material_patch(room, ox, oy, wx, wy, M)
     return out
 end
 
+local function spell_vocab(action_id)
+    local h = 0
+    for i = 1, #action_id do h = (h * 31 + string.byte(action_id, i)) % 512 end
+    return h + 1
+end
+
+function A.wand_spells(player)
+    local inventory = first(player, "Inventory2Component")
+    local wand = inventory and ComponentGetValue2(inventory, "mActiveItem")
+    local out = {}
+    if not wand or wand == 0 then return out end
+    local spells = EntityGetComponent(wand, "ItemActionComponent")
+    if not spells then return out end
+    for i = 1, math.min(A.WAND_SPELLS, #spells) do
+        local id = ComponentGetValue2(spells[i], "action_id") or ""
+        out[i] = spell_vocab(id)
+    end
+    return out
+end
+
+function A.quick_kinds(player)
+    local quick = quick_inventory(player)
+    local out = {}
+    if not quick then return out end
+    local items = EntityGetAllChildren(quick) or {}
+    for i = 1, A.QUICK_SLOTS do
+        out[i] = item_kind(items[i])
+    end
+    return out
+end
+
+local function ray_material(fn, x, y, dx, dy)
+    local ex, ey = x + dx * A.RAY_RANGE, y + dy * A.RAY_RANGE
+    local hit, hx, hy = fn(x, y, ex, ey)
+    if not hit then return 1 end
+    local mat = CellFactory_GetType(hx, hy)
+    if mat == 0 then return 1 end
+    local name = CellFactory_GetName(mat) or ""
+    if string.find(name, "lava") then return 6
+    elseif string.find(name, "water") or string.find(name, "liquid") then return 5
+    elseif string.find(name, "rock") or string.find(name, "ground") then return 2
+    elseif string.find(name, "wood") then return 3
+    elseif string.find(name, "steel") or string.find(name, "metal") then return 4
+    elseif string.find(name, "snow") or string.find(name, "ice") then return 7
+    elseif string.find(name, "gold") then return 8
+    end
+    return 2
+end
+
+function A.live_targets(player, radius)
+    local wx, wy = EntityGetTransform(player)
+    local enemies, golds = {}, {}
+    for _, ent in ipairs(EntityGetInRadiusWithTag(wx, wy, radius, "enemy") or {}) do
+        if ent ~= player and EntityGetIsAlive(ent) and EntityGetRootEntity(ent) ~= player then
+            local ex, ey = EntityGetTransform(ent)
+            local entry = {dx = ex - wx, dy = ey - wy, kind = 1}
+            entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
+            entry.hp = entity_hp(ent)
+            table.insert(enemies, entry)
+        end
+    end
+    for _, ent in ipairs(EntityGetInRadiusWithTag(wx, wy, radius, "gold_nugget") or {}) do
+        local ex, ey = EntityGetTransform(ent)
+        local entry = {dx = ex - wx, dy = ey - wy, kind = 3}
+        entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
+        table.insert(golds, entry)
+    end
+    return enemies, golds
+end
+
 local function active_wand_mana(player)
     local inventory = first(player, "Inventory2Component")
     local wand = inventory and ComponentGetValue2(inventory, "mActiveItem")
@@ -261,33 +344,48 @@ function A.sense(ctx)
         s.goal_dist = math.sqrt(s.goal_dx ^ 2 + s.goal_dy ^ 2)
     end
 
-    local enemies, golds = {}, {}
-    for _, spawned in ipairs(ctx.spawned) do
-        if EntityGetIsAlive(spawned.entity) then
-            local ex, ey = EntityGetTransform(spawned.entity)
-            local entry = {dx = ex - wx, dy = ey - wy}
-            entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
-            local info = M.entities[spawned.kind]
-            if info.enemy then
-                entry.hp = entity_hp(spawned.entity)
-                table.insert(enemies, entry)
-            elseif info.gold then
-                table.insert(golds, entry)
+    local enemies, golds = A.live_targets(player, A.RAY_RANGE)
+    if #enemies == 0 and #golds == 0 then
+        for _, spawned in ipairs(ctx.spawned) do
+            if EntityGetIsAlive(spawned.entity) then
+                local ex, ey = EntityGetTransform(spawned.entity)
+                local entry = {dx = ex - wx, dy = ey - wy, kind = spawned.kind}
+                entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
+                local info = M.entities[spawned.kind]
+                if info.enemy then
+                    entry.hp = entity_hp(spawned.entity)
+                    table.insert(enemies, entry)
+                elseif info.gold then
+                    table.insert(golds, entry)
+                end
             end
         end
     end
     s.enemies_alive, s.gold_left = #enemies, #golds
     s.enemies, s.golds = nearest(enemies, A.ENEMY_SLOTS), nearest(golds, A.GOLD_SLOTS)
+    s.enemy_kinds = {}
+    for i = 1, math.min(A.ENEMY_SLOTS, #s.enemies) do
+        s.enemy_kinds[i] = (enemies[i] and enemies[i].kind) or 0
+    end
 
-    s.rays, s.liquid_rays = {}, {}
+    s.rays, s.liquid_rays, s.ray_materials = {}, {}, {}
     for i = 1, A.RAYS do
         local dx, dy = A.ray_direction(i)
         s.rays[i] = cast(RaytraceSurfaces, cx, cy, dx, dy)
         s.liquid_rays[i] = cast(RaytraceSurfacesAndLiquiform, cx, cy, dx, dy)
+        s.ray_materials[i] = ray_material(RaytraceSurfaces, cx, cy, dx, dy)
     end
     s.held_slot, s.held_kind = A.held_state(player)
     s.stains = A.stain_flags(player)
     s.materials = A.material_patch(room, ctx.ox, ctx.oy, wx, wy, M)
+    s.quick_kinds = A.quick_kinds(player)
+    s.wand_spells = A.wand_spells(player)
+    s.depth = math.max(0, math.floor(-wy / 512))
+    s.biome_id = 0
+    s.in_workshop = ctx.in_workshop == true
+    s.shop_legal = ctx.shop_legal or 0
+    s.echo_aim_bin = ctx.echo_aim_bin or 0
+    s.echo_aim_r = ctx.echo_aim_r or 0
     return s
 end
 
@@ -321,8 +419,15 @@ local PRESS_FRAME = {
     throw = "mButtonFrameThrow", spray = "mButtonFrameRightClick",
 }
 
-function A.apply_controls(player, controls, state, from_mask)
+function A.polar_aim(aim_bin, aim_r)
+    local theta = (aim_bin % 24) * math.pi / 12
+    local r = A.AIM_RADII[(aim_r % 3) + 1] or A.AIM_RADII[2]
+    return math.cos(theta), math.sin(theta), r
+end
+
+function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     local held, mask = A.read_buttons(from_mask)
+    aim_bin, aim_r = aim_bin or 0, aim_r or 0
     if held.slot_1 then A.select_slot(player, 1)
     elseif held.slot_2 then A.select_slot(player, 2)
     elseif held.slot_3 then A.select_slot(player, 3)
@@ -348,15 +453,20 @@ function A.apply_controls(player, controls, state, from_mask)
     set("mButtonDownInteract", "interact", held.interact == true)
     set("mButtonDownRightClick", "spray", held.spray == true)
     set("mButtonDownThrow", "throw", held.throw == true)
-    local ax, ay = A.aim(held, state)
+    local ax, ay, radius = A.polar_aim(aim_bin, aim_r)
+    if not held.fire and not held.spray and not held.throw then
+        local fx, fy = A.aim(held, state)
+        if fx ~= 0 or fy ~= 0 then ax, ay = fx, fy end
+        radius = A.AIM_RADII[2]
+    end
     local x, y = EntityGetTransform(player)
 
     ComponentSetValue2(controls, "mFlyingTargetY", rise and y - A.FLY_LEAD or y)
-    ComponentSetValue2(controls, "mAimingVector", ax * 100, ay * 100)
+    ComponentSetValue2(controls, "mAimingVector", ax * radius, ay * radius)
     ComponentSetValue2(controls, "mAimingVectorNormalized", ax, ay)
-    ComponentSetValue2(controls, "mAimingVectorNonZeroLatest", ax * 100, ay * 100)
-    ComponentSetValue2(controls, "mMousePosition", x + ax * 100, y - 4 + ay * 100)
-    return mask, ax, ay
+    ComponentSetValue2(controls, "mAimingVectorNonZeroLatest", ax * radius, ay * radius)
+    ComponentSetValue2(controls, "mMousePosition", x + ax * radius, y - 4 + ay * radius)
+    return mask, ax, ay, aim_bin, aim_r
 end
 
 function A.release_controls(controls, state)
@@ -409,10 +519,13 @@ local function read_action(ch)
     if not file then return nil end
     local line = file:read("*l")
     file:close()
-    local seq, mask, command, rep = string.match(line or "", "^(%d+) (%d+) (%-?%d+) (%d+)")
+    line = line and string.gsub(line, "\r", "") or ""
+    local seq, mask, command, rep, aim_bin, aim_r, shop =
+        string.match(line, "^(%d+) (%d+) (%-?%d+) (%d+)%s*(%d*)%s*(%d*)%s*(%-?%d*)$")
     seq = tonumber(seq)
     if not seq or seq <= ch.seq then return nil end
-    return {seq = seq, mask = tonumber(mask), command = tonumber(command), rep = math.max(1, tonumber(rep))}
+    return {seq = seq, mask = tonumber(mask), command = tonumber(command), rep = math.max(1, tonumber(rep)),
+        aim_bin = tonumber(aim_bin) or 0, aim_r = tonumber(aim_r) or 0, shop = tonumber(shop) or -1}
 end
 
 local function write_observation(ch, bytes)
@@ -440,6 +553,7 @@ function A.exchange(ch, bytes, frame, ended_now)
     if not action then return nil end
     ch.lost = false
     ch.seq, ch.mask, ch.next_frame = action.seq, action.mask, frame + action.rep
+    ch.aim_bin, ch.aim_r, ch.shop = action.aim_bin, action.aim_r, action.shop
     return action
 end
 

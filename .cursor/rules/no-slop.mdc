@@ -36,6 +36,6 @@ Fix the shape. Required constructor deps, not optional `None` factories. No func
 | `agents` | Policy; register by name |
 | `training` | Loop |
 | `game/mod` | Rewards, events, rooms — amounts stay in the Lua `agents.md` names |
-| tests | Assert return or error; two cases = two tests; no skip/xfail |
+| verify | `noita-rl verify` manufactured checks; assert return or error |
 
 `try` only at process, file, and game-binary boundaries. Noise: [no-comments](../../.claude/skills/no-comments/SKILL.md).

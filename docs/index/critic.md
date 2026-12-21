@@ -24,7 +24,7 @@ The actor sees what a player could use to pick a button. The critic may see room
 
 **What works.** One policy trained in parallel across Procgen-style levels is the goal. One *critic* that cannot see which level it is in must average values that are not the same, even at similar observations. That mismatch is unbiased in expectation and still wrecks sampled advantages: it reinforces the wrong arm in easy levels and damps the right arm in hard ones. Giving the critic only a logged environment index (multihead or conditional) raises unseen Procgen return ~40%. The actor stays shared.
 
-**Why we care.** Rosie is this setting: `num_envs` games, course rooms `flat`/`step`/later lava, same `ReinforceAgent`. `room_index` and objective are in the packet and already in `sensor_vector` (objective one-hot). That is *not* the same as a critic-only room id: the actor can overfit room identity. Condition **only** `self.value` on room (and later seed / difficulty). Keep the policy on physics-facing features.
+**Why we care.** Rosie is this setting: `num_envs` games, `course = skills` caves, same `ReinforceAgent`. `room_index` and objective are in the packet. That is *not* the same as a critic-only room id: if those fields reach the actor it can overfit identity. Condition **only** `self.value` on room (and later seed / difficulty). Keep the policy on physics-facing features.
 
 **Take.** Critic input = actor obs + room/seed index. Actor stays room-agnostic aside from objective if the task actually differs.
 

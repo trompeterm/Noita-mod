@@ -21,13 +21,15 @@ buttons, wand slots, materials, stains, and room-specific builtins.
 | Layout only | `uv run noita-rl dump-obs --self-check` | Python fixture matches `spaces.py` |
 | Manufactured stack | `uv run noita-rl verify` | Sim + fixture + channel math |
 | Real game | `uv run noita-rl dump-obs --course flat --workdir …` | End-to-end mod ↔ Python |
-| Cluster | `sbatch rosie dump` or `sbatch rosie verify` | Same on Rosie (GPU by default) |
+| Real game video | `dump-obs --video`, or `dump-obs-all` / `verify --headless` (MP4 next to `dump.json` under `output/`) | Same checks, playable Xvfb capture (`ffmpeg` required) |
+| Mines | `NOITA_RL_HEADLESS__WORLD=mines uv run noita-rl dump-obs …` | Vanilla biome, depth in packet |
+| Cluster | `sbatch rosie dump` (`EXTRA='--video'` for one course), `dump-all`, `verify` | Same on Rosie (GPU by default); `dump-all` and `verify` record video by default |
 
 After any change to the agent packet, loadout, env run/rules, builtins, or
 `src/noita_rl/spaces.py`, run live dump-obs on all builtins:
-`sbatch rosie dump-all` (flat, lava, water, enemies — 18 buttons each). Packet version
+`sbatch rosie dump-all` (flat, lava, water, enemies — 18 button sweeps). Packet version
 must match: `NoitaAgent.VERSION` in `agent.lua` and `AGENT_VERSION` in
-`spaces.py`.
+`spaces.py` (v5: polar aim, ray materials, wand spells, depth).
 
 `data/entities/...` files are not in this repository. Do not describe how a
 slime, zombie, or nugget moves, shoots, or pays.

@@ -65,7 +65,7 @@ cyclopts bindings that call a single adapter function.
 | `training` | Loop, checkpoints | Edit Lua rewards |
 | `telemetry` | Packet layout | Training loop |
 | `game/mod` | Rewards, events, rooms | Python helpers that copy amounts |
-| tests | Return value or error | `skip` / `xfail`, mock archaeology |
+| verify | `noita-rl verify` manufactured checks | `skip` / `xfail`, mock archaeology |
 
 Lua amounts stay in the files `agents.md` names. Python may name the event;
 it must not duplicate the number.
@@ -73,4 +73,4 @@ it must not duplicate the number.
 ## Review
 
 Report `pass` or `fail` with `path` + rule (delete-first, scope, sibling,
-class-shape, fail-closed, wrap, seam, comments, types, tests). No essay.
+class-shape, fail-closed, wrap, seam, comments, types, verify). No essay.

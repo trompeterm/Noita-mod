@@ -2,15 +2,24 @@ import json
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from noita_rl.agents import agent_class
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.catalog.load import load_course
-from noita_rl.env import MOVEMENT_ACTIONS, CourseEnv
+from noita_rl.combat import combat_from_buttons, combat_to_wire, idle_combat_action
 from noita_rl.env_params import HeadlessEnvParams
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from noita_rl.env import CourseEnv
+
+from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.session import open_headless
+from noita_rl.game.x11_video import X11Recorder
 from noita_rl.spaces import (
     BUTTONS,
     LEGAL_BUTTON_SWEEPS,
@@ -26,10 +35,6 @@ from noita_rl.spaces import (
     sensor_vector,
 )
 
-RIGHT_ACTION = 1
-PROBE_IDLE = 0
-PROBE_LEFT = 1
-PROBE_RIGHT = 2
 PROBE_SHORT_STEPS = 30
 PROBE_LONG_STEPS = 90
 PROBE_LEFT_CAP = 200
@@ -43,7 +48,8 @@ def _json_default(value: object) -> object:
         return sorted(value)
     if isinstance(value, np.ndarray):
         return value.tolist()
-    raise TypeError(f"Not JSON serializable: {type(value)}")
+    msg = f"Not JSON serializable: {type(value)}"
+    raise TypeError(msg)
 
 
 def packet_record(packet: AgentPacket, *, sensor: bool = True) -> dict[str, object]:
@@ -176,6 +182,7 @@ class DumpResult:
     probes: list[ProbeTrace] | None = None
     probe_findings: list[ProbeFinding] | None = None
     probe_checks: list[str] | None = None
+    video_path: Path | None = None
 
     def checks_failed(self) -> int:
         return sum(len(row.checks) for row in self.records)
@@ -232,26 +239,26 @@ def flat_room_checks(packet: AgentPacket) -> list[str]:
 
 def room_reset_checks(course: str, packet: AgentPacket) -> list[str]:
     name = _room_name(course)
+    errors: list[str] | None = None
     if name == "flat":
-        return flat_room_checks(packet)
-    if name == "lava":
-        if Material.LAVA not in packet.materials:
-            return ["material patch missing lava"]
-        return []
-    if name == "water":
-        if Material.WATER not in packet.materials:
-            return ["material patch missing water"]
-        return []
-    if name == "enemies":
+        errors = flat_room_checks(packet)
+    elif name == "lava":
+        errors = ["material patch missing lava"] if Material.LAVA not in packet.materials else []
+    elif name == "water":
+        errors = ["material patch missing water"] if Material.WATER not in packet.materials else []
+    elif name == "enemies":
         if packet.objective != Objective.KILL_ALL:
-            return [f"objective {packet.objective.name}, expected KILL_ALL"]
-        if packet.enemies_alive < 1:
-            return [f"enemies_alive={packet.enemies_alive}, expected at least 1"]
+            errors = [f"objective {packet.objective.name}, expected KILL_ALL"]
+        elif packet.enemies_alive < 1:
+            errors = [f"enemies_alive={packet.enemies_alive}, expected at least 1"]
+        else:
+            errors = []
+    if errors is None:
         return []
-    return []
+    return errors
 
 
-def space_checks(env: CourseEnv, obs: np.ndarray) -> list[str]:
+def space_checks(_env: "CourseEnv", obs: np.ndarray) -> list[str]:
     errors: list[str] = []
     shape = tuple(int(s) for s in obs.shape)
     if shape != (SENSOR_VECTOR_SIZE,):
@@ -259,12 +266,13 @@ def space_checks(env: CourseEnv, obs: np.ndarray) -> list[str]:
     return errors
 
 
-def button_echo_checks(action: int, env: CourseEnv, packet: AgentPacket) -> list[str]:
-    expected = env.action_buttons[action]
+def button_echo_checks(action: np.ndarray, packet: AgentPacket) -> list[str]:
+    mask, _, _ = combat_to_wire(action)
+    expected = frozenset(BUTTONS[i].value for i in range(len(BUTTONS)) if mask >> i & 1)
     if packet.buttons != expected:
         got = sorted(packet.buttons)
         want = sorted(expected)
-        return [f"action {action} buttons {got}, expected {want}"]
+        return [f"buttons {got}, expected {want}"]
     return []
 
 
@@ -277,9 +285,25 @@ def slot_switch_checks(packet: AgentPacket) -> list[str]:
     return errors
 
 
-def _run_dump(env: CourseEnv, *, course: str, room: int) -> DumpResult:
+def _headless_capture(env: "CourseEnv") -> tuple[int, int, int]:
+    game = env.game
+    if not isinstance(game, HeadlessGame):
+        msg = "video recording needs a headless Noita instance"
+        raise TypeError(msg)
+    return game.capture
+
+
+def _run_dump(  # noqa: C901
+    env: "CourseEnv",
+    *,
+    course: str,
+    room: int,
+    after_reset: "Callable[[], None] | None" = None,
+) -> DumpResult:
     records: list[DumpRow] = []
     obs, info = env.reset()
+    if after_reset is not None:
+        after_reset()
     packet = info["telemetry"]
     reset_checks = space_checks(env, obs) + room_reset_checks(course, packet)
     records.append(
@@ -291,16 +315,15 @@ def _run_dump(env: CourseEnv, *, course: str, room: int) -> DumpResult:
         )
     )
 
-    action_n = env.action_space.n
-    for action in range(action_n):
+    for index, sweep in enumerate(LEGAL_BUTTON_SWEEPS):
+        action = combat_from_buttons(sweep)
         obs, reward, term, trunc, info = env.step(action)
         packet = info["telemetry"]
-        step_checks = button_echo_checks(action, env, packet)
+        step_checks = button_echo_checks(action, packet)
         shape = tuple(int(s) for s in obs.shape)
         if shape != (SENSOR_VECTOR_SIZE,):
             step_checks.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
-        button = BUTTONS[action].value if action < len(BUTTONS) else ""
-        if button == "slot_2":
+        if sweep == ("slot_2",):
             step_checks.extend(slot_switch_checks(packet))
         records.append(
             DumpRow(
@@ -308,7 +331,7 @@ def _run_dump(env: CourseEnv, *, course: str, room: int) -> DumpResult:
                 checks=step_checks,
                 obs_shape=shape,
                 packet=packet,
-                action=action,
+                action=index,
                 reward=float(reward),
                 terminated=bool(term),
                 truncated=bool(trunc),
@@ -320,7 +343,7 @@ def _run_dump(env: CourseEnv, *, course: str, room: int) -> DumpResult:
     if not any(r.terminated or r.truncated for r in records if r.kind == "step"):
         x_before = records[-1].packet.x
         for _ in range(3):
-            obs, reward, term, trunc, info = env.step(RIGHT_ACTION)
+            obs, reward, term, trunc, info = env.step(combat_from_buttons(("right",)))
             packet = info["telemetry"]
             motion_checks: list[str] = []
             shape = tuple(int(s) for s in obs.shape)
@@ -332,7 +355,7 @@ def _run_dump(env: CourseEnv, *, course: str, room: int) -> DumpResult:
                     checks=motion_checks,
                     obs_shape=shape,
                     packet=packet,
-                    action=RIGHT_ACTION,
+                    action=0,
                     reward=float(reward),
                     terminated=bool(term),
                     truncated=bool(trunc),
@@ -349,7 +372,7 @@ def _run_dump(env: CourseEnv, *, course: str, room: int) -> DumpResult:
     return DumpResult(records=records, course=course, room=room)
 
 
-def _run_probe_trace(env: CourseEnv, name: str, action: int, cap: int) -> ProbeTrace:
+def _run_probe_trace(env: "CourseEnv", name: str, action: np.ndarray, cap: int) -> ProbeTrace:
     _obs, info = env.reset()
     episode_return = 0.0
     length = 0
@@ -474,40 +497,47 @@ def probe_run_checks(traces: dict[str, ProbeTrace]) -> list[str]:
 
 
 def run_reward_probes(
-    env: CourseEnv,
+    env: "CourseEnv",
     *,
     course: str = "flat",
 ) -> tuple[list[ProbeTrace], list[ProbeFinding], list[str]]:
     traces = {
-        "idle_short": _run_probe_trace(env, "idle_short", PROBE_IDLE, PROBE_SHORT_STEPS),
-        "idle_long": _run_probe_trace(env, "idle_long", PROBE_IDLE, PROBE_LONG_STEPS),
-        "right_short": _run_probe_trace(env, "right_short", PROBE_RIGHT, PROBE_SHORT_STEPS),
-        "left": _run_probe_trace(env, "left", PROBE_LEFT, PROBE_LEFT_CAP),
-        "right": _run_probe_trace(env, "right", PROBE_RIGHT, PROBE_RIGHT_CAP),
+        "idle_short": _run_probe_trace(env, "idle_short", idle_combat_action(), PROBE_SHORT_STEPS),
+        "idle_long": _run_probe_trace(env, "idle_long", idle_combat_action(), PROBE_LONG_STEPS),
+        "right_short": _run_probe_trace(
+            env, "right_short", combat_from_buttons(("right",)), PROBE_SHORT_STEPS
+        ),
+        "left": _run_probe_trace(env, "left", combat_from_buttons(("left",)), PROBE_LEFT_CAP),
+        "right": _run_probe_trace(env, "right", combat_from_buttons(("right",)), PROBE_RIGHT_CAP),
     }
     return list(traces.values()), probe_findings(traces, course=course), probe_run_checks(traces)
 
 
-def run_headless_dump(
+def run_headless_dump(  # noqa: PLR0913
     game_dir: Path,
     workdir: Path,
     *,
     course: str = "flat",
     room: int = 1,
-    action_buttons=LEGAL_BUTTON_SWEEPS,
     probes: bool = False,
+    video: Path | None = None,
 ) -> DumpResult:
     params = HeadlessEnvParams(course=course, room=room, action_repeat=4, gpu="auto")
-    buttons = MOVEMENT_ACTIONS if probes else action_buttons
-    env = open_headless(
-        game_dir,
-        workdir,
-        params,
-        action_buttons=buttons,
-    )
+    env = open_headless(game_dir, workdir, params)
+    recorder: X11Recorder | None = None
+
+    def start_video() -> None:
+        nonlocal recorder
+        if video is None or recorder is not None:
+            return
+        display, width, height = _headless_capture(env)
+        recorder = X11Recorder(display, width, height, video)
+        recorder.start()
+
     try:
         if probes:
             obs, info = env.reset()
+            start_video()
             packet = info["telemetry"]
             result = DumpResult(
                 records=[
@@ -520,14 +550,19 @@ def run_headless_dump(
                 ],
                 course=course,
                 room=room,
+                video_path=video,
             )
             traces, findings, checks = run_reward_probes(env, course=course)
             result.probes = traces
             result.probe_findings = findings
             result.probe_checks = checks
             return result
-        return _run_dump(env, course=course, room=room)
+        result = _run_dump(env, course=course, room=room, after_reset=start_video)
+        result.video_path = video
+        return result
     finally:
+        if recorder is not None:
+            recorder.stop()
         env.close()
 
 
@@ -548,7 +583,7 @@ def dump_metrics(result: DumpResult) -> dict[str, float]:
     return metrics
 
 
-def record_rollout(
+def record_rollout(  # noqa: PLR0913
     game_dir: Path,
     workdir: Path,
     *,
@@ -557,17 +592,23 @@ def record_rollout(
     steps: int = 64,
     seed: int = 0,
     agent_name: str = "random",
+    video: Path | None = None,
 ) -> Path:
     params = HeadlessEnvParams(course=course, room=room, action_repeat=4)
-    env = open_headless(game_dir, workdir, params, action_buttons=MOVEMENT_ACTIONS)
+    env = open_headless(game_dir, workdir, params)
     out = Path(workdir) / "rollout.jsonl"
     rows: list[dict[str, object]] = []
+    recorder: X11Recorder | None = None
     try:
         if agent_name == "random":
             policy = RandomAgent(env.observation_space, env.action_space, seed=seed)
         else:
             policy = agent_class(agent_name)(env.observation_space, env.action_space, {}, seed)
         obs, _info = env.reset(seed=seed)
+        if video is not None:
+            display, width, height = _headless_capture(env)
+            recorder = X11Recorder(display, width, height, video)
+            recorder.start()
         for _ in range(steps):
             action = policy.act(obs, explore=True)
             next_obs, reward, term, trunc, _info = env.step(action)
@@ -585,4 +626,6 @@ def record_rollout(
         out.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
         return out
     finally:
+        if recorder is not None:
+            recorder.stop()
         env.close()

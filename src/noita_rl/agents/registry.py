@@ -1,21 +1,25 @@
-from __future__ import annotations
-
 import json
 from pathlib import Path
-
-import gymnasium as gym
+from typing import TYPE_CHECKING
 
 from noita_rl.agents.base import AGENT_FILE, Agent
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import gymnasium as gym
 
 _AGENTS: dict[str, type[Agent]] = {}
 
 
-def register_agent(name: str):
+def register_agent(name: str) -> "Callable[[type[Agent]], type[Agent]]":
     def decorator(cls: type[Agent]) -> type[Agent]:
         if not issubclass(cls, Agent):
-            raise TypeError(f"{cls.__name__} must subclass noita_rl.agents.Agent")
+            msg = f"{cls.__name__} must subclass noita_rl.agents.Agent"
+            raise TypeError(msg)
         if name in _AGENTS and _AGENTS[name] is not cls:
-            raise ValueError(f"Agent name {name!r} is already used by {_AGENTS[name].__name__}")
+            msg = f"Agent name {name!r} is already used by {_AGENTS[name].__name__}"
+            raise ValueError(msg)
         cls.name = name
         _AGENTS[name] = cls
         return cls
@@ -27,9 +31,8 @@ def agent_class(name: str) -> type[Agent]:
     try:
         return _AGENTS[name]
     except KeyError:
-        raise ValueError(
-            f"Unknown agent {name!r}. Available: {', '.join(available_agents())}"
-        ) from None
+        msg = f"Unknown agent {name!r}. Available: {', '.join(available_agents())}"
+        raise ValueError(msg) from None
 
 
 def available_agents() -> list[str]:
@@ -42,10 +45,11 @@ def resolve_checkpoint(path: Path) -> Path:
         return path
     if (path / "latest" / AGENT_FILE).is_file():
         return path / "latest"
-    raise FileNotFoundError(f"No checkpoint at {path} (expected {AGENT_FILE} or a run directory)")
+    msg = f"No checkpoint at {path} (expected {AGENT_FILE} or a run directory)"
+    raise FileNotFoundError(msg)
 
 
-def load_agent(path: Path, observation_space: gym.Space, action_space: gym.Space) -> Agent:
+def load_agent(path: Path, observation_space: "gym.Space", action_space: "gym.Space") -> Agent:
     path = resolve_checkpoint(path)
     meta = json.loads((path / AGENT_FILE).read_text(encoding="utf-8"))
     agent = agent_class(meta["agent"])(

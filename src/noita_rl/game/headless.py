@@ -1,13 +1,18 @@
-from noita_rl.catalog.curriculum import Assignment
+from typing import TYPE_CHECKING
+
 from noita_rl.game.channel import NO_COMMAND, RESTART, FileChannel
-from noita_rl.game.headless_instance import NoitaInstance
-from noita_rl.spaces import AgentPacket
+from noita_rl.game.step import StepCommand
+
+if TYPE_CHECKING:
+    from noita_rl.catalog.curriculum import Assignment
+    from noita_rl.game.headless_instance import NoitaInstance
+    from noita_rl.spaces import AgentPacket
 
 
 class HeadlessGame:
     def __init__(
         self,
-        instance: NoitaInstance,
+        instance: "NoitaInstance",
         *,
         step_timeout_s: float = 60.0,
         launch_timeout_s: float = 180.0,
@@ -26,8 +31,16 @@ class HeadlessGame:
         return str(self._instance.workdir)
 
     @property
-    def last_assignment(self) -> Assignment | None:
+    def last_assignment(self) -> "Assignment | None":
         return self._last_assignment
+
+    @property
+    def capture(self) -> tuple[int, int, int]:
+        display = self._instance.display
+        if display is None:
+            msg = "Noita display is not running"
+            raise RuntimeError(msg)
+        return display, self._instance.width, self._instance.height
 
     def _alive(self) -> bool:
         return self._instance.running()
@@ -35,15 +48,17 @@ class HeadlessGame:
     def reconnect(self) -> None:
         self._connect(restart=True)
 
-    def _connect(self, restart: bool) -> None:
+    def _connect(self, *, restart: bool) -> None:
         self.channel = None
         while True:
             if restart:
                 self.restarts += 1
                 if self.restarts > self.max_restarts:
-                    raise RuntimeError(
-                        f"Noita crashed {self.restarts} times in {self._instance.workdir}; giving up"
+                    msg = (
+                        f"Noita crashed {self.restarts} times in {self._instance.workdir}; "
+                        "giving up"
                     )
+                    raise RuntimeError(msg)
                 self._instance.restart()
             else:
                 self._instance.start()
@@ -57,19 +72,30 @@ class HeadlessGame:
             self.channel = channel
             return
 
-    def _act(self, mask: int, command: int, repeat: int) -> AgentPacket:
-        assert self.channel is not None
-        return self.channel.act(mask, command, repeat, self.step_timeout_s, alive=self._alive)
+    def _act(self, step: StepCommand, command: int = NO_COMMAND) -> "AgentPacket":
+        channel = self._ensure_channel()
+        return channel.act(
+            step.mask,
+            command,
+            step.repeat,
+            self.step_timeout_s,
+            alive=self._alive,
+            aim_bin=step.aim_bin,
+            aim_r=step.aim_r,
+            shop=step.shop,
+        )
 
     def _ensure_channel(self) -> FileChannel:
         if self.channel is None:
             self._connect(restart=False)
         elif not self._alive():
             self._connect(restart=True)
-        assert self.channel is not None
+        if self.channel is None:
+            msg = "Noita channel is not available"
+            raise RuntimeError(msg)
         return self.channel
 
-    def reset(self, assignment: Assignment | None = None, *, room: int = 1) -> AgentPacket:
+    def reset(self, assignment: "Assignment | None" = None, *, room: int = 1) -> "AgentPacket":
         self._last_assignment = assignment
         for _ in range(3):
             try:
@@ -79,23 +105,27 @@ class HeadlessGame:
                     channel.write_room(assignment.blueprint)
                     channel.write_snapshot(assignment.snap_text)
                 command = RESTART if assignment is not None else room
-                packet = self._act(0, command, 1)
+                packet = self._act(StepCommand(repeat=1), command)
                 for _ in range(20):
                     if packet.episode != before.episode and not packet.terminal:
                         break
-                    packet = self._act(0, NO_COMMAND, 1)
+                    packet = self._act(StepCommand(repeat=1))
                 else:
-                    raise RuntimeError(
-                        f"Noita did not reload room (last: room {packet.room_index}, ep {packet.episode})"
+                    msg = (
+                        "Noita did not reload room "
+                        f"(last: room {packet.room_index}, ep {packet.episode})"
                     )
-                return packet
+                    raise RuntimeError(msg)
             except TimeoutError as error:
                 print(f"Noita stopped answering during reset: {error}", flush=True)
                 self._connect(restart=True)
-        raise RuntimeError(f"Could not reset Noita in {self._instance.workdir}")
+            else:
+                return packet
+        msg = f"Could not reset Noita in {self._instance.workdir}"
+        raise RuntimeError(msg)
 
-    def step(self, mask: int, repeat: int) -> AgentPacket:
-        return self._act(mask, NO_COMMAND, repeat)
+    def step(self, command: StepCommand) -> "AgentPacket":
+        return self._act(command)
 
     def close(self) -> None:
         self.channel = None

@@ -1,9 +1,7 @@
-from __future__ import annotations
-
 import tomllib
 from dataclasses import asdict, fields
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -44,17 +42,19 @@ class Settings(BaseSettings):
         for key in ("steps", "checkpoint_every", "num_envs"):
             value = getattr(self, key)
             if not isinstance(value, int) or value < 1:
-                raise ValueError(f"{key} must be a positive integer")
+                msg = f"{key} must be a positive integer"
+                raise ValueError(msg)
 
     def agent_params(self) -> dict[str, Any]:
         cls = agent_class(self.agent)
         if cls.Params is None:
             if self._agent_mapping:
-                raise ValueError(f"Agent {self.agent!r} accepts no parameters")
+                msg = f"Agent {self.agent!r} accepts no parameters"
+                raise ValueError(msg)
             return {}
         return cls.Params.from_mapping(self._agent_mapping).to_dict()
 
-    def apply_agent_overrides(self, **overrides: Any) -> None:
+    def apply_agent_overrides(self, **overrides: float | bool | str | None) -> None:
         cls = agent_class(self.agent)
         if cls.Params is None:
             return
@@ -80,17 +80,18 @@ class Settings(BaseSettings):
         return data
 
     @classmethod
-    def from_toml(cls, path: Path) -> Settings:
+    def from_toml(cls, path: Path) -> Self:
         with Path(path).open("rb") as file:
             return cls.from_mapping(tomllib.load(file))
 
     @classmethod
-    def from_mapping(cls, data: dict[str, Any]) -> Settings:
+    def from_mapping(cls, data: dict[str, Any]) -> Self:
         agent_name = str(data.get("agent") or "reinforce")
         known = set(cls.model_fields) - {"headless", "reinforce"}
         headless_block = data.get("headless")
         if not isinstance(headless_block, dict):
-            raise ValueError("config needs a [headless] table")
+            msg = "config needs a [headless] table"
+            raise TypeError(msg)
         headless = HeadlessEnvParams.from_mapping(headless_block)
         agent_block = data.get(agent_name)
         if not isinstance(agent_block, dict):

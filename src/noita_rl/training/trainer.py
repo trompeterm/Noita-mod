@@ -1,18 +1,21 @@
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import gymnasium as gym
 import numpy as np
 
 from noita_rl.agents.base import Agent, Transition
 from noita_rl.journal.logger import RunLogger
 from noita_rl.training.evaluate_episodes import _info_at
 
+if TYPE_CHECKING:
+    import gymnasium as gym
+
 
 class Trainer:
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         agent: Agent,
-        env: gym.Env,
+        env: "gym.Env",
         output: Path,
         *,
         steps: int,
@@ -106,14 +109,14 @@ class Trainer:
         episode_lengths = np.zeros(n, dtype=np.int64)
         end = self.step + self.steps
         while self.step < end:
-            actions = np.array([agent.act(obs[i], explore=True) for i in range(n)], dtype=np.int64)
+            actions = np.stack([agent.act(obs[i], explore=True) for i in range(n)])
             next_obs, rewards, terminated, truncated, infos = env.step(actions)
             for i in range(n):
                 info = _info_at(infos, i)
                 agent.observe(
                     Transition(
                         obs[i],
-                        int(actions[i]),
+                        actions[i].copy(),
                         float(rewards[i]),
                         next_obs[i],
                         bool(terminated[i]),

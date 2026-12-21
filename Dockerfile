@@ -4,7 +4,7 @@ RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y --no-in
         wine wine32:i386 wine64 \
         libgl1:i386 libgl1-mesa-dri:i386 libglx-mesa0:i386 libgl1-mesa-dri libglx-mesa0 \
         libasound2t64:i386 libpulse0:i386 \
-        xvfb xauth x11-utils x11-xserver-utils xdotool openbox \
+        xvfb xauth x11-utils x11-xserver-utils xdotool openbox ffmpeg \
         python3 python3-venv python3-numpy python3-pil python3-xlib \
         ca-certificates procps file curl \
         libegl1:i386 libopengl0:i386 libglu1-mesa:i386 libxv1:i386 \

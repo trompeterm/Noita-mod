@@ -4,7 +4,7 @@ Permadeath plus a small room set produces two failure modes: the policy overfits
 
 ## What we already do
 
-Courses are ordered NRE2 rooms. Success advances `room_index`; death / left_room / timeout restart the same room (`step_from_packets`). Timeouts are truncated. `episodes.csv` logs `reason`, `return`, `length`. Built-ins are `flat` and `step`. Play-test in the editor is a human (or scriptable) demonstrator, not wired into training.
+Default train is `course = skills`: inverse-visit / frontier caves, compose, ~50% failure snapshots when a death snap exists. Timeouts are truncated. `episodes.csv` logs `reason`, `return`, `length`, `skill`. Dump names `flat`/`lava`/`water`/`enemies` are probes, not the train pool. Editor play-test is a human demonstrator, not wired into training.
 
 ## Scale room variety
 

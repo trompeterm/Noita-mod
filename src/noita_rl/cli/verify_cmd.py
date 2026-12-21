@@ -1,8 +1,10 @@
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 from noita_rl import verify as verify_suite
 from noita_rl.cli.debug import dump_obs_all
+from noita_rl.cli.paths import RUNS_DIR
 
 
 def verify(
@@ -19,4 +21,5 @@ def verify(
     if not work:
         print("verify --headless needs NOITA_WORKDIR or --workdir")
         return 1
-    return dump_obs_all(workdir=work, output=output)
+    out = output or RUNS_DIR / f"{datetime.now(UTC):%Y%m%d-%H%M%S}-verify"
+    return dump_obs_all(workdir=work, output=out)

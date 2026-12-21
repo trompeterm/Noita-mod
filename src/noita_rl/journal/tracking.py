@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import csv
 import getpass
 import json
@@ -52,7 +50,7 @@ class MlflowRun:
                 run_name=Path(output).name,
                 tags={k: v for k, v in described.items() if v},
             ).info.run_id
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError) as error:
             self._give_up(error)
 
     def _experiment_id(self) -> str:
@@ -60,7 +58,7 @@ class MlflowRun:
         if experiment is None:
             try:
                 return self.client.create_experiment(EXPERIMENT)
-            except Exception:
+            except (OSError, RuntimeError, ValueError):
                 experiment = self.client.get_experiment_by_name(EXPERIMENT)
                 if experiment is None:
                     raise
@@ -68,7 +66,8 @@ class MlflowRun:
 
     def _give_up(self, error: Exception) -> None:
         print(
-            f"MLflow logging is off for this run ({type(error).__name__}: {error}); training continues.",
+            f"MLflow logging is off for this run ({type(error).__name__}: {error}); "
+            "training continues.",
             flush=True,
         )
         self.run_id = None
@@ -81,7 +80,10 @@ class MlflowRun:
         self._batch(metrics=values, when=when)
 
     def _batch(
-        self, params: dict[str, str] | None = None, metrics=(), when: float | None = None
+        self,
+        params: dict[str, str] | None = None,
+        metrics: tuple[tuple[int, str, float], ...] = (),
+        when: float | None = None,
     ) -> None:
         if self.run_id is None or self.client is None or Metric is None or Param is None:
             return
@@ -94,7 +96,7 @@ class MlflowRun:
                     metrics=rows[start : start + 1000],
                     params=[Param(k, v) for k, v in (params or {}).items()],
                 )
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError) as error:
             self._give_up(error)
 
     def close(self, status: str = "FINISHED") -> None:
@@ -102,7 +104,7 @@ class MlflowRun:
             return
         try:
             self.client.set_terminated(self.run_id, status)
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError) as error:
             self._give_up(error)
         self.run_id = None
 

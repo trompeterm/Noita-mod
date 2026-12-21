@@ -7,3 +7,7 @@ build/
 *.egg-info/
 .env
 output/
+game/rooms/editor/
+game/rooms/room-*.json
+game/courses/
+.pytest_cache/

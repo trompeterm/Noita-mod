@@ -1,15 +1,18 @@
 import json
 import re
-from collections.abc import Iterator
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING
 
-from noita_rl.game.modsettings import Value
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from noita_rl.game.modsettings import Value
 
 SYNC_REQUEST_KEY = "noita_rl.editor_sync_request"
 
 
-def room_paths(settings: dict[str, Value]) -> Iterator[tuple[Path, str]]:
+def room_paths(settings: dict[str, "Value"]) -> "Iterator[tuple[Path, str]]":
     editor_paths = {"noita_rl.editor_draft": Path("editor/draft.json")}
     editor_paths.update(
         {f"noita_rl.editor_slot_{slot}": Path(f"editor/slot-{slot}.json") for slot in range(1, 4)}
@@ -24,14 +27,14 @@ def room_paths(settings: dict[str, Value]) -> Iterator[tuple[Path, str]]:
             yield editor_paths[key], blueprint
 
 
-def sync_rooms(settings: dict[str, Value], output: Path) -> Iterator[Path]:
+def sync_rooms(settings: dict[str, "Value"], output: Path) -> "Iterator[Path]":
     for relative, blueprint in room_paths(settings):
         path = output / relative
         if write_export(path, {"rooms": [blueprint]}):
             yield path
 
 
-def course_room_ids(settings: dict[str, Value], slot: int) -> list[str]:
+def course_room_ids(settings: dict[str, "Value"], slot: int) -> list[str]:
     return [
         room_id
         for room_id in str(settings.get(f"noita_rl.course_slot_{slot}") or "").split(",")
@@ -39,19 +42,18 @@ def course_room_ids(settings: dict[str, Value], slot: int) -> list[str]:
     ]
 
 
-def course_blueprints(settings: dict[str, Value], ids: list[str]) -> list[str]:
+def course_blueprints(settings: dict[str, "Value"], ids: list[str]) -> list[str]:
     rooms = []
     for room_id in ids:
         blueprint = settings.get(f"noita_rl.room_{room_id}")
         if not isinstance(blueprint, str):
-            raise ValueError(
-                f"Room {room_id} is missing: open it in the editor and click Save for courses"
-            )
+            msg = f"Room {room_id} is missing: open it in the editor and click Save for courses"
+            raise TypeError(msg)
         rooms.append(blueprint)
     return rooms
 
 
-def sync_courses(settings: dict[str, Value], output: Path) -> Iterator[Path]:
+def sync_courses(settings: dict[str, "Value"], output: Path) -> "Iterator[Path]":
     problems = []
     for slot in range(1, 10):
         ids = course_room_ids(settings, slot)

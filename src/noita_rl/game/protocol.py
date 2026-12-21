@@ -1,12 +1,14 @@
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from noita_rl.catalog.curriculum import Assignment
-from noita_rl.spaces import AgentPacket
+if TYPE_CHECKING:
+    from noita_rl.catalog.curriculum import Assignment
+    from noita_rl.game.step import StepCommand
+    from noita_rl.spaces import AgentPacket
 
 
 class Game(Protocol):
-    def reset(self, assignment: Assignment | None = None, *, room: int = 1) -> AgentPacket: ...
-    def step(self, mask: int, repeat: int) -> AgentPacket: ...
+    def reset(self, assignment: "Assignment | None" = None, *, room: int = 1) -> "AgentPacket": ...
+    def step(self, command: "StepCommand") -> "AgentPacket": ...
     def reconnect(self) -> None: ...
     def close(self) -> None: ...
 

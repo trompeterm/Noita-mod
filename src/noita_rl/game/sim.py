@@ -1,13 +1,20 @@
 from dataclasses import replace
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-from noita_rl.catalog.curriculum import Assignment
 from noita_rl.game.fixture import build_packet_bytes
 from noita_rl.spaces import BUTTONS, AgentPacket, Reason, parse_packet
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from noita_rl.catalog.curriculum import Assignment
+    from noita_rl.game.step import StepCommand
+
+_GOAL_X = 148.0
+
 
 class SimGame:
-    def __init__(self, workdir: Path) -> None:
+    def __init__(self, workdir: "Path") -> None:
         self._workdir = workdir
         self._episode = 1
         self._frame = 0
@@ -37,7 +44,7 @@ class SimGame:
             buttons=frozenset(),
         )
 
-    def reset(self, assignment: Assignment | None = None, *, room: int = 1) -> AgentPacket:
+    def reset(self, _assignment: "Assignment | None" = None, *, room: int = 1) -> AgentPacket:
         if self._new_episode_after_terminal:
             self._episode += 1
             self._new_episode_after_terminal = False
@@ -48,7 +55,8 @@ class SimGame:
         self._episode_return = 0.0
         return self._packet()
 
-    def step(self, mask: int, repeat: int) -> AgentPacket:
+    def step(self, command: "StepCommand") -> AgentPacket:
+        mask, repeat = command.mask, command.repeat
         buttons = frozenset(name for bit, name in enumerate(BUTTONS) if mask >> bit & 1)
         self._frame += repeat
         self._steps += repeat
@@ -61,7 +69,7 @@ class SimGame:
         terminal = False
         reason = Reason.NONE
         in_goal = False
-        if self._x >= 148.0:
+        if self._x >= _GOAL_X:
             terminal = True
             reason = Reason.SUCCESS
             in_goal = True

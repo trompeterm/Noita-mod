@@ -68,10 +68,11 @@ def compare(*runs: Path, last: int = 100) -> int:
     print(header)
     print("-" * len(header))
     for s in sorted(summaries, key=lambda s: s["recent_success"], reverse=True):
+        cleared = s["cleared_rooms"]
         print(
-            f"{s['run'][:36]:<36} {s['agent']:<10} {s['env']:<6} {s['steps']:>8} {s['episodes']:>8} "
-            f"{s['success']:>8.1%} {s['recent_success']:>8.1%} {s['recent_return']:>8.2f} "
-            f"{s['cleared_rooms']:>5}"
+            f"{s['run'][:36]:<36} {s['agent']:<10} {s['env']:<6} {s['steps']:>8} "
+            f"{s['episodes']:>8} {s['success']:>8.1%} {s['recent_success']:>8.1%} "
+            f"{s['recent_return']:>8.2f} {cleared:>5}"
         )
     print(
         f"\n'last {last}': success rate over each run's last {last} episodes; "
@@ -93,10 +94,10 @@ def summarize(run: Path, last: int) -> dict:
             rows = list(csv.DictReader(file))
     recent = rows[-last:]
 
-    def rate(items):
+    def rate(items: list[dict[str, str]]) -> float:
         return sum(r["is_success"] == "True" for r in items) / len(items) if items else 0.0
 
-    def mean_return(items):
+    def mean_return(items: list[dict[str, str]]) -> float:
         return sum(float(r["return"]) for r in items) / len(items) if items else 0.0
 
     cleared = {

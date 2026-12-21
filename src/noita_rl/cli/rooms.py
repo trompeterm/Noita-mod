@@ -1,3 +1,4 @@
+import contextlib
 import json
 from pathlib import Path
 
@@ -34,10 +35,8 @@ def show(blueprint: str) -> int:
             build_cave(skill=Skill(name_or_bp), difficulty=0, seed=0, name=name_or_bp)
         )
     else:
-        try:
+        with contextlib.suppress(ValueError):
             name_or_bp = resolve_blueprint(name_or_bp)
-        except ValueError:
-            pass
     try:
         room = decode(name_or_bp)
     except ValueError:
@@ -52,7 +51,8 @@ def show(blueprint: str) -> int:
         f"name={room.name}  size={room.width}x{room.height}  objective={obj}  time_limit={seconds}s"
     )
     print(f"spawn_cell={room.spawn}  goal={goal}")
-    print(name_or_bp[:120] + ("..." if len(name_or_bp) > 120 else ""))
+    preview_len = 120
+    print(name_or_bp[:preview_len] + ("..." if len(name_or_bp) > preview_len else ""))
     return 0
 
 

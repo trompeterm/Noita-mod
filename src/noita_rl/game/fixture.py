@@ -5,8 +5,10 @@ from noita_rl.spaces import (
     GOLD_SLOTS,
     MATERIAL_PATCH,
     PACKET_BYTES,
+    QUICK_SLOTS,
     RAYS,
     SENSOR_VECTOR_SIZE,
+    WAND_SPELLS,
     HeldKind,
     Material,
     Objective,
@@ -22,7 +24,7 @@ def build_packet_bytes() -> bytes:
     materials = tuple(Material.AIR for _ in range(MATERIAL_PATCH * MATERIAL_PATCH))
     head = (
         b"NR",
-        4,
+        5,
         0,
         1000,
         1,
@@ -67,13 +69,25 @@ def build_packet_bytes() -> bytes:
         body.extend([0, 0])
     body.append(RAYS)
     body.extend([ray_dist] * RAYS * 2)
+    body.extend([int(Material.AIR)] * RAYS)
+    body.extend([6, 1, 0, 0, 0, 0])
+    body.extend([int(HeldKind.WAND)] * QUICK_SLOTS)
+    body.extend([1] + [0] * (WAND_SPELLS - 1))
+    body.extend([0] * ENEMY_SLOTS)
     payload = bytearray(_HEAD_PACK.pack(*head) + _BODY_PACK.pack(*body, 0))
     length = len(payload) - 4
     payload[3:5] = length.to_bytes(2, "little")
     crc = checksum(bytes(payload[:length]))
     payload[-4:] = crc.to_bytes(4, "little")
-    assert len(payload) == PACKET_BYTES
+    if len(payload) != PACKET_BYTES:
+        msg = f"packet length {len(payload)}, expected {PACKET_BYTES}"
+        raise ValueError(msg)
     return bytes(payload)
+
+
+_FIXTURE_X = 24.0
+_FIXTURE_Y = 16.0
+_FIXTURE_GOAL_DX = 120.0
 
 
 def self_check() -> list[str]:
@@ -83,9 +97,9 @@ def self_check() -> list[str]:
         packet = parse_packet(data)
     except ValueError as exc:
         return [f"parse_packet: {exc}"]
-    if packet.x != 24.0 or packet.y != 16.0:
+    if packet.x != _FIXTURE_X or packet.y != _FIXTURE_Y:
         errors.append(f"position {packet.x},{packet.y}")
-    if not packet.has_goal or packet.goal_dx != 120.0:
+    if not packet.has_goal or packet.goal_dx != _FIXTURE_GOAL_DX:
         errors.append("goal vector")
     vec = sensor_vector(packet)
     if vec.shape[0] != SENSOR_VECTOR_SIZE:

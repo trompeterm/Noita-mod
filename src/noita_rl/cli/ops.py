@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import json
 import shutil
 import struct
@@ -22,6 +20,8 @@ from noita_rl.game.sync import (
 )
 from noita_rl.settings import Settings
 
+_MOD_SETTING_VALUE_MAX = 120
+
 
 def mod_settings_path(path: Path | None) -> Path:
     return path if path is not None else default_mod_settings_path()
@@ -37,6 +37,7 @@ def settings_show() -> int:
 def settings_install(
     source: Path | None = None,
     dest: Path | None = None,
+    *,
     force: bool = False,
 ) -> int:
     cfg = Settings()
@@ -65,7 +66,9 @@ def mod_settings_show(path: Path | None = None) -> int:
         if not name.startswith("noita_rl."):
             continue
         shown = (
-            value if not isinstance(value, str) or len(value) <= 120 else f"<{len(value)} chars>"
+            value
+            if not isinstance(value, str) or len(value) <= _MOD_SETTING_VALUE_MAX
+            else f"<{len(value)} chars>"
         )
         print(f"  {name} = {shown}")
     stage = settings.get("noita_rl.debug_stage")
@@ -99,15 +102,38 @@ def mod_settings_export(slot: int = 1, out: Path | None = None, path: Path | Non
     return 0
 
 
+def _sync_once(
+    source: Path,
+    output: Path,
+    course_output: Path,
+    *,
+    on_request: bool,
+    last_request: object,
+) -> tuple[object, bool]:
+    settings = read_mod_settings(source)
+    request = settings.get(SYNC_REQUEST_KEY)
+    if on_request and (request is None or request == last_request):
+        return last_request, False
+    for saved in sync_rooms(settings, output):
+        print(f"Saved {saved}", flush=True)
+    for saved in sync_courses(settings, course_output):
+        print(f"Saved {saved}", flush=True)
+    if on_request:
+        print(f"Synced rooms to {output} and courses to {course_output}", flush=True)
+    return request, True
+
+
 def mod_settings_sync(
     out: Path | None = None,
     courses_out: Path | None = None,
     path: Path | None = None,
+    *,
     watch: bool = False,
     on_request: bool = False,
 ) -> int:
     if watch and on_request:
-        raise ValueError("Use at most one of --watch and --on-request")
+        msg = "Use at most one of --watch and --on-request"
+        raise ValueError(msg)
     source = mod_settings_path(path)
     output = out if out is not None else Path("game/rooms")
     course_output = courses_out if courses_out is not None else output.parent / "courses"
@@ -120,18 +146,13 @@ def mod_settings_sync(
     try:
         while True:
             try:
-                settings = read_mod_settings(source)
-                request = settings.get(SYNC_REQUEST_KEY)
-                if not on_request or (request is not None and request != last_request):
-                    for saved in sync_rooms(settings, output):
-                        print(f"Saved {saved}", flush=True)
-                    for saved in sync_courses(settings, course_output):
-                        print(f"Saved {saved}", flush=True)
-                    if on_request:
-                        print(
-                            f"Synced rooms to {output} and courses to {course_output}", flush=True
-                        )
-                    last_request = request
+                last_request, _changed = _sync_once(
+                    source,
+                    output,
+                    course_output,
+                    on_request=on_request,
+                    last_request=last_request,
+                )
             except (OSError, ValueError, IndexError, struct.error) as error:
                 message = f"Could not sync all rooms and courses from {source}: {error}"
                 if message != previous_error:
@@ -152,11 +173,13 @@ def noita_is_running() -> bool:
     if sys.platform != "win32":
         return False
     try:
-        out = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq noita.exe", "/NH"],
+        tasklist = shutil.which("tasklist") or "tasklist"
+        out = subprocess.run(  # noqa: S603
+            [tasklist, "/FI", "IMAGENAME eq noita.exe", "/NH"],
             capture_output=True,
             text=True,
             timeout=10,
+            check=False,
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return False

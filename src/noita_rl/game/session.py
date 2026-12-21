@@ -1,20 +1,24 @@
 import os
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import gymnasium as gym
 from gymnasium.vector import AsyncVectorEnv
 
 from noita_rl.catalog.curriculum import curriculum_named
 from noita_rl.catalog.load import load_course
-from noita_rl.env import MOVEMENT_ACTIONS, CourseEnv
-from noita_rl.env_params import HeadlessEnvParams
+from noita_rl.env import CourseEnv
 from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.headless_instance import NoitaInstance
 from noita_rl.game.resolve import resolve_game_dir
 
+if TYPE_CHECKING:
+    import gymnasium as gym
 
-def resolve_gpu(params: HeadlessEnvParams) -> str:
+    from noita_rl.env_params import HeadlessEnvParams
+
+
+def resolve_gpu(params: "HeadlessEnvParams") -> str:
     if params.gpu:
         return params.gpu
     from_env = os.environ.get("NOITA_GPU", "").strip()
@@ -35,10 +39,9 @@ def gpu_device(gpu: str, index: int) -> str:
 def open_headless(
     game_dir: Path,
     workdir: Path,
-    params: HeadlessEnvParams,
+    params: "HeadlessEnvParams",
     *,
     index: int = 0,
-    action_buttons=MOVEMENT_ACTIONS,
 ) -> CourseEnv:
     curriculum = curriculum_named(params.course) if isinstance(params.course, str) else None
     rooms = load_course(params.course)
@@ -48,6 +51,7 @@ def open_headless(
         rooms,
         render_threads=params.render_threads,
         overlay=params.overlay,
+        world=params.world,
         gpu=gpu_device(resolve_gpu(params), index),
     )
     return CourseEnv(
@@ -55,7 +59,6 @@ def open_headless(
         curriculum=curriculum,
         room=params.room,
         action_repeat=params.action_repeat,
-        action_buttons=action_buttons,
         rng_seed=index,
     )
 
@@ -63,11 +66,12 @@ def open_headless(
 def open_headless_vec(
     game_dir: Path,
     workdir: Path,
-    params: HeadlessEnvParams,
+    params: "HeadlessEnvParams",
     num_envs: int,
-) -> gym.Env:
+) -> "gym.Env":
     if num_envs < 1:
-        raise ValueError("num_envs must be at least 1")
+        msg = "num_envs must be at least 1"
+        raise ValueError(msg)
     factories = [
         partial(open_headless, game_dir, workdir, params, index=i) for i in range(num_envs)
     ]
@@ -81,5 +85,6 @@ def resolve_headless_paths(
     game = Path(game_dir) if game_dir else resolve_game_dir()
     work = workdir or os.environ.get("NOITA_WORKDIR", "")
     if not work:
-        raise ValueError("NOITA_WORKDIR or --workdir is required for headless runs")
+        msg = "NOITA_WORKDIR or --workdir is required for headless runs"
+        raise ValueError(msg)
     return game, Path(work)

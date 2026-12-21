@@ -1,5 +1,4 @@
-from __future__ import annotations
-
+import contextlib
 import ctypes
 import fcntl
 import os
@@ -7,8 +6,11 @@ import shutil
 import signal
 import subprocess
 import time
-from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
 
 from noita_rl.game.provision import provision
 
@@ -18,21 +20,22 @@ GAMEMODE_INDEX = 4
 
 
 class NoitaInstance:
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         game_dir: Path,
         workdir: Path,
-        rooms: Sequence[str],
+        rooms: "Sequence[str]",
         *,
         width: int = 1280,
         height: int = 720,
         internal_size: tuple[int, int] | None = None,
         render_threads: int = 2,
         overlay: bool = False,
+        world: str = "skills",
         mod_source: Path = MOD_SOURCE,
         prefix_template: Path | None = None,
         gpu: str = "",
-        log=print,
+        log: "Callable[[str], None]" = print,
     ) -> None:
         self.game_dir = Path(game_dir)
         self.workdir = Path(workdir)
@@ -40,6 +43,7 @@ class NoitaInstance:
         self.width, self.height, self.internal_size = width, height, internal_size
         self.render_threads = render_threads
         self.overlay = overlay
+        self.world = world
         self.gpu = gpu
         self.mod_source = Path(mod_source)
         self.shared = self.workdir.parent / "noita_rl_shared"
@@ -80,28 +84,36 @@ class NoitaInstance:
             return
         template = self.prefix_template
         template.parent.mkdir(parents=True, exist_ok=True)
-        with open(template.parent / (template.name + ".lock"), "w") as lock:
+        lock_path = template.parent / f"{template.name}.lock"
+        with lock_path.open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if not (template / "system.reg").exists():
                 self.log(f"Creating Wine prefix template {template}")
                 env = self._wine_env()
                 env["WINEPREFIX"] = str(template)
-                subprocess.run(
-                    ["wineboot", "--init"],
+                wineboot = shutil.which("wineboot") or "wineboot"
+                subprocess.run(  # noqa: S603
+                    [wineboot, "--init"],
                     env=env,
                     check=True,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     timeout=300,
                 )
-                subprocess.run(["wineserver", "-w"], env=env, timeout=120)
+                wineserver = shutil.which("wineserver") or "wineserver"
+                subprocess.run(  # noqa: S603
+                    [wineserver, "-w"],
+                    env=env,
+                    check=True,
+                    timeout=120,
+                )
         shutil.rmtree(self.prefix, ignore_errors=True)
         shutil.copytree(template, self.prefix, symlinks=True)
 
     def _staged_mod(self) -> Path:
         staged = self.shared / "mod_source"
         self.shared.mkdir(parents=True, exist_ok=True)
-        with open(self.shared / "mod_source.lock", "w") as lock:
+        with (self.shared / "mod_source.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if not (staged / "mod.xml").exists():
                 tmp = staged.with_name("mod_source.tmp")
@@ -125,9 +137,8 @@ class NoitaInstance:
             'request_no_api_restrictions="0"', 'request_no_api_restrictions="1"'
         )
         if 'request_no_api_restrictions="1"' not in unrestricted:
-            raise RuntimeError(
-                f"Can't enable the file channel: no request_no_api_restrictions in {mod}"
-            )
+            msg = f"Can't enable the file channel: no request_no_api_restrictions in {mod}"
+            raise RuntimeError(msg)
         (mod / "mod.xml").write_text(unrestricted, encoding="utf-8")
         provision(
             self.game,
@@ -137,33 +148,37 @@ class NoitaInstance:
             height=self.height,
             internal_size=self.internal_size,
             sandbox=False,
-            extra={"noita_rl.channel": "."},
+            extra={"noita_rl.channel": ".", "noita_rl.world": self.world},
         )
 
     def _start_xvfb(self) -> None:
         read, write = os.pipe()
-        self._xvfb = subprocess.Popen(
-            [
-                "Xvfb",
-                "-displayfd",
-                str(write),
-                "-screen",
-                "0",
-                f"{self.width}x{self.height}x24",
-                "-nolisten",
-                "tcp",
-            ],
-            pass_fds=(write,),
-            stdout=subprocess.DEVNULL,
-            stderr=open(self.workdir / "xvfb.log", "wb"),
-            start_new_session=True,
-            preexec_fn=_die_with_parent,
-        )
+        xvfb = shutil.which("Xvfb") or "Xvfb"
+        log_path = self.workdir / "xvfb.log"
+        with log_path.open("wb") as log_file:
+            self._xvfb = subprocess.Popen(  # noqa: S603
+                [
+                    xvfb,
+                    "-displayfd",
+                    str(write),
+                    "-screen",
+                    "0",
+                    f"{self.width}x{self.height}x24",
+                    "-nolisten",
+                    "tcp",
+                ],
+                pass_fds=(write,),
+                stdout=subprocess.DEVNULL,
+                stderr=log_file,
+                start_new_session=True,
+                preexec_fn=_die_with_parent,  # noqa: PLW1509
+            )
         os.close(write)
         with os.fdopen(read) as pipe:
             number = pipe.readline().strip()
         if not number:
-            raise RuntimeError(f"Xvfb did not start; see {self.workdir / 'xvfb.log'}")
+            msg = f"Xvfb did not start; see {self.workdir / 'xvfb.log'}"
+            raise RuntimeError(msg)
         self.display = int(number)
 
     def start(self) -> None:
@@ -174,9 +189,14 @@ class NoitaInstance:
         self._build_game_dir()
         for stale in ("noita_rl_obs.bin", "noita_rl_act.txt"):
             (self.game / stale).unlink(missing_ok=True)
-        command = ["vglrun", "-d", self.gpu] if self.gpu else []
+        wine = shutil.which("wine") or "wine"
+        command: list[str] = []
+        if self.gpu:
+            vglrun = shutil.which("vglrun")
+            if vglrun:
+                command += [vglrun, "-d", self.gpu]
         command += [
-            "wine",
+            wine,
             "explorer",
             f"/desktop=noita,{self.width}x{self.height}",
             "noita.exe",
@@ -185,15 +205,17 @@ class NoitaInstance:
             "-gamemode",
             str(GAMEMODE_INDEX),
         ]
-        self._wine = subprocess.Popen(
-            command,
-            cwd=self.game,
-            env=self._wine_env(),
-            stdout=open(self.workdir / "noita.log", "wb"),
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            preexec_fn=_die_with_parent,
-        )
+        noita_log = self.workdir / "noita.log"
+        with noita_log.open("wb") as log_file:
+            self._wine = subprocess.Popen(  # noqa: S603
+                command,
+                cwd=self.game,
+                env=self._wine_env(),
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                preexec_fn=_die_with_parent,  # noqa: PLW1509
+            )
         renderer = f"GPU {self.gpu}" if self.gpu else "software OpenGL"
         self.log(f"Started Noita on display :{self.display} in {self.workdir} ({renderer})")
 
@@ -202,16 +224,16 @@ class NoitaInstance:
 
     def close(self) -> None:
         if self._wine is not None:
-            try:
-                subprocess.run(
-                    ["wineserver", "-k"],
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                wineserver = shutil.which("wineserver") or "wineserver"
+                subprocess.run(  # noqa: S603
+                    [wineserver, "-k"],
                     env=self._wine_env(),
                     timeout=20,
+                    check=False,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-            except (OSError, subprocess.TimeoutExpired):
-                pass
             _kill_group(self._wine)
             self._wine = None
         if self._xvfb is not None:
@@ -237,8 +259,6 @@ def _kill_group(process: subprocess.Popen) -> None:
     while process.poll() is None and time.monotonic() < deadline:
         time.sleep(0.05)
     if process.poll() is None:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         process.wait()

@@ -1,7 +1,7 @@
 import json
 import random
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PIL import Image, ImageDraw
 
@@ -15,6 +15,13 @@ from noita_rl.catalog.cave import (
 )
 from noita_rl.catalog.curriculum import Curriculum
 from noita_rl.catalog.nre3 import Material, Room, encode, problem
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+_MAX_STEEL_RATIO = 0.2
+_MIN_AIR_RATIO = 0.04
+_MAX_AIR_RATIO = 0.55
 
 _PALETTE = {
     Material.AIR: (20, 20, 30),
@@ -66,16 +73,19 @@ def room_image(room: Room, scale: int = 4) -> Image.Image:
     return img
 
 
-def write_preview(room: Room, path: Path) -> None:
+def write_preview(room: Room, path: "Path") -> None:
     steel = steel_ratio(room.tiles)
-    if steel > 0.2:
-        raise ValueError(f"steel-heavy layout {room.name}")
+    if steel > _MAX_STEEL_RATIO:
+        msg = f"steel-heavy layout {room.name}"
+        raise ValueError(msg)
     air = air_ratio(room.tiles)
-    if air < 0.04 or air > 0.55:
-        raise ValueError(f"not a cave {room.name}: air={air:.3f}")
+    if air < _MIN_AIR_RATIO or air > _MAX_AIR_RATIO:
+        msg = f"not a cave {room.name}: air={air:.3f}"
+        raise ValueError(msg)
     err = problem(room)
     if err:
-        raise ValueError(f"{room.name}: {err}")
+        msg = f"{room.name}: {err}"
+        raise ValueError(msg)
     path.parent.mkdir(parents=True, exist_ok=True)
     room_image(room).save(path)
 
@@ -96,7 +106,7 @@ def _row(room: Room, skill: Skill, difficulty: int, seed: int, second: Skill | N
     )
 
 
-def write_bank(out_dir: Path, *, seeds: int = 32) -> Path:
+def write_bank(out_dir: "Path", *, seeds: int = 32) -> "Path":
     out_dir.mkdir(parents=True, exist_ok=True)
     rows: list[BankRow] = []
     hashes: set[str] = set()
@@ -139,7 +149,7 @@ def write_bank(out_dir: Path, *, seeds: int = 32) -> Path:
     return path
 
 
-def preview_curriculum(out_dir: Path, *, seeds: int = 4, difficulties: int = 4) -> list[Path]:
+def preview_curriculum(out_dir: "Path", *, seeds: int = 4, difficulties: int = 4) -> list["Path"]:
     paths: list[Path] = []
     for skill in SKILLS:
         for d in range(difficulties):

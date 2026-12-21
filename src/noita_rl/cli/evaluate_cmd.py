@@ -2,13 +2,26 @@ import csv
 import json
 import os
 from pathlib import Path
+from typing import Any, TextIO
 
 from noita_rl.agents import load_agent
 from noita_rl.agents.registry import resolve_checkpoint
 from noita_rl.cli.paths import under_output
+from noita_rl.env import MAX_COURSE_ROOM
 from noita_rl.env_params import HeadlessEnvParams
 from noita_rl.game.session import open_headless, resolve_headless_paths
 from noita_rl.training.evaluate_episodes import run_episodes
+
+_EVAL_FIELDS = [
+    "episode",
+    "room",
+    "skill",
+    "difficulty",
+    "reason",
+    "is_success",
+    "return",
+    "game_seconds",
+]
 
 
 def run_config(checkpoint: Path) -> dict:
@@ -19,7 +32,49 @@ def run_config(checkpoint: Path) -> dict:
     return {}
 
 
-def evaluate(
+def _headless_eval_params(checkpoint: Path, action_repeat: int | None) -> HeadlessEnvParams:
+    config = run_config(checkpoint)
+    headless_block = config.get("headless")
+    if not isinstance(headless_block, dict):
+        msg = "run config.json needs a headless section from training"
+        raise TypeError(msg)
+    params = HeadlessEnvParams.from_mapping(headless_block)
+    if action_repeat is not None:
+        params.action_repeat = action_repeat
+    return params
+
+
+def _open_eval_writer(output: Path | None) -> TextIO | None:
+    if not output:
+        return None
+    out_path = under_output(output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    return out_path.open("x", newline="", encoding="utf-8")
+
+
+def _print_eval_rows(results: list[dict[str, Any]], episodes: int) -> None:
+    for row in results:
+        print(
+            f"Attempt {row['episode']}/{episodes} | room {row['room']} "
+            f"{row.get('skill') or ''} | {row['reason']} | "
+            f"return {row['return']:.3f} | {row['game_seconds']:.1f}s",
+            flush=True,
+        )
+
+
+def _print_eval_summary(results: list[dict[str, Any]]) -> None:
+    if not results:
+        return
+    successes = sum(row["is_success"] for row in results)
+    mean_return = sum(row["return"] for row in results) / len(results)
+    print(
+        f"{len(results)} completed room attempts: {successes / len(results):.1%} success, "
+        f"mean return {mean_return:.3f}.",
+        flush=True,
+    )
+
+
+def evaluate(  # noqa: PLR0913
     checkpoint: Path,
     *,
     episodes: int = 10,
@@ -29,42 +84,25 @@ def evaluate(
     output: Path | None = None,
 ) -> int:
     if episodes < 1:
-        raise ValueError("episodes must be positive")
+        msg = "episodes must be positive"
+        raise ValueError(msg)
     checkpoint = resolve_checkpoint(checkpoint)
-    if room is not None and room > 999:
-        raise ValueError("room must be in 1..999")
-    config = run_config(checkpoint)
-    headless_block = config.get("headless")
-    if not isinstance(headless_block, dict):
-        raise ValueError("run config.json needs a headless section from training")
-    params = HeadlessEnvParams.from_mapping(headless_block)
-    if action_repeat is not None:
-        params.action_repeat = action_repeat
+    if room is not None and room > MAX_COURSE_ROOM:
+        msg = f"room must be in 1..{MAX_COURSE_ROOM}"
+        raise ValueError(msg)
+    params = _headless_eval_params(checkpoint, action_repeat)
     game_dir, workdir = resolve_headless_paths(
         os.environ.get("NOITA_GAME_DIR"),
         os.environ.get("NOITA_WORKDIR"),
     )
     gym_env = open_headless(game_dir, workdir, params)
-    results = []
+    results: list[dict[str, Any]] = []
     handle = None
     status = 0
     try:
         policy = load_agent(checkpoint, gym_env.observation_space, gym_env.action_space)
-        if output:
-            out_path = under_output(output)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            handle = out_path.open("x", newline="", encoding="utf-8")
-        fields = [
-            "episode",
-            "room",
-            "skill",
-            "difficulty",
-            "reason",
-            "is_success",
-            "return",
-            "game_seconds",
-        ]
-        writer = csv.DictWriter(handle, fieldnames=fields) if handle else None
+        handle = _open_eval_writer(output)
+        writer = csv.DictWriter(handle, fieldnames=_EVAL_FIELDS) if handle else None
         if writer:
             writer.writeheader()
         print(
@@ -79,16 +117,11 @@ def evaluate(
             print("Evaluation interrupted.", flush=True)
             status = 130
             results = []
-        for row in results:
-            if writer:
+        if writer:
+            for row in results:
                 writer.writerow(row)
                 handle.flush()
-            print(
-                f"Attempt {row['episode']}/{episodes} | room {row['room']} "
-                f"{row.get('skill') or ''} | {row['reason']} | "
-                f"return {row['return']:.3f} | {row['game_seconds']:.1f}s",
-                flush=True,
-            )
+        _print_eval_rows(results, episodes)
     except KeyboardInterrupt:
         print("Evaluation interrupted.", flush=True)
         status = 130
@@ -96,12 +129,5 @@ def evaluate(
         gym_env.close()
         if handle:
             handle.close()
-        if results:
-            successes = sum(row["is_success"] for row in results)
-            mean_return = sum(row["return"] for row in results) / len(results)
-            print(
-                f"{len(results)} completed room attempts: {successes / len(results):.1%} success, "
-                f"mean return {mean_return:.3f}.",
-                flush=True,
-            )
+        _print_eval_summary(results)
     return status

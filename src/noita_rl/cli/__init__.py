@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import sys
 from dataclasses import MISSING, fields
 from pathlib import Path
@@ -44,6 +42,7 @@ def cmd_settings_show() -> int:
 def install(
     source: Path | None = None,
     dest: Path | None = None,
+    *,
     force: bool = False,
 ) -> int:
     return settings_install(source=source, dest=dest, force=force)
@@ -70,6 +69,7 @@ def sync(
     out: Path | None = None,
     courses_out: Path | None = None,
     path: Path | None = None,
+    *,
     watch: bool = False,
     on_request: bool = False,
 ) -> int:

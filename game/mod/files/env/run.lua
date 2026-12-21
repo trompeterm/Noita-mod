@@ -38,10 +38,15 @@ local function spawn_objects(room, ox, oy)
     end
 end
 
-local function apply_loadout()
+local function room_is_workshop(room)
+    return room and room.name and string.sub(room.name, 1, 9) == "workshop_"
+end
+
+local function apply_loadout(room)
     local E = NoitaRl.E
+    local gold = room and room_is_workshop(room) and 320 or 0
     noita_rl_apply_loadout(E.player, {player = {
-        hp = 4, gold = 0,
+        hp = 4, gold = gold,
         inventory = {
             {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
             {entity = "data/entities/items/wand_level_01.xml", spells = {"BOMB"}},
@@ -49,7 +54,20 @@ local function apply_loadout()
         },
     }})
     local wallet = NoitaRl.component("WalletComponent")
-    if wallet then ComponentSetValue2(wallet, "money", 0) end
+    if wallet then ComponentSetValue2(wallet, "money", gold) end
+end
+
+local function enter_workshop(room)
+    local E = NoitaRl.E
+    if room_is_workshop(room) then
+        E.in_workshop = true
+        E.workshop = NoitaWorkshop.new()
+        E.shop_legal = NoitaWorkshop.legal(E.workshop, E.player)
+    else
+        E.in_workshop = false
+        E.workshop = nil
+        E.shop_legal = 0
+    end
 end
 
 local function channel_path(filename)
@@ -93,11 +111,13 @@ function NoitaRun.replace_run_room(room)
 end
 
 local function parse_snap(lines)
-    local player, entities = nil, {}
+    local player, entities, loadout = nil, {}, nil
     for line in string.gmatch(lines, "[^\r\n]+") do
         if string.sub(line, 1, 7) == "player:" then
             local x, y, hp = string.match(line, "^player:([%d%.%-]+),([%d%.%-]+),([%d%.%-]+)")
             if x then player = {x = tonumber(x), y = tonumber(y), hp = tonumber(hp)} end
+        elseif string.sub(line, 1, 8) == "loadout:" then
+            loadout = line
         elseif string.sub(line, 1, 7) == "entity:" then
             local kind, x, y, hp = string.match(line, "^entity:(%d+):([%d%.%-]+),([%d%.%-]+),([%d%.%-]+)")
             if kind then
@@ -105,7 +125,7 @@ local function parse_snap(lines)
             end
         end
     end
-    return player, entities
+    return player, entities, loadout
 end
 
 function NoitaRun.write_snapshot(ox, oy)
@@ -115,7 +135,12 @@ function NoitaRun.write_snapshot(ox, oy)
     local px, py = EntityGetTransform(E.player)
     local damage = NoitaRl.component("DamageModelComponent")
     local hp = damage and ComponentGetValue2(damage, "hp") or 0
-    local lines = {string.format("player:%.2f,%.2f,%.2f", px, py, hp)}
+    local wallet = NoitaRl.component("WalletComponent")
+    local gold = wallet and ComponentGetValue2(wallet, "money") or 0
+    local lines = {
+        string.format("player:%.2f,%.2f,%.2f", px, py, hp),
+        string.format("loadout:hp=%.2f,gold=%d", hp, gold),
+    }
     for _, spawned in ipairs(E.spawned) do
         if EntityGetIsAlive(spawned.entity) then
             local ex, ey = EntityGetTransform(spawned.entity)
@@ -136,11 +161,26 @@ function NoitaRun.start_room(from_snapshot)
     local ox, oy = run_origin(run)
     NoitaRl.clear_spawned()
     NoitaRun.build_room(room, ox, oy)
-    apply_loadout()
+    local snap = from_snapshot and read_channel_text(SNAP_FILE) or nil
+    local snap_player, snap_entities, snap_loadout = nil, {}, nil
+    if snap then snap_player, snap_entities, snap_loadout = parse_snap(snap) end
+    if snap_loadout then
+        local hp, gold = string.match(snap_loadout, "hp=([%d%.%-]+),gold=(%d+)")
+        noita_rl_apply_loadout(E.player, {player = {
+            hp = hp and tonumber(hp) or 4,
+            gold = gold and tonumber(gold) or 0,
+            inventory = {
+                {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
+                {entity = "data/entities/items/wand_level_01.xml", spells = {"BOMB"}},
+                {entity = "data/entities/items/potion_water.xml", spells = {}},
+            },
+        }})
+    else
+        apply_loadout(room)
+    end
+    enter_workshop(room)
     if from_snapshot then
-        local snap = read_channel_text(SNAP_FILE)
-        local player, entities = nil, {}
-        if snap then player, entities = parse_snap(snap) end
+        local player, entities = snap_player, snap_entities
         if player then
             EntitySetTransform(E.player, player.x, player.y)
             local damage = NoitaRl.component("DamageModelComponent")
@@ -166,7 +206,11 @@ function NoitaRun.start_room(from_snapshot)
     E.episode = E.episode + 1
     E.play_frame = GameGetFrameNum()
     run.last_hp = 4
-    run.last_gold, run.kills, run.episode_return = 0, 0, 0
+    do
+        local wallet = NoitaRl.component("WalletComponent")
+        run.last_gold = wallet and ComponentGetValue2(wallet, "money") or 0
+    end
+    run.kills, run.episode_return, run.workshop_reward = 0, 0, 0
     local x, y = EntityGetTransform(E.player)
     run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
     NoitaRl.controls(false)
@@ -241,7 +285,7 @@ function NoitaRun.restart_course(note)
     NoitaRun.start_room(false)
 end
 
-local REASON_LABELS = {[0] = "", "success", "died", "left the room", "timed out"}
+local REASON_LABELS = {[0] = "", "success", "died", "left the room", "timed out", "won"}
 
 local function held_names(mask)
     local names = {}
@@ -296,7 +340,9 @@ function NoitaRun.update_agent(gui)
         room, run.done = run.rooms[run.index], nil
     end
 
-    local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, spawned = E.spawned, model = M})
+    local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, spawned = E.spawned, model = M,
+        in_workshop = E.in_workshop, shop_legal = E.shop_legal,
+        echo_aim_bin = E.echo_aim_bin or 0, echo_aim_r = E.echo_aim_r or 0})
     s.frame, s.episode, s.cmd_seq = now, E.episode, E.cmd_seq
     s.room_index, s.room_count, s.attempt, s.objective = run.index, #run.rooms, run.attempts, room.objective
     s.terminal, s.reason = run.done ~= nil, run.done and run.done.reason or 0
@@ -316,6 +362,15 @@ function NoitaRun.update_agent(gui)
     if E.channel then
         local action = A.exchange(E.channel, bytes, now, run.done ~= nil and run.done.frame == now)
         if action then
+            if E.in_workshop and E.workshop and action.shop and action.shop >= 0 then
+                local op = action.shop
+                local ok = NoitaWorkshop.apply(E.workshop, E.player, op)
+                if ok then run.workshop_reward = (run.workshop_reward or 0) + NoitaWorkshop.reward(E.workshop, op) end
+                E.shop_legal = NoitaWorkshop.legal(E.workshop, E.player)
+                if op == 0 and not run.done then
+                    run.done = {reason = 1, frame = now, steps = now - E.play_frame}
+                end
+            end
             if action.command == 0 then
                 E.agent_reload = true
                 E.use_snapshot = read_channel_text(SNAP_FILE) ~= nil

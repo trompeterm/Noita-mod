@@ -17,16 +17,16 @@ A paper is in the index if a named change here would cite it. Broader HRL / worl
 
 ## This tree today
 
-Compact structured state, not pixels. The game waits. One MLP policy + value.
+Compact structured state, not pixels. The game waits. One MLP policy + value. Default train is `course = skills`.
 
 | Seam | Now |
 | --- | --- |
-| Packet | `AgentPacket` v3 in `src/noita_rl/spaces.py` / `game/mod/files/agent/agent.lua` |
-| Obs | 86-float `sensor_vector`: body, relative enemies/gold, 16 solid + 16 liquid rays |
-| Actions | `MOVEMENT_ACTIONS` Discrete(9), `action_repeat = 4` |
+| Packet | `AgentPacket` v5 in `src/noita_rl/spaces.py` / `game/mod/files/agent/agent.lua` |
+| Obs | `sensor_vector`: body, wands/spells, live entities, ray materials, depth |
+| Actions | `MultiDiscrete` 7-head combat + workshop atoms, `action_repeat = 4` |
 | Timing | File lockstep: `FileChannel` ↔ `NoitaAgent.exchange` |
-| Learner | REINFORCE + shared value MLP, parallel `AsyncVectorEnv` |
-| Rooms | 32×20 NRE2, eight materials, three entity kinds, four objectives |
+| Learner | REINFORCE + shared value MLP, parallel `AsyncVectorEnv` (per-env RNG) |
+| Rooms | PCG caves (`gap` `lava` `water` `enemies` `gold`); editor still 32×20 |
 
 ## Rules of use
 

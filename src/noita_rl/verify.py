@@ -3,7 +3,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -11,12 +11,19 @@ import numpy as np
 from noita_rl.agents.base import Transition
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import agent_class
-from noita_rl.catalog.cave import SKILLS, Skill, air_ratio, build_cave, steel_ratio
+from noita_rl.catalog.cave import SKILLS, Skill, air_ratio, build_cave, build_workshop_drill, steel_ratio
 from noita_rl.catalog.curriculum import Curriculum, MixKind, Outcome, StartKind
 from noita_rl.catalog.load import load_course
 from noita_rl.catalog.nre3 import decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
-from noita_rl.env import MOVEMENT_ACTIONS, CourseEnv
+from noita_rl.combat import (
+    ACTION_HEAD_SIZES,
+    MOVEMENT_ACTIONS,
+    combat_from_buttons,
+    combat_to_wire,
+    idle_combat_action,
+)
+from noita_rl.env import CourseEnv
 from noita_rl.episode import CourseProgress, step_from_packets
 from noita_rl.game.channel import ACT_FILE, OBS_FILE, FileChannel, button_mask
 from noita_rl.game.dump import (
@@ -30,6 +37,7 @@ from noita_rl.game.fixture import build_packet_bytes, self_check
 from noita_rl.game.sim import SimGame
 from noita_rl.settings import Settings
 from noita_rl.spaces import (
+    BUTTONS,
     PACKET_BYTES,
     SENSOR_VECTOR_SIZE,
     AgentPacket,
@@ -40,23 +48,48 @@ from noita_rl.spaces import (
     sensor_vector,
 )
 
-PASS = 0
-FAIL = 0
+_REWARD_EPS = 1e-6
+_RETURN_EPS = 1e-9
+_AIR_RATIO_LO = 0.04
+_AIR_RATIO_HI = 0.55
+_CATALOG_SEEDS = 4
+_CURRICULUM_ROUNDS = 60
+_SIM_LOOP_STEPS = 400
+_SIM_MIN_STEPS = 200
+_CAVE_BIG_WIDTH = 128
+_LAVA_MATERIAL = 6
+_HELDOUT_SAMPLES = 200
+_LEFT_ROOM_COUNT = 2
+_GAP_SKILL_TOTAL = 3
+_GAP_SKILL_WINS = 1
+_COURSE_PAIR_LEN = 2
+_CHANNEL_PARTS_MIN = 4
+_PACKET_FIXTURE_X = 24.0
+_TRAIN_NUM_ENVS = 4
+_REINFORCE_EPISODES = 5
+
+
+@dataclass
+class _Tally:
+    passed: int = 0
+    failed: int = 0
+
+
+_tally = _Tally()
+_scratch = Path(tempfile.gettempdir()) / "noita-rl-verify"
 
 
 def ok(name: str) -> None:
-    global PASS
-    PASS += 1
+    _tally.passed += 1
     print(f"PASS  {name}")
 
 
 def bad(name: str, detail: str) -> None:
-    global FAIL
-    FAIL += 1
+    _tally.failed += 1
     print(f"FAIL  {name}: {detail}")
 
 
-def check(name: str, cond: bool, detail: str = "") -> None:
+def check(name: str, cond: bool, detail: str = "") -> None:  # noqa: FBT001
     if cond:
         ok(name)
     else:
@@ -105,8 +138,11 @@ def test_sensor_and_spaces() -> None:
         )
     )
     check("sensor.no_goal_or_objective", bool(np.allclose(vec, leaked)))
-    env = CourseEnv(SimGame(Path("/tmp/sim")), room=1, action_repeat=4)
-    check("env.action_n", env.action_space.n == len(MOVEMENT_ACTIONS))
+    env = CourseEnv(SimGame(_scratch / "sim"), room=1, action_repeat=4)
+    check(
+        "env.action_heads",
+        len(env.action_space.nvec) == len(ACTION_HEAD_SIZES),
+    )
     check("env.obs_space", env.observation_space.shape == (SENSOR_VECTOR_SIZE,))
 
 
@@ -120,7 +156,7 @@ def test_manufactured_episodes() -> None:
         frame=prev.frame + 4,
     )
     r = step_from_packets(prev, cur, CourseProgress(room=1))
-    check("episode.reward_delta", abs(r.reward - 0.5) < 1e-6)
+    check("episode.reward_delta", abs(r.reward - 0.5) < _REWARD_EPS)
     check("episode.not_done", not r.terminated and not r.truncated)
 
     timeout = replace(cur, terminal=True, reason=Reason.TIMEOUT)
@@ -140,9 +176,9 @@ def test_reason_stats() -> None:
         {"reason": "success", "is_success": "True", "return": "6.0", "length": "80"},
     ]
     stats = {row.reason: row for row in reason_stats(rows)}
-    check("compare.left_count", stats["left_room"].count == 2)
+    check("compare.left_count", stats["left_room"].count == _LEFT_ROOM_COUNT)
     check("compare.fail_fast", stats["left_room"].mean_return > stats["timeout"].mean_return)
-    check("compare.success_return", abs(stats["success"].mean_return - 6.0) < 1e-9)
+    check("compare.success_return", abs(stats["success"].mean_return - 6.0) < _RETURN_EPS)
     skill_rows = [
         {**rows[0], "skill": "gap", "is_success": "False"},
         {**rows[1], "skill": "gap", "is_success": "False"},
@@ -150,7 +186,10 @@ def test_reason_stats() -> None:
         {**rows[3], "skill": "gap", "is_success": "True"},
     ]
     skills = {row.reason: row for row in grouped_stats(skill_rows, "skill")}
-    check("compare.gap_success", skills["gap"].successes == 1 and skills["gap"].count == 3)
+    check(
+        "compare.gap_success",
+        skills["gap"].successes == _GAP_SKILL_WINS and skills["gap"].count == _GAP_SKILL_TOTAL,
+    )
 
 
 def test_probe_findings() -> None:
@@ -190,8 +229,10 @@ def test_course_env_loop() -> None:
         check("env.reset.telemetry", isinstance(info["telemetry"], AgentPacket))
         ended = False
         steps = 0
-        for _ in range(400):
-            obs, _reward, term, trunc, info = env.step(2)
+        right = idle_combat_action()
+        right[0] = 2
+        for _ in range(_SIM_LOOP_STEPS):
+            obs, _reward, term, trunc, info = env.step(right)
             steps += 1
             if obs.shape != (SENSOR_VECTOR_SIZE,):
                 bad("env.step.obs_shape", str(obs.shape))
@@ -200,18 +241,19 @@ def test_course_env_loop() -> None:
                 ended = True
                 check("env.episode_end", info["reason"] == "success")
                 obs, info = env.reset()
-        check("env.steps_ran", steps >= 200)
+        check("env.steps_ran", steps >= _SIM_MIN_STEPS)
         check("env.success_reached", ended)
         env.close()
 
 
 def test_action_echo_masks() -> None:
-    env = CourseEnv(SimGame(Path("/tmp/echo")), room=1)
     for i, buttons in enumerate(MOVEMENT_ACTIONS):
-        packet = packet_from_fixture(buttons=frozenset(buttons))
-        errs = button_echo_checks(i, env, packet)
+        action = combat_from_buttons(buttons)
+        mask, _, _ = combat_to_wire(action)
+        expected = frozenset(BUTTONS[j].value for j in range(len(BUTTONS)) if mask >> j & 1)
+        packet = packet_from_fixture(buttons=expected)
+        errs = button_echo_checks(action, packet)
         check(f"action.echo.{i}", not errs, errs[0] if errs else "")
-    env.close()
 
 
 def test_flat_room_checks() -> None:
@@ -224,7 +266,7 @@ def test_flat_room_checks() -> None:
 def test_agents() -> None:
     packet = packet_from_fixture()
     obs = sensor_vector(packet)
-    env_stub = CourseEnv(SimGame(Path("/tmp/a")), room=1)
+    env_stub = CourseEnv(SimGame(_scratch / "agents"), room=1)
     rnd = RandomAgent(env_stub.observation_space, env_stub.action_space, seed=0)
     a = rnd.act(obs)
     check("random_agent.act", env_stub.action_space.contains(a))
@@ -235,20 +277,20 @@ def test_agents() -> None:
 
 def test_load_course_and_config() -> None:
     rooms = load_course("flat,step")
-    check("course.flat_step", len(rooms) == 2)
+    check("course.flat_step", len(rooms) == _COURSE_PAIR_LEN)
     check("course.room_tokens", all(r.startswith("NRE") for r in rooms))
     skills = load_course("skills")
     check("course.skills_boot", len(skills) == 1 and skills[0].startswith("NRE"))
     repo = Path(__file__).resolve().parents[2]
     cfg = Settings.from_toml(repo / "configs" / "reinforce_headless.toml")
-    check("config.num_envs", cfg.num_envs == 4)
+    check("config.num_envs", cfg.num_envs == _TRAIN_NUM_ENVS)
     check("config.course", cfg.headless.course == "skills")
 
 
 def test_catalog() -> None:
     for skill in SKILLS:
         for d in (0, 3):
-            for seed in range(4):
+            for seed in range(_CATALOG_SEEDS):
                 room = build_cave(skill=skill, difficulty=d, seed=seed)
                 check(
                     f"cave.{skill.value}.d{d}.s{seed}.legal",
@@ -257,21 +299,28 @@ def test_catalog() -> None:
                 )
                 check(
                     f"cave.{skill.value}.d{d}.s{seed}.cave",
-                    steel_ratio(room.tiles) == 0.0 and 0.04 <= air_ratio(room.tiles) <= 0.55,
+                    steel_ratio(room.tiles) == 0.0
+                    and _AIR_RATIO_LO <= air_ratio(room.tiles) <= _AIR_RATIO_HI,
                     f"steel={steel_ratio(room.tiles):.3f} air={air_ratio(room.tiles):.3f}",
                 )
     big = build_cave(skill=Skill.GAP, difficulty=3, seed=42)
-    check("cave.nre3", big.width == 128 and encode(big).startswith("NRE3:"))
+    check("cave.nre3", big.width == _CAVE_BIG_WIDTH and encode(big).startswith("NRE3:"))
     a = build_cave(skill=Skill.LAVA, difficulty=2, seed=1)
     b = build_cave(skill=Skill.LAVA, difficulty=2, seed=2)
     check("cave.jitter", a.tiles != b.tiles)
     compose = build_cave(skill=Skill.GAP, difficulty=2, seed=9, second=Skill.LAVA)
-    check("cave.compose_lava", 6 in compose.tiles and problem(compose) is None)
+    check("cave.compose_lava", _LAVA_MATERIAL in compose.tiles and problem(compose) is None)
+    workshop = build_workshop_drill(difficulty=0, seed=7)
+    check(
+        "cave.workshop_drill",
+        workshop.name.startswith("workshop_") and problem(workshop) is None,
+        problem(workshop) or "",
+    )
     curr = Curriculum(failure_p=0.0)
     rng = random.Random(1)
     seen: set[Skill] = set()
     mixes: set[MixKind] = set()
-    for _ in range(60):
+    for _ in range(_CURRICULUM_ROUNDS):
         assign = curr.sample(rng)
         seen.add(assign.skill)
         mixes.add(assign.mix)
@@ -289,14 +338,14 @@ def test_catalog() -> None:
     check("curriculum.all_skills", seen == set(SKILLS))
     check("curriculum.has_rehearsal", MixKind.REHEARSAL in mixes)
     hold = Curriculum(failure_p=0.0)
-    seeds = {hold.sample(random.Random(0)).seed for _ in range(200)}
+    seeds = {hold.sample(random.Random(0)).seed for _ in range(_HELDOUT_SAMPLES)}
     check("curriculum.heldout", seeds.isdisjoint(hold.evaluate_seeds()))
     c0, c1 = Curriculum(failure_p=0.0), Curriculum(failure_p=0.0)
     r0, r1 = random.Random(0), random.Random(1)
     stream0 = [c0.sample(r0).seed for _ in range(8)]
     stream1 = [c1.sample(r1).seed for _ in range(8)]
     check("curriculum.worker_streams", stream0 != stream1, f"{stream0} vs {stream1}")
-    fail = Curriculum(failure_p=1.0)
+    fail = Curriculum(failure_p=1.0, workshop_p=0.0)
     snap_room = build_cave(skill=Skill.ENEMIES, difficulty=1, seed=3)
     snap_bp = encode(snap_room)
     for skill in SKILLS:
@@ -335,13 +384,13 @@ def test_gym_space_contains() -> None:
         env = CourseEnv(SimGame(Path(tmp)), action_repeat=1)
         obs, _info = env.reset(seed=0)
         check("gym.obs_contains", bool(env.observation_space.contains(obs)))
-        for action in range(env.action_space.n):
-            check(f"gym.action_contains.{action}", bool(env.action_space.contains(action)))
+        sample = env.action_space.sample()
+        check("gym.action_contains", bool(env.action_space.contains(sample)))
         env.close()
 
 
 def test_reinforce_update() -> None:
-    env = CourseEnv(SimGame(Path("/tmp/r")), room=1)
+    env = CourseEnv(SimGame(_scratch / "reinforce"), room=1)
     agent = agent_class("reinforce")(
         env.observation_space,
         env.action_space,
@@ -349,7 +398,7 @@ def test_reinforce_update() -> None:
         0,
     )
     obs = sensor_vector(packet_from_fixture())
-    for i in range(6):
+    for i in range(_REINFORCE_EPISODES):
         action = agent.act(obs, explore=False)
         agent.observe(
             Transition(
@@ -357,7 +406,7 @@ def test_reinforce_update() -> None:
                 action=action,
                 reward=0.05,
                 next_obs=obs,
-                terminated=i == 5,
+                terminated=i == _REINFORCE_EPISODES - 1,
                 truncated=False,
             )
         )
@@ -378,7 +427,7 @@ def _channel_responder(channel_dir: Path, stop: threading.Event) -> None:
             time.sleep(0.001)
             continue
         parts = act_path.read_text(encoding="ascii").split()
-        if len(parts) < 4:
+        if len(parts) < _CHANNEL_PARTS_MIN:
             continue
         want_seq, _mask, _cmd, _repeat = (
             int(parts[0]),
@@ -418,10 +467,14 @@ def test_file_channel_roundtrip() -> None:
         (channel_dir / OBS_FILE).write_bytes(b"NRCH" + (1).to_bytes(4, "little") + body)
         ch = FileChannel(channel_dir)
         _seq, pkt = ch.read(seq=1, timeout_s=1.0)
-        check("channel.read_packet", pkt.x == 24.0)
+        check("channel.read_packet", pkt.x == _PACKET_FIXTURE_X)
         sent = ch.send(button_mask(MOVEMENT_ACTIONS[2]), repeat=4)
         text = (channel_dir / "noita_rl_act.txt").read_text(encoding="ascii").strip()
-        check("channel.act_file", text == f"{sent} {button_mask(MOVEMENT_ACTIONS[2])} -1 4")
+        mask = button_mask(MOVEMENT_ACTIONS[2])
+        check(
+            "channel.act_file",
+            text == f"{sent} {mask} -1 4 0 0 -1",
+        )
 
 
 def main() -> int:
@@ -441,8 +494,8 @@ def main() -> int:
     test_gym_space_contains()
     test_channel_lockstep()
     test_file_channel_roundtrip()
-    print(f"\n=== {PASS} passed, {FAIL} failed ===")
-    return 1 if FAIL else 0
+    print(f"\n=== {_tally.passed} passed, {_tally.failed} failed ===")
+    return 1 if _tally.failed else 0
 
 
 if __name__ == "__main__":

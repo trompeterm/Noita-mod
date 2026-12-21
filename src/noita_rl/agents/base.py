@@ -1,13 +1,12 @@
-from __future__ import annotations
-
 import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
-import gymnasium as gym
-import numpy as np
+if TYPE_CHECKING:
+    import gymnasium as gym
+    import numpy as np
 
 CHECKPOINT_FORMAT = 1
 AGENT_FILE = "agent.json"
@@ -15,10 +14,10 @@ AGENT_FILE = "agent.json"
 
 @dataclass(slots=True)
 class Transition:
-    obs: np.ndarray
-    action: int
+    obs: "np.ndarray"
+    action: "np.ndarray | int"
     reward: float
-    next_obs: np.ndarray
+    next_obs: "np.ndarray"
     terminated: bool
     truncated: bool
     info: dict[str, Any] = field(default_factory=dict)
@@ -35,8 +34,8 @@ class Agent(ABC):
 
     def __init__(
         self,
-        observation_space: gym.Space,
-        action_space: gym.Space,
+        observation_space: "gym.Space",
+        action_space: "gym.Space",
         config: dict[str, Any] | None = None,
         seed: int = 0,
     ) -> None:
@@ -53,16 +52,16 @@ class Agent(ABC):
             unknown = sorted(set(config or {}) - known)
             if unknown:
                 valid = ", ".join(sorted(known)) or "none"
-                raise ValueError(
-                    f"Unknown {cls.name or cls.__name__} parameter(s) {unknown}. Valid: {valid}"
-                )
+                msg = f"Unknown {cls.name or cls.__name__} parameter(s) {unknown}. Valid: {valid}"
+                raise ValueError(msg)
             return cls.Params.from_mapping(config).to_dict()
         if config:
-            raise ValueError(f"{cls.name or cls.__name__} accepts no parameters")
+            msg = f"{cls.name or cls.__name__} accepts no parameters"
+            raise ValueError(msg)
         return {}
 
     @abstractmethod
-    def act(self, obs: np.ndarray, explore: bool = True) -> int: ...
+    def act(self, obs: "np.ndarray", *, explore: bool = True) -> "np.ndarray | int": ...
 
     def observe(self, transition: Transition) -> None:
         pass

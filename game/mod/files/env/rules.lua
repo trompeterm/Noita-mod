@@ -10,6 +10,15 @@ function NoitaRules.room_result(room, ox, oy)
     local x, y = EntityGetTransform(E.player)
 
     if damage and ComponentGetValue2(damage, "hp") <= 0.04 then return false, "died", 2 end
+    local world = ModSettingGet("noita_rl.world") or "skills"
+    if world == "mines" then
+        local win_depth = tonumber(ModSettingGet("noita_rl.mines_win_depth")) or 12
+        local depth = math.max(0, math.floor(-y / 512))
+        local hp = damage and ComponentGetValue2(damage, "hp") or 0
+        if depth >= win_depth and hp > 0.1 then
+            return true, "reached depth " .. depth, 5
+        end
+    end
     if M.outside(room, ox, oy, x, y) then return false, "left the room", 3 end
     if objective == "reach_goal" then
         if M.in_goal_world(room, ox, oy, x, y) then return true, "reached goal in " .. seconds, 1 end
@@ -66,5 +75,9 @@ function NoitaRules.agent_reward(run, room, success)
     if kills > run.kills then reward = reward + rewards.enemy_kill * (kills - run.kills) end
     run.kills = kills
     if success then reward = reward + rewards.goal_reached end
+    if E.in_workshop and run.workshop_reward then
+        reward = reward + run.workshop_reward
+        run.workshop_reward = 0
+    end
     return reward
 end

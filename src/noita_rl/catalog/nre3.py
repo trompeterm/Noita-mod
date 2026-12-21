@@ -62,15 +62,20 @@ _NRE3 = re.compile(
 )
 
 
+_GOAL_FIELD_COUNT = 4
+
+
 def _goal_from_text(text: str, width: int, height: int) -> Goal | None:
     if text == "-":
         return None
     parts = text.split(",")
-    if len(parts) != 4:
-        raise ValueError(f"bad goal {text!r}")
+    if len(parts) != _GOAL_FIELD_COUNT:
+        msg = f"bad goal {text!r}"
+        raise ValueError(msg)
     x0, y0, x1, y1 = (int(p) for p in parts)
     if x1 < x0 or y1 < y0 or x1 >= width or y1 >= height:
-        raise ValueError(f"goal out of bounds: {text}")
+        msg = f"goal out of bounds: {text}"
+        raise ValueError(msg)
     return Goal(x0, y0, x1, y1)
 
 
@@ -79,10 +84,12 @@ def _decode_grid(
 ) -> tuple[int, list[int], dict[int, int]]:
     n = width * height
     if len(tiles) != n or len(objects) != n:
-        raise ValueError("grid length mismatch")
+        msg = "grid length mismatch"
+        raise ValueError(msg)
     spawn = int(spawn_s)
     if spawn < 1 or spawn > n:
-        raise ValueError("spawn out of range")
+        msg = "spawn out of range"
+        raise ValueError(msg)
     tile_list = [int(c) for c in tiles]
     obj: dict[int, int] = {}
     for i, ch in enumerate(objects, start=1):
@@ -119,13 +126,15 @@ def decode(text: str) -> Room:
             m2.group(7),
             goal,
         )
-    raise ValueError("expected NRE2 or NRE3 blueprint")
+    msg = "expected NRE2 or NRE3 blueprint"
+    raise ValueError(msg)
 
 
 def encode(room: Room) -> str:
     n = room.cell_count()
     if len(room.tiles) != n:
-        raise ValueError("tiles length mismatch")
+        msg = "tiles length mismatch"
+        raise ValueError(msg)
     tiles = "".join(str(t) for t in room.tiles)
     objects = ["0"] * n
     for i, kind in room.objects.items():
@@ -175,7 +184,8 @@ def _in_goal(room: Room, index: int) -> bool:
 
 def time_limit_seconds(time_idx: int) -> int:
     if time_idx < 1 or time_idx > len(TIME_LIMITS):
-        raise ValueError(f"time index {time_idx} out of range")
+        msg = f"time index {time_idx} out of range"
+        raise ValueError(msg)
     return TIME_LIMITS[time_idx - 1]
 
 

@@ -3,6 +3,7 @@ dofile_once("mods/noita_rl/files/editor/loadout.lua")
 dofile_once("mods/noita_rl/files/agent/agent.lua")
 NoitaRl = {}
 dofile_once("mods/noita_rl/files/env/rules.lua")
+dofile_once("mods/noita_rl/files/env/workshop.lua")
 dofile_once("mods/noita_rl/files/env/run.lua")
 local M = EditorModel
 local ROOT = "mods/noita_rl/files/editor/"
@@ -284,13 +285,19 @@ function noita_editor_pre_update()
         teleport(E.room, 0, 0)
         heal(120)
     elseif E.agent then
-
         controls(false)
+        if E.in_workshop then
+            GameSetTimescale(0)
+            return
+        end
+        GameSetTimescale(1)
         local control = component("ControlsComponent")
         if not control then return end
         if E.run and not E.run.done and GameGetFrameNum() > E.play_frame + 1 then
-            E.buttons, E.aim_x, E.aim_y = NoitaAgent.apply_controls(E.player, control, E.control_state,
-                E.channel and E.channel.mask)
+            local ch = E.channel
+            local ab, ar = ch and ch.aim_bin or 0, ch and ch.aim_r or 0
+            E.buttons, E.aim_x, E.aim_y, E.echo_aim_bin, E.echo_aim_r =
+                NoitaAgent.apply_controls(E.player, control, E.control_state, ch and ch.mask, ab, ar)
         else
             NoitaAgent.release_controls(control, E.control_state)
             E.buttons, E.aim_x, E.aim_y = 0, 0, 0

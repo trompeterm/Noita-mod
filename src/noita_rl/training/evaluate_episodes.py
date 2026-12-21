@@ -1,16 +1,16 @@
-from __future__ import annotations
+from typing import TYPE_CHECKING, Any
 
-from typing import Any
-
-import gymnasium as gym
 import numpy as np
 
-from noita_rl.agents.base import Agent
+if TYPE_CHECKING:
+    import gymnasium as gym
+
+    from noita_rl.agents.base import Agent
 
 
 def run_episodes(
-    env: gym.Env,
-    agent: Agent,
+    env: "gym.Env",
+    agent: "Agent",
     *,
     episodes: int,
     room_fixed: int | None = None,

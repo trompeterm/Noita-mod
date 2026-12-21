@@ -1,9 +1,8 @@
-from __future__ import annotations
-
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 from noita_rl.spaces import AgentPacket, Reason, sensor_vector
 
@@ -16,7 +15,7 @@ class CourseProgress:
 
 @dataclass(frozen=True)
 class StepResult:
-    obs: np.ndarray
+    obs: "np.ndarray"
     reward: float
     terminated: bool
     truncated: bool
@@ -36,12 +35,13 @@ def episode_info(
         "frame": packet.frame,
         "episode_id": packet.episode,
         "room": packet.room_index,
+        "depth": packet.depth,
         "attempt": packet.attempt,
         "steps": packet.steps,
         "max_steps": packet.max_steps,
         "episode_return": packet.episode_return,
         "elapsed_frames": elapsed_frames,
-        "is_success": packet.terminal and packet.reason == Reason.SUCCESS,
+        "is_success": packet.terminal and packet.reason in (Reason.SUCCESS, Reason.WON),
         "reason": packet.reason.name.lower(),
         "telemetry": packet,
         "room_count": packet.room_count,

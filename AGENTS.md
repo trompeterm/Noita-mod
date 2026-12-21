@@ -31,4 +31,4 @@ Before a training run or a change to scoring, rewards, or episode rules:
 
 ## Rosie
 
-Operator docs: [docs/rosie.md](docs/rosie.md). Runtime paths: `NOITA_GAME_DIR`, `NOITA_WORKDIR`, `NOITA_SHARED`.
+Docs map: [docs/README.md](docs/README.md). Cluster: [docs/rosie.md](docs/rosie.md). Runtime paths: `NOITA_GAME_DIR`, `NOITA_WORKDIR`, `NOITA_SHARED`.
