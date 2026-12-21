@@ -75,7 +75,8 @@ Slurm job (one node)
   recorded as truncated (`reason = crash` in `episodes.csv`); the other envs keep going.
 - **Stopping.** `train.sbatch` stops training 2-3 minutes before the time limit, or when you
   `scancel` the job. Training saves `latest/`, then the games close. After `scancel`, Slurm
-  allows 30 seconds for this.
+  allows 30 seconds for this. A run stopped at its time limit shows as `FAILED` in
+  `sacct`; it's fine if the output ends with `Saved ...`.
 
 ## The team folder
 
