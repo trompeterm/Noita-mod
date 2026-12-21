@@ -1,5 +1,4 @@
 dofile_once("mods/noita_rl/files/editor/model.lua")
-dofile_once("mods/noita_rl/files/editor/loadout.lua")
 dofile_once("mods/noita_rl/files/agent/agent.lua")
 dofile_once("mods/noita_rl/files/agent/world.lua")
 local M = EditorModel
@@ -105,6 +104,17 @@ local function controls(enabled)
     if control then ComponentSetValue2(control, "enabled", enabled) end
 end
 
+-- The player keeps the wand Noita starts them with, as in the real game. Don't swap it for
+-- another one: a wand handed over by GamePickUpInventoryItem is held but never fires while
+-- the mod drives the controls.
+local function refill_mana()
+    local inventory = component("Inventory2Component")
+    local wand = inventory and ComponentGetValue2(inventory, "mActiveItem")
+    if not wand or wand == 0 then return end
+    local ability = EntityGetFirstComponentIncludingDisabled(wand, "AbilityComponent")
+    if ability then ComponentSetValue2(ability, "mana", ComponentGetValue2(ability, "mana_max")) end
+end
+
 local function heal(frames)
     local damage = component("DamageModelComponent")
     if damage then
@@ -163,18 +173,14 @@ local function enter_editor(message)
     persist()
 end
 
--- (Re)start the current room of the active run: fresh terrain, spawns, loadout, timer.
+-- (Re)start the current room of the active run: fresh terrain, spawns, HP, mana, timer.
 local function start_room()
     local run = E.run
     local room = run.rooms[run.index]
     local ox, oy = M.room_origin(run.index)
     clear_spawned()
     build_room(room, ox, oy)
-    noita_rl_apply_loadout(E.player, {player = {
-        hp = 4, gold = 0,
-        -- The vanilla Bolt staff already contains two Spark Bolts and has fixed stats.
-        inventory = {{entity = "data/entities/items/starting_wand.xml"}},
-    }})
+    refill_mana()
     local wallet = component("WalletComponent")
     if wallet then ComponentSetValue2(wallet, "money", 0) end
     teleport(room, ox, oy)

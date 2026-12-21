@@ -104,7 +104,8 @@ objective needs a goal zone that doesn't contain the spawn, and kill-all needs a
 ## Play testing
 
 **Play test** reconstructs the terrain from your blueprint, spawns the objects,
-places the player, and supplies a starting wand. Normal game controls work here.
+places the player, and refills HP, levitation and mana. The player keeps the starting
+wand Noita gives them. Normal game controls work here.
 The editor protects the player and disables their controls while the canvas is open.
 
 A play test is scored the same way an agent episode is. The HUD shows the time left.
@@ -133,7 +134,7 @@ one room at a time, always where the editor canvas is: Noita only keeps the area
 player loaded, so rooms placed further out would start with walls missing. You start in
 room 1. Each room is scored like a play test:
 
-- **Success** teleports you to the next room with a fresh loadout, full HP and its own timer.
+- **Success** teleports you to the next room with full HP and mana, and its own timer.
 - **Failure** (death, timeout or leaving the room) rebuilds that room and restarts it.
   The HUD counts your attempts.
 - After the last room you see **COURSE COMPLETE** with the total time. **Skip room**
@@ -380,7 +381,7 @@ saved rooms and courses don't need to be saved again. Reward defaults live in
 ### Fighting curriculum (PPO)
 
 `configs/ppo_fighting.toml` trains the 1–11 zombie course in `courses/slot-1.json`.
-Each attempt has a fresh Bolt staff and 100 HP (4 internal HP units), with 30 seconds
+Each attempt has the starting wand with full mana and 100 HP (4 internal HP units), with 30 seconds
 to kill all enemies. The combat reward weights are in `EditorModel.rewards.kill_all`.
 
 | Event | Reward |
@@ -484,7 +485,6 @@ player behavior may interfere.
 - `mod/settings.lua`: the **Mode** setting.
 - `mod/files/editor/model.lua`: blueprint operations, validated save format (`NRE2`,
   still reads `NRE1`), task validation, courses and rewards.
-- `mod/files/editor/loadout.lua`: the starting wand and HP for each room attempt.
 - `mod/files/editor/editor.lua`: GUI, persistence, controls, scored play tests, courses,
   Human and RL agent modes.
 - `mod/files/agent/agent.lua`: agent sensors, telemetry strip, overlay and numpad commands.

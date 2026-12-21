@@ -73,7 +73,6 @@ def game(lua):
         function GameSetCameraFree() end
         function GameSetCameraPos() end
         function GameGetFrameNum() return frame end
-        function noita_rl_apply_loadout() hp = 4 end
         function GuiCreate() return 1 end
         function GuiStartFrame() end
         function GuiOptionsAddForNextWidget() end
@@ -677,3 +676,20 @@ def test_gold_marker_is_visible_and_labels_are_white(game):
     """)
     assert any("Left drag" in s and "g: gold" in s for s in game.eval("texts").values())
     assert 3 in game.eval("colors").values()  # labels drawn in white
+
+
+def test_each_attempt_refills_the_players_own_wand(game):
+    """Swapping the wand made it unable to fire in the game, so attempts must keep it."""
+    game.execute('''
+        wand = {mana = 3, mana_max = 129, mActiveItem = 77}
+        local get, set = ComponentGetValue2, ComponentSetValue2
+        function ComponentGetValue2(component, key) return wand[key] or get(component, key) end
+        function ComponentSetValue2(component, key, value)
+            if key == "mana" then wand.mana = value end
+            return set(component, key, value)
+        end
+        function GameKillInventoryItem() error("the player keeps their items") end
+        GamePickUpInventoryItem = GameKillInventoryItem
+        boot(); frame = 20; buttons[1] = true; noita_editor_update() -- Play test
+    ''')
+    assert game.eval("wand.mana") == 129
