@@ -27,6 +27,7 @@ def stale_mod_files(source: Path, dest: Path) -> list[str]:
     """Files in the repo's mod folder that are missing or different in the installed copy."""
     import filecmp
 
+    filecmp.clear_cache()  # its cache keys on size and mtime, which a copy can leave equal
     stale = []
     for path in sorted(source.rglob("*")):
         if path.is_file():
@@ -404,6 +405,26 @@ def build_parser() -> argparse.ArgumentParser:
 
     evaluate = sub.add_parser("evaluate", help="Watch and score a saved agent without training")
     add_evaluate_arguments(evaluate)
+
+    from noita_rl.benchmark import add_arguments as add_benchmark_arguments
+
+    benchmark = sub.add_parser("benchmark", help="Score a saved agent on frozen test rooms (headless Noita)")
+    add_benchmark_arguments(benchmark)
+
+    from noita_rl.generator import add_arguments as add_room_arguments
+
+    room = sub.add_parser("room", help="Show generated training rooms: make_room(track, difficulty, seed)")
+    add_room_arguments(room)
+
+    from noita_rl.levels import catalog as level_catalog
+    from noita_rl.levels import cli as level_cli
+
+    level = sub.add_parser("level", help="Generated levels (skills curriculum): show, save, convert, check")
+    level_cli.add_arguments(level)
+    level.set_defaults(func=level_cli.run)
+    catalog = sub.add_parser("catalog", help="List Noita's materials, enemies and spawn tables for level building")
+    level_catalog.add_arguments(catalog)
+    catalog.set_defaults(func=level_catalog.run)
 
     from noita_rl.compare import add_arguments as add_compare_arguments
 

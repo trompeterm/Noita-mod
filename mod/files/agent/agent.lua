@@ -178,8 +178,11 @@ local function nearest(list, count)
     return out
 end
 
--- ctx: {player, room, ox, oy, spawned, model}. Positions are relative to the room origin,
--- offsets (dx, dy) are target minus player, in world pixels.
+-- ctx: {player, room, ox, oy, spawned, model}: room is a level and model NoitaLevel (an
+-- empty room needs no model); spawned entries are {entity, role = "enemy"|"gold"|...}.
+-- Positions are relative to the room origin,
+-- offsets (dx, dy) are target minus player, in world pixels. With ctx.nearby (a radius in
+-- world pixels) enemies and gold are found by tag around the player instead of ctx.spawned.
 function A.sense(ctx)
     local M, player, room = ctx.model, ctx.player, ctx.room
     local wx, wy = EntityGetTransform(player)
@@ -209,17 +212,26 @@ function A.sense(ctx)
     end
 
     local enemies, golds = {}, {}
-    for _, spawned in ipairs(ctx.spawned) do
-        if EntityGetIsAlive(spawned.entity) then
-            local ex, ey = EntityGetTransform(spawned.entity)
-            local entry = {dx = ex - wx, dy = ey - wy}
-            entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
-            local info = M.entities[spawned.kind]
-            if info.enemy then
-                entry.hp = entity_hp(spawned.entity)
-                table.insert(enemies, entry)
-            elseif info.gold then
-                table.insert(golds, entry)
+    local function add(list, entity, with_hp)
+        local ex, ey = EntityGetTransform(entity)
+        local entry = {dx = ex - wx, dy = ey - wy}
+        entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
+        if with_hp then entry.hp = entity_hp(entity) end
+        table.insert(list, entry)
+    end
+    if ctx.nearby then
+        -- Real world (mode "world"): whatever is near the player, found by tag.
+        for _, entity in ipairs(EntityGetInRadiusWithTag(wx, wy, ctx.nearby, "enemy") or {}) do
+            if EntityGetIsAlive(entity) then add(enemies, entity, true) end
+        end
+        for _, entity in ipairs(EntityGetInRadiusWithTag(wx, wy, ctx.nearby, "gold_nugget") or {}) do
+            if EntityGetIsAlive(entity) then add(golds, entity, false) end
+        end
+    else
+        for _, spawned in ipairs(ctx.spawned) do
+            if EntityGetIsAlive(spawned.entity) then
+                if spawned.role == "enemy" then add(enemies, spawned.entity, true)
+                elseif spawned.role == "gold" then add(golds, spawned.entity, false) end
             end
         end
     end
@@ -345,12 +357,14 @@ end
 -- (io, ffi) and set the noita_rl.channel setting to a directory. Then the game waits for
 -- Python at every decision frame instead:
 --   mod -> Python  <dir>noita_rl_obs.bin  "NRCH", u32 seq, then the A.pack packet
---   Python -> mod  <dir>noita_rl_act.txt  "seq mask command repeat"
+--   Python -> mod  <dir>noita_rl_act.txt  "seq mask command repeat [blueprint]"
 -- The mod writes an observation tagged with the last action seq it applied, then blocks
 -- until an action with a higher seq arrives. mask holds the action buttons (A.BUTTONS bit
 -- order) until the next decision; command is -1 (none), 0 (restart the current room) or a
 -- course room number; the next decision comes after `repeat` frames, or at once when the
--- episode ends. If Python goes quiet for timeout_ms, the game runs on (still writing an
+-- episode ends. A room number may carry an NRE2 blueprint (no spaces): that room of the
+-- course is replaced by it before it starts, so Python can hand the game new rooms (a
+-- curriculum) without restarting it. If Python goes quiet for timeout_ms, the game runs on (still writing an
 -- observation every frame) until an action arrives again. The timeout is long: in a
 -- VecEnv, one env restarting a crashed game stalls the others for a minute or more, and
 -- they must still be waiting when it is back (Python kills its games if Python dies).
@@ -373,8 +387,18 @@ function A.open_channel(dir, sleep)
     if string.sub(dir, -1) ~= "/" and string.sub(dir, -1) ~= "\\" then dir = dir .. "/" end
     sleep = sleep or ms_sleeper()
     if not sleep then return nil end
-    return {obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
+    return {dir = dir, obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
             next_frame = nil, timeout_ms = 30 * 60 * 1000, lost = false}
+end
+
+-- Whole contents of a file Python put in the channel directory (a level), or nil.
+function A.read_channel_file(ch, name)
+    if not string.match(name or "", "^[%w_%-%.]+$") then return nil end
+    local file = io.open(ch.dir .. name, "rb")
+    if not file then return nil end
+    local text = file:read("*a")
+    file:close()
+    return text
 end
 
 local function read_action(ch)
@@ -382,10 +406,11 @@ local function read_action(ch)
     if not file then return nil end
     local line = file:read("*l")
     file:close()
-    local seq, mask, command, rep = string.match(line or "", "^(%d+) (%d+) (%-?%d+) (%d+)")
+    local seq, mask, command, rep, blueprint = string.match(line or "", "^(%d+) (%d+) (%-?%d+) (%d+) ?(%S*)")
     seq = tonumber(seq)
     if not seq or seq <= ch.seq then return nil end
-    return {seq = seq, mask = tonumber(mask), command = tonumber(command), rep = math.max(1, tonumber(rep))}
+    return {seq = seq, mask = tonumber(mask), command = tonumber(command), rep = math.max(1, tonumber(rep)),
+            blueprint = blueprint ~= "" and blueprint or nil}
 end
 
 local function write_observation(ch, bytes)

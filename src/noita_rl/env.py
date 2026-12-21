@@ -139,6 +139,9 @@ class NoitaRLEnv(gym.Env):
 
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
         super().reset(seed=seed)
+        if (options or {}).get("blueprint") is not None:
+            raise ValueError("Loading a new room needs the file channel (noita-headless); "
+                             "the live game plays its saved course")
         room = (options or {}).get("room", self.room)
         self._validate_room(room)
         self._needs_reset = True
@@ -229,23 +232,33 @@ class HeadlessNoitaEnv(NoitaRLEnv):
     wall-clock time. Same observations, actions, rewards and course progression as
     NoitaRLEnv. If the game stops answering (a Wine crash), the instance is restarted
     and the episode is returned as truncated, so one crash doesn't end a long run.
+
+    reset(options={"blueprint": room}) plays a new room (a provision.Room, an NRE2 string or
+    a noita_rl.levels.Level) in place of course room `room` (default 1), without restarting
+    the game; the curriculum uses this. A Level is written to LEVEL_FILE in the channel
+    directory and named on the action line ("@" + file), since its NRL1 text has spaces.
+    info["room_name"] names the room being played.
     """
 
     realtime = False
+    LEVEL_FILE = "noita_rl_level.txt"
 
     def __init__(self, *, game_dir: str | Path, workdir: str | Path, rooms: Sequence[str] = ("flat", "step"),
                  room: int = 1, action_repeat: int = 4, action_buttons: Sequence[Sequence[str]] = MOVEMENT_ACTIONS,
-                 render_threads: int = 2, overlay: bool = False, step_timeout_s: float = 60.0,
+                 render_threads: int = 2, overlay: bool = False, gpu: str = "", step_timeout_s: float = 60.0,
                  launch_timeout_s: float = 180.0, max_restarts: int = 20, instance=None) -> None:
         super().__init__(room=room, settings=Settings(action_repeat=action_repeat),
                          action_buttons=action_buttons)
         if not rooms:
             raise ValueError("rooms: give at least one course room")
+        import os
+
+        os.environ.setdefault("NOITA_DIR", str(game_dir))  # levels.biome reads the game's biomes from here
         if instance is None:
             from noita_rl.platform.linux.instance import NoitaInstance
 
             instance = NoitaInstance(Path(game_dir), Path(workdir), list(rooms),
-                                     render_threads=render_threads, overlay=overlay)
+                                     render_threads=render_threads, overlay=overlay, gpu=gpu)
         self.instance = instance
         self.step_timeout_s = step_timeout_s
         self.launch_timeout_s = launch_timeout_s
@@ -253,6 +266,9 @@ class HeadlessNoitaEnv(NoitaRLEnv):
         self.restarts = 0
         self.channel = None
         self._masks = tuple(button_mask(buttons) for buttons in self.action_buttons)
+        from noita_rl.provision import room_blueprint
+
+        self.room_names = [room_blueprint(r)[0] for r in getattr(instance, "rooms", [])]
 
     def _alive(self) -> bool:
         return self.instance.running()
@@ -278,13 +294,42 @@ class HeadlessNoitaEnv(NoitaRLEnv):
             self.channel = channel
             return
 
-    def _act(self, mask: int, command: int, repeat: int):
-        return self.channel.act(mask, command, repeat, self.step_timeout_s, alive=self._alive)
+    def _act(self, mask: int, command: int, repeat: int, blueprint: str | None = None):
+        return self.channel.act(mask, command, repeat, self.step_timeout_s, alive=self._alive, blueprint=blueprint)
+
+    def _info(self, packet: AgentPacket, elapsed_frames: int = 0) -> dict[str, Any]:
+        info = super()._info(packet, elapsed_frames)
+        if 1 <= packet.room_index <= len(self.room_names):
+            info["room_name"] = self.room_names[packet.room_index - 1]
+        return info
+
+    @staticmethod
+    def _blueprint(room) -> tuple[str, str]:
+        """(name, payload) of a room to load, checked here so a bad one fails in Python: an
+        NRE2 blueprint, or for a Level its NRL1 text (sent as a file, see _send_room)."""
+        from noita_rl.generator import problem
+        from noita_rl.levels.level import Level
+        from noita_rl.provision import Room
+
+        if isinstance(room, Level):
+            return room.name, room.encode()  # encode() raises if the level can't be played
+        if isinstance(room, Room):
+            issue = problem(room)
+            if issue:
+                raise ValueError(f"Room {room.name} can't be played: {issue}")
+            return room.name, room.encode()
+        if isinstance(room, str) and room.startswith("NRL1;"):
+            return room.split(";", 2)[1].removeprefix("name "), room
+        if not isinstance(room, str) or not room.startswith("NRE2:"):
+            raise ValueError("blueprint: give a provision.Room, a levels.Level, or an NRE2/NRL1 string")
+        return room.rsplit(":", 1)[-1], room
 
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
         gym.Env.reset(self, seed=seed)
         room = (options or {}).get("room", self.room)
         self._validate_room(room)
+        blueprint = (options or {}).get("blueprint")
+        name, text = self._blueprint(blueprint) if blueprint is not None else (None, None)
         self._needs_reset = True
         for _ in range(3):  # a crash during the reset gets a restart and another try
             try:
@@ -295,7 +340,8 @@ class HeadlessNoitaEnv(NoitaRLEnv):
                 before = self.channel.read(self.channel.seq, self.step_timeout_s, alive=self._alive)[1]
                 if room > before.room_count:
                     raise ValueError(f"Course has {before.room_count} rooms; requested room {room}")
-                packet = self._act(0, room, 1)
+                # A restart re-provisions the original course, so this loop resends the room.
+                packet = self._act(0, room, 1, self._send_room(text))
                 # The command takes effect on the next frame; step single frames until it has.
                 for _ in range(10):
                     if packet.episode != before.episode and packet.room_index == room and not packet.terminal:
@@ -308,9 +354,24 @@ class HeadlessNoitaEnv(NoitaRLEnv):
                 print(f"Noita in {self.instance.workdir} stopped answering during reset: {error}", flush=True)
                 self._connect(restart=True)
                 continue
+            if name is not None:
+                self.room_names += [""] * (room - len(self.room_names))
+                self.room_names[room - 1] = name
             self._packet, self.room, self._needs_reset = packet, room, False
             return sensor_vector(packet), self._info(packet)
         raise RuntimeError(f"Could not reset Noita in {self.instance.workdir}")
+
+    def _send_room(self, text: str | None) -> str | None:
+        """What goes on the action line for a room: NRE2 as is; an NRL1 level is written to
+        LEVEL_FILE in the channel directory (again after every restart) and named."""
+        if text is None or not text.startswith("NRL1;"):
+            return text
+        directory = Path(self.instance.channel_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        temporary = directory / (self.LEVEL_FILE + ".tmp")
+        temporary.write_text(text, encoding="utf-8")
+        temporary.replace(directory / self.LEVEL_FILE)
+        return "@" + self.LEVEL_FILE
 
     def _cut_short(self, previous: AgentPacket, reason: str):
         self._needs_reset = True

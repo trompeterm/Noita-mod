@@ -1,7 +1,10 @@
 dofile_once("mods/noita_rl/files/editor/model.lua")
+dofile_once("mods/noita_rl/files/level/level.lua")
 dofile_once("mods/noita_rl/files/editor/loadout.lua")
 dofile_once("mods/noita_rl/files/agent/agent.lua")
+dofile_once("mods/noita_rl/files/agent/world.lua")
 local M = EditorModel
+local L = NoitaLevel -- course rooms at runtime are levels (files/level/level.lua)
 local ROOT = "mods/noita_rl/files/editor/"
 -- Rooms saved for courses are mod settings: noita_rl.room_<id> holds the blueprint.
 -- noita_rl.course is the course being edited, an ordered, comma-separated list of ids.
@@ -84,11 +87,17 @@ local function component(kind)
     return EntityGetFirstComponentIncludingDisabled(E.player, kind)
 end
 
-local function teleport(room, ox, oy)
-    local x, y = M.position(room.spawn)
-    EntitySetTransform(E.player, ox + x, oy + y)
+-- Move the player to world (x, y): the feet.
+local function teleport(x, y)
+    EntitySetTransform(E.player, x, y)
     local character = component("CharacterDataComponent")
-    if character then ComponentSetValue2(character, "mVelocity", 0, 0) end
+    if character then
+        ComponentSetValue2(character, "mVelocity", 0, 0)
+        -- Full levitation for every attempt. Otherwise fuel spent in the last attempt
+        -- carries over (it only refills after standing on the ground for a while), and the
+        -- player can barely lift off: hidden state the agent can't see.
+        ComponentSetValue2(character, "mFlyingTimeLeft", ComponentGetValue2(character, "fly_time_max"))
+    end
 end
 
 local function controls(enabled)
@@ -98,18 +107,34 @@ local function controls(enabled)
     if control then ComponentSetValue2(control, "enabled", enabled) end
 end
 
-local function heal(frames)
+local function heal(frames, hp)
     local damage = component("DamageModelComponent")
     if damage then
-        ComponentSetValue2(damage, "hp", 4)
+        -- A level sets the player's health: max_hp too, so more than the default isn't overheal.
+        ComponentSetValue2(damage, "max_hp", hp or 4)
+        ComponentSetValue2(damage, "hp", hp or 4)
         ComponentSetValue2(damage, "invincibility_frames", frames)
     end
 end
 
-local function clear_entities_near(ox, oy)
+-- Always midday with a clear sky: Noita's day/night cycle otherwise turns rooms dark a
+-- few minutes into a run. time 0 is the start of a new game (daytime).
+local function keep_daylight()
+    if not (GameGetWorldStateEntity and EntityGetFirstComponent) then return end
+    local world = GameGetWorldStateEntity()
+    local state = world and world ~= 0 and EntityGetFirstComponent(world, "WorldStateComponent")
+    if not state then return end
+    for key, value in pairs({time = 0, time_dt = 0, fog = 0, fog_target = 0, rain = 0, rain_target = 0}) do
+        ComponentSetValue2(state, key, value)
+    end
+end
+
+local function clear_entities_near(ox, oy, width, height)
     -- Include projectiles and dropped loot, but never the player or their inventory.
+    width, height = width or M.width * M.cell, height or M.height * M.cell
+    local radius = math.max(256, math.sqrt(width * width + height * height) / 2 + 128)
     for _, tag in ipairs({"enemy", "projectile", "item_pickup"}) do
-        for _, entity in ipairs(EntityGetInRadiusWithTag(ox + 128, oy + 80, 256, tag) or {}) do
+        for _, entity in ipairs(EntityGetInRadiusWithTag(ox + width / 2, oy + height / 2, radius, tag) or {}) do
             if EntityGetRootEntity(entity) ~= E.player then EntityKill(entity) end
         end
     end
@@ -122,21 +147,15 @@ local function clear_spawned()
     E.spawned = {}
 end
 
-local function stamp(filename, x, y)
-    LoadPixelScene(ROOT .. "terrain/" .. filename .. ".png", "", x, y, "", true, true, {}, 50, true)
+local function stamp(filename, x, y, colors)
+    LoadPixelScene(filename, "", x, y, "", true, true, colors or {}, 50, true)
 end
 
--- Stamp a room's terrain with its top-left corner at world (ox, oy).
-local function build_room(room, ox, oy)
-    clear_entities_near(ox, oy)
-    -- Clear simulated liquids and damaged terrain as well as the original tiles.
-    stamp("clear", ox - 32, oy - 32)
-    for index, material in ipairs(room.tiles) do
-        if material ~= 1 then
-            local x, y = M.position(index)
-            stamp(M.materials[material], ox + x - 4, oy + y - 4)
-        end
-    end
+-- Stamp a level's terrain with its top-left corner at world (ox, oy). L.build clears the
+-- area first, so simulated liquids and damaged terrain go as well as the original tiles.
+local function build_room(level, ox, oy)
+    clear_entities_near(ox, oy, level.width, level.height)
+    L.build(level, ox, oy, stamp, ROOT .. "terrain/")
 end
 
 local function enter_editor(message)
@@ -146,9 +165,9 @@ local function enter_editor(message)
     controls(false)
     clear_spawned()
     clear_entities_near(0, 0)
-    build_room(E.room, 0, 0)
+    build_room(L.from_room(E.room), 0, 0)
     heal(120)
-    teleport(E.room, 0, 0)
+    teleport(M.position(E.room.spawn))
     GameSetCameraFree(true)
     GameSetCameraPos(128, 80)
     E.message = message or "Editing blueprint. Play test rebuilds the room."
@@ -157,36 +176,34 @@ local function enter_editor(message)
 end
 
 -- (Re)start the current room of the active run: fresh terrain, spawns, loadout, timer.
+-- run.rooms holds levels (NoitaLevel): editor blueprints and NRL1 levels alike.
 local function start_room()
+    keep_daylight()
     local run = E.run
-    local room = run.rooms[run.index]
+    local level = run.rooms[run.index]
     local ox, oy = M.room_origin(run.index)
     clear_spawned()
-    build_room(room, ox, oy)
-    noita_rl_apply_loadout(E.player, {player = {
-        hp = 4, gold = 0,
-        inventory = {{entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}}},
-    }})
+    build_room(level, ox, oy)
+    noita_rl_apply_loadout(E.player, {player = {hp = level.hp, gold = 0, inventory = level.wands}})
     local wallet = component("WalletComponent")
     if wallet then ComponentSetValue2(wallet, "money", 0) end
-    teleport(room, ox, oy)
-    for index, kind in pairs(room.objects) do
-        local x, y = M.position(index)
-        local entity = EntityLoad(M.entities[kind].path, ox + x, oy + y)
-        if entity and entity ~= 0 then table.insert(E.spawned, {entity = entity, kind = kind}) end
+    teleport(ox + level.spawn_x, oy + level.spawn_y)
+    for _, spawn in ipairs(level.entities) do
+        local entity = EntityLoad(spawn.path, ox + spawn.x, oy + spawn.y)
+        if entity and entity ~= 0 then table.insert(E.spawned, {entity = entity, role = spawn.role}) end
     end
     run.attempts = run.attempts + 1
     run.done = nil
     E.episode = E.episode + 1
     E.play_frame = GameGetFrameNum()
-    -- Reward bookkeeping for agent episodes (EditorModel.rewards for the room's objective).
-    run.last_hp = 4 -- heal() below restores 4 HP
+    -- Reward bookkeeping for agent episodes (L.rewards: the level's objective and requirements).
+    run.last_hp = level.hp -- heal() below restores it
     run.last_gold, run.kills, run.episode_return = 0, 0, 0
     local x, y = EntityGetTransform(E.player)
-    run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
+    run.last_goal_distance = L.goal_distance(level, ox, oy, x, y)
     -- Keep controls disabled until the GUI mouse click has been released.
     controls(false)
-    heal(60)
+    heal(60, level.hp)
     GameSetCameraFree(false)
 end
 
@@ -194,13 +211,6 @@ local function start_run(rooms, ids, course)
     E.editing = false
     E.run = {rooms = rooms, ids = ids, index = 1, attempts = 0, course = course,
              started = GameGetFrameNum(), note = ""}
-    if course then
-        -- Lay the whole course out in the world first, so it exists as one map.
-        for position, room in ipairs(rooms) do
-            local ox, oy = M.room_origin(position)
-            build_room(room, ox, oy)
-        end
-    end
     start_room()
     persist()
 end
@@ -208,7 +218,7 @@ end
 local function play()
     local problem = M.problem(E.room)
     if problem then E.message = problem; return end
-    start_run({E.room}, {E.room.name}, false)
+    start_run({L.from_room(E.room)}, {E.room.name}, false)
 end
 
 -- Decode every room of a course; returns the rooms, or nil and the reason.
@@ -216,11 +226,12 @@ local function course_rooms(ids)
     if #ids == 0 then return nil, "The course is empty: pick a saved room and click Add." end
     local rooms = {}
     for _, id in ipairs(ids) do
-        local room = M.decode(ModSettingGet(ROOM_PREFIX .. id))
-        if not room then return nil, "Course room " .. id .. " is missing. Load it and click Save for courses." end
-        local problem = M.problem(room)
+        -- An editor blueprint (NRE2) or a level written by Python (NRL1).
+        local level = L.load(ModSettingGet(ROOM_PREFIX .. id))
+        if not level then return nil, "Course room " .. id .. " is missing. Load it and click Save for courses." end
+        local problem = L.problem(level)
         if problem then return nil, "Course room " .. id .. ": " .. problem end
-        table.insert(rooms, room)
+        table.insert(rooms, level)
     end
     return rooms
 end
@@ -307,39 +318,63 @@ local function delete_room_from_courses(room_id)
     refresh_library()
 end
 
--- Score the current room exactly as an agent episode would be scored.
+local function enemies_alive()
+    local alive = 0
+    for _, spawned in ipairs(E.spawned) do
+        if spawned.role == "enemy" and EntityGetIsAlive(spawned.entity) then alive = alive + 1 end
+    end
+    return alive
+end
+
+local DONE_TEXT = {reach_goal = "reached goal in ", kill_all = "all enemies killed in ",
+    collect_gold = "collected all gold in "}
+
+-- Score the current room exactly as an agent episode would be scored. A level is solved
+-- when its objective and all of its requirements (L.needs) are met; "survive" is met only
+-- when the time runs out.
 local function room_result()
     local run = E.run
-    local room = run.rooms[run.index]
+    local level = run.rooms[run.index]
     local ox, oy = M.room_origin(run.index)
     local steps = GameGetFrameNum() - E.play_frame
-    local objective = M.objectives[room.objective].id
+    local objective = L.objective_id(level)
     local seconds = string.format("%.1f s", steps / 60)
     local damage = component("DamageModelComponent")
     local x, y = EntityGetTransform(E.player)
     -- Third value: the terminal reason code reported to the agent (NoitaAgent.REASON).
     if damage and ComponentGetValue2(damage, "hp") <= 0.04 then return false, "died", 2 end
-    if M.outside(ox, oy, x, y) then return false, "left the room", 3 end
-    if objective == "reach_goal" then
-        if M.in_goal_world(room, ox, oy, x, y) then return true, "reached goal in " .. seconds, 1 end
-    elseif objective == "kill_all" then
-        local alive = 0
-        for _, spawned in ipairs(E.spawned) do
-            if M.entities[spawned.kind].enemy and EntityGetIsAlive(spawned.entity) then alive = alive + 1 end
-        end
-        if alive == 0 then return true, "all enemies killed in " .. seconds, 1 end
-    elseif objective == "collect_gold" then
-        local _, gold = M.counts(room)
-        local wallet = component("WalletComponent")
-        if wallet and ComponentGetValue2(wallet, "money") >= gold then
-            return true, "collected all gold in " .. seconds, 1
-        end
+    if L.outside(level, ox, oy, x, y) then return false, "left the room", 3 end
+    local unmet = 0
+    for _, id in ipairs(L.needs(level)) do
+        local met
+        if id == "reach_goal" then
+            met = L.in_goal_world(level, ox, oy, x, y)
+        elseif id == "kill_all" then
+            met = enemies_alive() == 0
+        elseif id == "collect_gold" then
+            local _, gold = L.counts(level)
+            local wallet = component("WalletComponent")
+            met = wallet ~= nil and ComponentGetValue2(wallet, "money") >= gold
+        end -- survive: never met before the time runs out
+        if not met then unmet = unmet + 1 end
     end
-    if steps >= M.max_steps(room) then
-        if objective == "survive" then return true, "survived " .. seconds, 1 end
+    if unmet == 0 then return true, DONE_TEXT[objective] .. seconds, 1 end
+    if steps >= L.max_steps(level) then
+        if objective == "survive" and unmet == 1 then return true, "survived " .. seconds, 1 end
         return false, "timed out after " .. seconds, 4
     end
-    return nil, M.time_limits[room.time] - math.floor(steps / 60)
+    return nil, math.floor(L.max_steps(level) / 60) - math.floor(steps / 60)
+end
+
+-- "Reach goal zone + Collect all gold": the level's objective and its requirements.
+local function objective_label(level)
+    local labels = {}
+    for _, id in ipairs(L.needs(level)) do
+        for _, objective in ipairs(M.objectives) do
+            if objective.id == id then table.insert(labels, objective.label) end
+        end
+    end
+    return table.concat(labels, " + ")
 end
 
 local function update_run(gui)
@@ -348,7 +383,7 @@ local function update_run(gui)
     if success == nil then
         local label = run.course and string.format("Course room %d/%d: %s   Attempt %d   ", run.index, #run.rooms,
             run.ids[run.index], run.attempts) or ""
-        text(gui, 6, 20, label .. "Objective: " .. M.objectives[run.rooms[run.index].objective].label ..
+        text(gui, 6, 20, label .. "Objective: " .. objective_label(run.rooms[run.index]) ..
             "   Time left: " .. detail .. " s")
         if run.note ~= "" then text(gui, 6, 32, run.note) end
         return
@@ -382,9 +417,9 @@ local SETUP = {
             ComponentSetValue2(damage, "max_hp", 4)
         end
     end},
-    {"setup_room", function() build_room(E.room, 0, 0) end},
+    {"setup_room", function() build_room(L.from_room(E.room), 0, 0) end},
     {"setup_controls", function() controls(false) end},
-    {"setup_position", function() teleport(E.room, 0, 0) end},
+    {"setup_position", function() teleport(M.position(E.room.spawn)) end},
     {"setup_camera", function() GameSetCameraFree(true); GameSetCameraPos(128, 80) end},
     {"setup_library", function() E.course = M.parse_course(ModSettingGet(COURSE_KEY)); refresh_library() end},
     {"setup_editor", function()
@@ -399,7 +434,16 @@ local SETUP = {
     end},
 }
 
+-- Mode "world": the agent plays the real world (files/agent/world.lua); no editor at all.
+local WORLD_MODE = ModSettingGet("noita_rl.mode") == "world"
+
 function noita_editor_spawn(player)
+    if WORLD_MODE then
+        trace("world_spawn")
+        E.world = E.world or NoitaWorld.new(NoitaAgent.open_channel(ModSettingGet("noita_rl.channel")))
+        NoitaWorld.spawn(E.world, player)
+        return
+    end
     if E.player == player then return end
     trace("spawn")
     E.player = player
@@ -407,6 +451,7 @@ function noita_editor_spawn(player)
 end
 
 function noita_editor_pre_update()
+    if E.world then NoitaWorld.pre_update(E.world); return end
     if not E.player or not EntityGetIsAlive(E.player) then return end
     if E.setup then
         local step = SETUP[E.setup]
@@ -419,7 +464,7 @@ function noita_editor_pre_update()
     trace("pre_update")
     if E.editing then
         controls(false)
-        teleport(E.room, 0, 0)
+        teleport(M.position(E.room.spawn))
         heal(120)
     elseif E.agent then
         -- The real keyboard and mouse never move the agent's player: its ControlsComponent
@@ -533,13 +578,15 @@ local function held_names(mask)
 end
 
 -- This frame's reward, from the room's objective rewards (EditorModel.rewards).
-local function agent_reward(run, room, success)
-    local rewards = M.rewards[M.objectives[room.objective].id]
+local function agent_reward(run, level, success)
+    local rewards = L.rewards(level)
     local reward = rewards.per_step
-    if M.objectives[room.objective].id == "reach_goal" then
+    local wants_goal = false
+    for _, id in ipairs(L.needs(level)) do wants_goal = wants_goal or id == "reach_goal" end
+    if wants_goal then
         local ox, oy = M.room_origin(run.index)
         local x, y = EntityGetTransform(E.player)
-        local distance = M.goal_distance(room, ox, oy, x, y)
+        local distance = L.goal_distance(level, ox, oy, x, y)
         if distance and run.last_goal_distance then
             reward = reward + M.goal_progress_scale * (run.last_goal_distance - distance)
         end
@@ -553,12 +600,8 @@ local function agent_reward(run, room, success)
     local gold = wallet and ComponentGetValue2(wallet, "money") or 0
     if gold > run.last_gold then reward = reward + rewards.pickup_gold * (gold - run.last_gold) end
     run.last_gold = gold
-    local alive_now = 0
-    for _, spawned in ipairs(E.spawned) do
-        if M.entities[spawned.kind].enemy and EntityGetIsAlive(spawned.entity) then alive_now = alive_now + 1 end
-    end
-    local enemies = M.counts(room)
-    local kills = enemies - alive_now
+    local enemies = L.counts(level)
+    local kills = enemies - enemies_alive()
     if kills > run.kills then reward = reward + rewards.enemy_kill * (kills - run.kills) end
     run.kills = kills
     if success then reward = reward + rewards.goal_reached end
@@ -573,6 +616,26 @@ local function update_agent(gui)
     local command = A.read_commands(E.input)
     if E.channel_command then command, E.channel_command = E.channel_command, nil end
     if E.input.toggle_overlay then E.input.toggle_overlay = nil; E.overlay = not E.overlay end
+    if command and command.blueprint then
+        -- A room from Python (file channel) replaces that course room. A bad one starts no
+        -- episode, so Python's reset fails loudly instead of training on the wrong room.
+        -- "@<file>" names a level file in the channel directory (NRL1 levels have spaces,
+        -- which the action line can't carry); anything else is an NRE2 blueprint.
+        local text = command.blueprint
+        local file_name = string.match(text, "^@([%w_%-%.]+)$")
+        if file_name then text = E.channel and A.read_channel_file(E.channel, file_name) end
+        local loaded, why = L.load(text)
+        local problem = not loaded and ("not a valid level: " .. tostring(why)) or L.problem(loaded)
+        if not problem and not (command.room and command.room >= 1 and command.room <= #run.rooms) then
+            problem = "no course room " .. tostring(command.room)
+        end
+        if problem then
+            print("noita_rl: ignored a room from Python: " .. problem)
+            command = nil
+        else
+            run.rooms[command.room], run.ids[command.room] = loaded, loaded.name
+        end
+    end
     if command then
         E.cmd_seq = E.cmd_seq + 1
         if command.room and command.room >= 1 and command.room <= #run.rooms then
@@ -581,7 +644,7 @@ local function update_agent(gui)
         end
         start_room()
     end
-    local room = run.rooms[run.index]
+    local room = run.rooms[run.index] -- a level (NoitaLevel)
     local now = GameGetFrameNum()
     local reward = 0
     if not run.done then
@@ -598,12 +661,12 @@ local function update_agent(gui)
     end
 
     local ox, oy = M.room_origin(run.index)
-    local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, spawned = E.spawned, model = M})
+    local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, spawned = E.spawned, model = L})
     s.frame, s.episode, s.cmd_seq = now, E.episode, E.cmd_seq
     s.room_index, s.room_count, s.attempt, s.objective = run.index, #run.rooms, run.attempts, room.objective
     s.terminal, s.reason = run.done ~= nil, run.done and run.done.reason or 0
     s.steps = run.done and run.done.steps or (now - E.play_frame)
-    s.max_steps = M.max_steps(room)
+    s.max_steps = L.max_steps(room)
     s.reward, s.episode_return, s.overlay = reward, run.episode_return, E.overlay
     s.buttons, s.aim_x, s.aim_y = E.buttons or 0, E.aim_x or 0, E.aim_y or 0
     local bytes = A.pack(s)
@@ -611,14 +674,14 @@ local function update_agent(gui)
     if E.overlay then
         local wx, wy = EntityGetTransform(E.player)
         A.draw_overlay(gui, s, wx, wy, top, {room = run.ids[run.index],
-            objective = M.objectives[room.objective].label, reason = REASON_LABELS[s.reason],
+            objective = objective_label(room), reason = REASON_LABELS[s.reason],
             buttons = held_names(s.buttons)})
     end
     if E.channel then
         -- Headless training: wait here for Python's next action (NoitaAgent.exchange).
         local action = A.exchange(E.channel, bytes, now, run.done ~= nil and run.done.frame == now)
         if action and action.command >= 0 then
-            E.channel_command = action.command > 0 and {room = action.command} or {}
+            E.channel_command = action.command > 0 and {room = action.command, blueprint = action.blueprint} or {}
         end
     end
 end
@@ -737,6 +800,12 @@ local function draw_editor(gui)
 end
 
 function noita_editor_update()
+    if E.world then
+        if not E.gui then E.gui = GuiCreate() end
+        GuiStartFrame(E.gui)
+        NoitaWorld.update(E.world, E.gui)
+        return
+    end
     if not E.player or not EntityGetIsAlive(E.player) or E.setup then return end
     if not E.gui then E.gui = GuiCreate() end
     trace("update")

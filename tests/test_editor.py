@@ -15,6 +15,7 @@ EDITOR = ROOT / "mod/files/editor"
 def lua():
     runtime = LuaRuntime(unpack_returned_tuples=True)
     runtime.execute((EDITOR / "model.lua").read_text())
+    runtime.execute((ROOT / "mod/files/level/level.lua").read_text())
     return runtime
 
 
@@ -24,6 +25,7 @@ def game(lua):
     lua.execute('''
         settings, stamps, killed = {}, {}, {}
         buttons, frame, hp, money, px, py, enabled = {}, 1, 4, 0, 28, 132, false
+        fly_left = 3
         alive = {}
         GUI_OPTION = {NonInteractive = 1}
         function dofile_once() end
@@ -48,10 +50,14 @@ def game(lua):
         function EntityGetFirstComponentIncludingDisabled(_, kind) return kind end
         function ComponentSetValue2(_, key, value)
             if key == "hp" then hp = value elseif key == "money" then money = value
-            elseif key == "enabled" then enabled = value end
+            elseif key == "max_hp" then max_hp = value
+            elseif key == "enabled" then enabled = value
+            elseif key == "mFlyingTimeLeft" then fly_left = value end
         end
         function ComponentGetValue2(_, key)
-            if key == "hp" then return hp elseif key == "money" then return money end
+            if key == "hp" then return hp elseif key == "money" then return money
+            elseif key == "max_hp" then return max_hp
+            elseif key == "fly_time_max" then return 3 end
         end
         function EntitySetComponentIsEnabled() error("never disable player components") end
         -- Spawn, then run the one-step-per-frame setup until the editor is ready.
@@ -480,8 +486,8 @@ def test_fastlz_level_2_streams_decode():
     assert fastlz_decompress(stream, len(expected)) == expected
 
 
-def test_course_lays_out_rooms_and_teleports_through_them(game):
-    """Two saved rooms: clear room 1, get teleported to room 2 at x=512, fail it once
+def test_course_builds_each_room_at_the_origin(game):
+    """Two saved rooms: clear room 1, get room 2 built in the same place, fail it once
     (restart), then clear it to complete the course."""
     game.execute('''
         boot()
@@ -498,13 +504,14 @@ def test_course_lays_out_rooms_and_teleports_through_them(game):
         frame = 100; buttons[64] = true; noita_editor_update() -- play course
     ''')
     stamped_x = {call[3] for call in game.eval("stamps").values()}
-    assert -32 in stamped_x and 512 - 32 in stamped_x  # both rooms laid out in the world
+    assert stamped_x and stamped_x <= set(range(-32, 256))  # every room at the origin, which is always loaded
     assert game.eval("px") == 28  # player in room 1
     game.execute("frame = 130; px, py = 230, 130; noita_editor_update()")  # reach goal 1
-    assert game.eval("px") == 512 + 28  # teleported to room 2
-    game.execute("frame = 140; hp = 0; noita_editor_update()")  # die in room 2 -> restart
-    assert game.eval("px") == 512 + 28 and game.eval("hp") == 4
-    game.execute("frame = 150; px, py = 512 + 230, 130; noita_editor_update()")
+    assert game.eval("px") == 28  # teleported to room 2
+    game.execute("frame = 140; hp = 0; fly_left = 0; noita_editor_update()")  # die in room 2 -> restart
+    assert game.eval("px") == 28 and game.eval("hp") == 4
+    assert game.eval("fly_left") == 3  # levitation refilled: no fuel carried over between attempts
+    game.execute("frame = 150; px, py = 230, 130; noita_editor_update()")
     assert editor_message(game).startswith("COURSE COMPLETE: 2 rooms")
     assert game.eval("px") == 28  # back in the editor
 
@@ -563,8 +570,8 @@ def test_human_mode_plays_the_chosen_course_and_loops(game):
     game.execute("frame = 100; boot(); noita_editor_update()")
     assert game.eval("px") == 28  # room 1 of the course (lesson_02) at origin 0
     game.execute("frame = 110; px, py = 230, 130; noita_editor_update()")
-    assert game.eval("px") == 512 + 28  # room 2
-    game.execute("frame = 120; px, py = 512 + 230, 130; noita_editor_update()")
+    assert game.eval("px") == 28  # room 2
+    game.execute("frame = 120; px, py = 230, 130; noita_editor_update()")
     assert game.eval("px") == 28  # course complete: starts again instead of opening the editor
     game.execute("buttons[10] = true; noita_editor_update()")  # Restart course
     assert game.eval("px") == 28

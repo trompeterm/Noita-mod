@@ -1,0 +1,28 @@
+# PPO on generated rooms (noita_rl.curriculum) instead of a fixed course: every episode
+# plays a new room from make_room(track, difficulty, seed). The fixed rule is the baseline
+# that later rules must beat. Override per run, e.g.:
+#   noita-rl train --config configs/ppo_curriculum.toml --set curriculum.difficulty=0.6
+#   EXTRA='--set curriculum.difficulty=0.6' GPU=1 sbatch ... linux/rosie/train.sbatch
+agent = "ppo"
+env = "noita-headless"
+num_envs = 16
+steps = 500000
+seed = 0
+checkpoint_every = 50000
+
+[agent_params]
+n_steps = 128        # per env: one rollout is n_steps * num_envs transitions
+batch_size = 256     # divides n_steps * num_envs
+n_epochs = 5
+learning_rate = 3e-4
+ent_coef = 0.01
+
+[env_params]
+course = "flat"      # only the starting course; the curriculum loads every room
+action_repeat = 4
+
+[curriculum]
+rule = "fixed"
+track = "movement"
+difficulty = 0.3     # mean difficulty, 0..1
+spread = 0.0         # difficulty ~ uniform(mean - spread, mean + spread); 0.5 at mean 0.5 = all levels

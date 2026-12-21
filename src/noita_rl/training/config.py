@@ -14,6 +14,10 @@ A config is a small TOML file (see configs/). Command-line flags override it, an
 
     [env_params]
     action_repeat = 4
+
+    [curriculum]          # optional: generated rooms instead of the course (noita_rl.curriculum)
+    rule = "fixed"
+    difficulty = 0.3
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ class ExperimentConfig:
     name: str = ""
     agent_params: dict[str, Any] = field(default_factory=dict)
     env_params: dict[str, Any] = field(default_factory=dict)
+    curriculum: dict[str, Any] = field(default_factory=dict)  # empty: play env_params.course
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ExperimentConfig:
@@ -58,7 +63,7 @@ class ExperimentConfig:
         for key in ("steps", "checkpoint_every", "num_envs"):
             if not isinstance(getattr(self, key), int) or getattr(self, key) < 1:
                 raise ValueError(f"{key} must be a positive integer")
-        for key in ("agent_params", "env_params"):
+        for key in ("agent_params", "env_params", "curriculum"):
             if not isinstance(getattr(self, key), dict):
                 raise ValueError(f"{key} must be a table of parameters")
 
@@ -74,7 +79,8 @@ class ExperimentConfig:
             target = data
             for part in parents:
                 if not isinstance(target.get(part), dict):
-                    raise ValueError(f"Can't set {key}: {part!r} is not a table (use agent_params.* or env_params.*)")
+                    raise ValueError(f"Can't set {key}: {part!r} is not a table "
+                                     "(use agent_params.*, env_params.* or curriculum.*)")
                 target = target[part]
             target[last] = value
         return ExperimentConfig.from_dict(data)

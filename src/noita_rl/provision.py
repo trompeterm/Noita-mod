@@ -104,9 +104,16 @@ BUILTIN_ROOMS = {"flat": flat_room, "step": step_room}
 
 
 def room_blueprint(room: Room | str) -> tuple[str, str]:
-    """(name, NRE2 text) for a Room, a saved blueprint string, or a built-in room name."""
+    """(name, saved text) for a Room, a levels.Level, a saved NRE2 blueprint or NRL1 level
+    string, or a built-in room name."""
     if isinstance(room, Room):
         return room.name, room.encode()
+    from noita_rl.levels.level import Level  # levels import this module
+
+    if isinstance(room, Level):
+        return room.name, room.encode()
+    if isinstance(room, str) and room.startswith("NRL1;"):  # a level (mod/files/level/level.lua)
+        return room.split(";", 2)[1].removeprefix("name "), room
     if room in BUILTIN_ROOMS:
         built = BUILTIN_ROOMS[room]()
         return built.name, built.encode()

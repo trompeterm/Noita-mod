@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import struct
+from collections.abc import Sequence
 from pathlib import Path
 
 Value = bool | float | str | None
@@ -68,8 +69,9 @@ def fastlz_decompress(data: bytes, expected_size: int) -> bytes:
     return bytes(out)
 
 
-def parse_mod_settings(raw: bytes) -> dict[str, Value]:
-    """Current value of every setting (the value the running game sees)."""
+def parse_mod_settings(raw: bytes, pairs: bool = False) -> dict[str, Value]:
+    """Current value of every setting (the value the running game sees); with pairs,
+    (current, next) for each: next is what a new game will use."""
     compressed, uncompressed = struct.unpack_from("<II", raw, 0)
     body = raw[8:8 + compressed]
     if compressed != uncompressed:
@@ -102,13 +104,25 @@ def parse_mod_settings(raw: bytes) -> dict[str, Value]:
         (name_len,) = struct.unpack(">I", take(4))
         name = take(name_len).decode("utf-8", "replace")
         current_type, next_type = struct.unpack(">II", take(8))
-        settings[name] = value(current_type)
-        value(next_type)
+        current = value(current_type)
+        following = value(next_type)
+        settings[name] = (current, following) if pairs else current
     return settings
 
 
 def read_mod_settings(path: Path | None = None) -> dict[str, Value]:
     return parse_mod_settings((path or default_mod_settings_path()).read_bytes())
+
+
+def update_mod_settings(path: Path, changes: dict[str, Value], remove: Sequence[str] = ()) -> None:
+    """Change some settings in an existing mod_settings.bin and keep the rest as they are,
+    including values chosen in the menu that only apply from the next new game. Noita
+    rewrites this file when it closes: change it while Noita isn't running."""
+    settings = parse_mod_settings(path.read_bytes(), pairs=True) if path.exists() else {}
+    for name in remove:
+        settings.pop(name, None)
+    settings.update(changes)
+    write_mod_settings(path, settings)
 
 
 def encode_mod_settings(settings: dict[str, Value]) -> bytes:
@@ -132,8 +146,10 @@ def encode_mod_settings(settings: dict[str, Value]) -> bytes:
     body = bytearray(struct.pack(">Q", len(settings)))
     for name, v in settings.items():
         encoded = name.encode("utf-8")
-        kind, data = value(v)
-        body += struct.pack(">I", len(encoded)) + encoded + struct.pack(">II", kind, kind) + data + data
+        current, following = v if isinstance(v, tuple) else (v, v)  # (current, next) from pairs=True
+        kind, data = value(current)
+        next_kind, next_data = value(following)
+        body += struct.pack(">I", len(encoded)) + encoded + struct.pack(">II", kind, next_kind) + data + next_data
     packed = fastlz_literals(bytes(body))
     return struct.pack("<II", len(packed), len(body)) + packed
 

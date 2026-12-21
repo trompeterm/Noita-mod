@@ -30,19 +30,28 @@ def available_envs() -> list[str]:
     return sorted(_ENVS)
 
 
-def make_env(name: str, params: dict[str, Any] | None = None) -> gym.Env:
+def make_env(name: str, params: dict[str, Any] | None = None, curriculum: dict[str, Any] | None = None,
+             seed: int = 0) -> gym.Env:
+    """An env by name. curriculum: sampling parameters (Curriculum.params()) to play a
+    generated room every episode (noita_rl.curriculum.CurriculumEnv)."""
     try:
         factory = _ENVS[name]
     except KeyError:
         raise ValueError(f"Unknown env {name!r}. Available: {', '.join(available_envs())}") from None
-    return factory(**(params or {}))
+    env = factory(**(params or {}))
+    if curriculum:
+        from noita_rl.curriculum import CurriculumEnv
+
+        env = CurriculumEnv(env, curriculum, seed=seed, index=(params or {}).get("index", 0))
+    return env
 
 
-def make_vec_env(name: str, params: dict[str, Any] | None, num_envs: int):
+def make_vec_env(name: str, params: dict[str, Any] | None, num_envs: int,
+                 curriculum: dict[str, Any] | None = None, seed: int = 0):
     """num_envs copies of an env, each in its own process (Stable-Baselines3 SubprocVecEnv).
 
     Each copy gets ``index`` = 0..num_envs-1 if its factory takes one (noita-headless uses
-    it to give every instance its own directory).
+    it to give every instance its own directory, the curriculum to seed its sampler).
     """
     import functools
     import inspect
@@ -52,7 +61,8 @@ def make_vec_env(name: str, params: dict[str, Any] | None, num_envs: int):
     if name not in _ENVS:
         make_env(name, params)  # raises the "unknown env" error
     takes_index = "index" in inspect.signature(_ENVS[name]).parameters
-    factories = [functools.partial(make_env, name, {**(params or {}), **({"index": i} if takes_index else {})})
+    factories = [functools.partial(make_env, name, {**(params or {}), **({"index": i} if takes_index else {})},
+                                   curriculum, seed)
                  for i in range(num_envs)]
     return SubprocVecEnv(factories)
 
@@ -87,15 +97,27 @@ def course_rooms(course: str | list[str] | None) -> list[str]:
     return [name.strip() for name in course.split(",") if name.strip()]
 
 
+def gpu_device(gpu: str, index: int) -> str:
+    """The VirtualGL device for env `index`: "auto" spreads envs round-robin over the GPUs
+    in CUDA_VISIBLE_DEVICES (as Slurm sets it) as egl0, egl1, ..."""
+    import os
+
+    if gpu != "auto":
+        return gpu
+    visible = [d for d in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if d.strip()]
+    return f"egl{index % len(visible)}" if len(visible) > 1 else "egl"
+
+
 @register_env("noita-headless")
 def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[str] = "flat,step",
                     action_repeat: int = 4, index: int = 0, room: int = 1, render_threads: int = 2,
-                    overlay: bool = False) -> gym.Env:
+                    overlay: bool = False, gpu: str = "") -> gym.Env:
     """Linux: launch and own a headless Noita (Wine + Xvfb), stepped in lockstep.
 
     game_dir: the Noita install (read-only is fine). workdir: scratch space; this env uses
     workdir/env<index>. course: a course JSON from `noita-rl export-course`, built-in
-    room names ("flat,step"), or a list of NRE2 blueprints.
+    room names ("flat,step"), or a list of NRE2 blueprints. gpu (default $NOITA_GPU): ""
+    for software OpenGL, "auto" to spread envs over the job's GPUs, or a VirtualGL device.
     """
     import os
 
@@ -110,7 +132,43 @@ def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[st
 
     return env_module.HeadlessNoitaEnv(
         game_dir=game_dir, workdir=Path(workdir) / f"env{index}", rooms=course_rooms(course),
-        room=room, action_repeat=action_repeat, render_threads=render_threads, overlay=overlay)
+        room=room, action_repeat=action_repeat, render_threads=render_threads, overlay=overlay,
+        gpu=gpu_device(gpu or os.environ.get("NOITA_GPU", ""), index))
+
+
+@register_env("noita-world")
+def _noita_world(game_dir: str = "", workdir: str = "", seconds: int = 120, action_repeat: int = 4,
+                 index: int = 0, render_threads: int = 2, overlay: bool = False, gpu: str = "",
+                 seeds: list[int] | None = None, seed: int = 0, prelaunch: bool = True,
+                 step_timeout_s: float = 20.0,
+                 reward_depth: float = 0.01, reward_explore: float = 0.001,
+                 reward_death: float = 5.0) -> gym.Env:
+    """Linux: Noita's real world (noita_rl.world), a new game every episode, for training.
+
+    seeds: the worlds to cycle through; default: random worlds (never the benchmark's),
+    different for every env (`seed` and `index` seed the draw). seconds: game time per
+    episode. prelaunch: start the next game while this one plays (two games per env).
+    step_timeout_s: a game silent this long is dropped (the episode is cut short, the next
+    reset starts a new world); a step is a fraction of a second, a freeze stalls every env.
+    reward_*: see WorldNoitaEnv. Same game_dir/workdir/gpu handling as noita-headless.
+    """
+    import os
+    from pathlib import Path
+
+    from noita_rl.world import WorldNoitaEnv
+
+    game_dir = game_dir or os.environ.get("NOITA_GAME_DIR", "")
+    workdir = workdir or os.environ.get("NOITA_WORKDIR", "")
+    if not game_dir or not workdir:
+        raise ValueError("noita-world needs env_params.game_dir and env_params.workdir "
+                         "(or NOITA_GAME_DIR / NOITA_WORKDIR)")
+    return WorldNoitaEnv(
+        game_dir=game_dir, workdir=Path(workdir) / f"env{index}", seeds=seeds, seconds=seconds,
+        action_repeat=action_repeat, render_threads=render_threads, overlay=overlay,
+        gpu=gpu_device(gpu or os.environ.get("NOITA_GPU", ""), index), prelaunch=prelaunch,
+        seed_rng=[seed, index], step_timeout_s=step_timeout_s, reward_depth=reward_depth,
+        reward_explore=reward_explore,
+        reward_death=reward_death)
 
 
 @register_env("toy")

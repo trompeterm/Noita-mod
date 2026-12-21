@@ -1,0 +1,27 @@
+# PPO in Noita's real world (noita_rl.world): a new random world every episode (never a
+# benchmark seed), rewarded for underground depth (the world benchmark's score), a little
+# for covering new ground sideways, and -5 for dying. Score runs with
+#   noita-rl benchmark runs/<run> --suite world_v1
+# The PPO settings match the room runs (runs/baseline), so a run started from a room agent
+# (--resume runs/baseline/uniform-s0) and one started from scratch differ only in that.
+agent = "ppo"
+env = "noita-world"
+num_envs = 16
+steps = 2000000
+seed = 0
+checkpoint_every = 100000
+
+[agent_params]
+n_steps = 128
+batch_size = 256
+n_epochs = 5
+learning_rate = 3e-4
+ent_coef = 0.01
+
+[env_params]
+seconds = 120        # game time per training episode (the benchmark plays 180)
+action_repeat = 4
+prelaunch = true     # start the next game while this one plays (two games per env)
+reward_depth = 0.01  # per px of new underground depth
+reward_explore = 0.001  # per px of new ground covered sideways
+reward_death = 5.0   # once, for dying; running out of time costs nothing

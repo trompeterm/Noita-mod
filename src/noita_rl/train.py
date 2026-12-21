@@ -52,6 +52,7 @@ def build_config(args: argparse.Namespace):
 
 def run(args: argparse.Namespace) -> int:
     from noita_rl.agents import agent_class, load_agent, make_agent
+    from noita_rl.curriculum import make_curriculum
     from noita_rl.envs import make_env, make_vec_env
     from noita_rl.training import Trainer
 
@@ -61,13 +62,22 @@ def run(args: argparse.Namespace) -> int:
     if config.num_envs > 1 and not agent_class(config.agent).owns_loop:
         raise SystemExit(f"num_envs > 1 needs a Stable-Baselines3 agent (ppo, a2c, dqn); {config.agent} "
                          "trains on one env")
+    curriculum = make_curriculum(config.curriculum)
+    if curriculum and args.resume:
+        from noita_rl.agents.registry import resolve_checkpoint
+        from noita_rl.curriculum import load_curriculum_state
+
+        checkpoint = resolve_checkpoint(args.resume)
+        if load_curriculum_state(curriculum, checkpoint if checkpoint.is_dir() else checkpoint.parent):
+            print(f"Curriculum continues from {checkpoint}.", flush=True)
+    params = curriculum.params() if curriculum else None
     output = args.output or Path("runs") / f"{datetime.now():%Y%m%d-%H%M%S}-{config.agent}-{config.env}"
     output.mkdir(parents=True, exist_ok=False)
 
     if config.num_envs > 1:
-        env = make_vec_env(config.env, config.env_params, config.num_envs)
+        env = make_vec_env(config.env, config.env_params, config.num_envs, params, config.seed)
     else:
-        env = make_env(config.env, config.env_params)
+        env = make_env(config.env, config.env_params, params, config.seed)
     try:
         if args.resume:
             agent = load_agent(args.resume, env.observation_space, env.action_space)
@@ -88,15 +98,26 @@ def run(args: argparse.Namespace) -> int:
 
     signal.signal(signal.SIGTERM, stop)
     trainer = Trainer(agent, env, output, steps=config.steps, checkpoint_every=config.checkpoint_every,
-                      quiet=args.quiet)
+                      quiet=args.quiet, curriculum=curriculum)
     record = config.to_dict()
+    if curriculum:
+        record["curriculum"] = curriculum.config()  # with defaults filled in
     record["agent_params"] = agent.config  # with defaults filled in
     record["resumed_from"] = str(args.resume) if args.resume else None
     buttons = env.get_attr("action_buttons")[0] if config.num_envs > 1 else getattr(env.unwrapped, "action_buttons", ())
     record["actions"] = [sorted(b) for b in buttons]
     trainer.logger.write_config(record)
     envs = f"{config.num_envs} x {config.env}" if config.num_envs > 1 else config.env
-    print(f"Training {agent.name} on {envs} for {config.steps} steps; output: {output.resolve()}", flush=True)
+    if not curriculum:
+        rooms = "its course"
+    elif params["track"] == "skills":
+        rooms = (f"curriculum {curriculum.name}: skills {params['skills']}, mix {params.get('mix', 0)}, "
+                 f"natural {params.get('natural', 0)}")
+    else:
+        rooms = (f"curriculum {curriculum.name} {params['track']} difficulty {params['difficulty']}"
+                 f"{' +- ' + str(params['spread']) if params['spread'] else ''}")
+    print(f"Training {agent.name} on {envs} ({rooms}) for {config.steps} steps; output: {output.resolve()}",
+          flush=True)
     if trainer.realtime:
         print("Ctrl+C saves the agent and releases controls. Noita stays open.", flush=True)
     return trainer.run()
