@@ -117,9 +117,11 @@ def train(
         gym_env = open_headless_vec(game_dir, workdir, settings.headless, settings.num_envs)
     else:
         gym_env = open_headless(game_dir, workdir, settings.headless)
+    obs_space = getattr(gym_env, "single_observation_space", gym_env.observation_space)
+    act_space = getattr(gym_env, "single_action_space", gym_env.action_space)
     try:
         if resume:
-            policy = load_agent(resume, gym_env.observation_space, gym_env.action_space)
+            policy = load_agent(resume, obs_space, act_space)
             if policy.name != settings.agent:
                 print(
                     f"Resuming a {policy.name} agent (the checkpoint decides the algorithm).",
@@ -127,8 +129,8 @@ def train(
                 )
         else:
             policy = agent_class(settings.agent)(
-                gym_env.observation_space,
-                gym_env.action_space,
+                obs_space,
+                act_space,
                 settings.agent_params(),
                 settings.seed,
             )
@@ -137,6 +139,7 @@ def train(
         raise
 
     def stop(signum, frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from pathlib import Path
 
 import gymnasium as gym
@@ -56,12 +54,12 @@ class Trainer:
             status, ending = 130, "KILLED"
         finally:
             try:
-                self.env.close()
-            finally:
                 self.agent.steps_done = self.step
                 self.agent.save(self.output / "latest")
-                self.logger.close(ending)
                 print(f"Saved {self.output / 'latest'}", flush=True)
+                self.logger.close(ending)
+            finally:
+                self.env.close()
         return status
 
     def _loop(self) -> None:

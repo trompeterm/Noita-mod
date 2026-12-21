@@ -3,6 +3,47 @@
 Train one agent on many headless Noita games at once on a Rosie CPU node. Tested on
 Rosie in November 2026 with up to 16 games on one node (see [Measured](#measured)).
 
+## Setup
+
+You need a Rosie account. Noita, the container and the GPU libraries are already on Rosie.
+
+1. **Connect to MSOE's network.** Off campus, use the GlobalProtect VPN (`vpn.msoe.edu`).
+
+2. **Log in to Rosie.** The two `@`s are right: your username includes `@ad.msoe.edu`.
+
+   ```bash
+   ssh <username>@ad.msoe.edu@dh-mgmt1.hpc.msoe.edu
+   ```
+
+3. **Clone the repo** (once):
+
+   ```bash
+   mkdir -p ~/noita && git clone https://github.com/trompeterm/Noita-mod.git ~/noita/Noita-mod
+   ```
+
+4. **Run a short test** (a few minutes) from the top folder of your clone:
+
+   ```bash
+   cd ~/noita/Noita-mod
+   NUM_ENVS=8 STEPS=5000 NAME=test sbatch --cpus-per-task=20 --mem=30G --time=00:20:00 rosie
+   ```
+
+   It prints a job number. Follow it with `squeue -u $USER` and `tail -f output/noita-rl-<job>.out`. It
+   worked if the output ends with `Saved /data/ai_club/noita-rl/runs/...`.
+
+5. **Train for real:**
+
+   ```bash
+   NUM_ENVS=16 NAME=my-run sbatch --cpus-per-task=32 --mem=48G rosie
+   ```
+
+See your results in [MLflow](#mlflow-resume-results), and the other options under [Run](#run).
+To get code changes, `git pull` in your clone; the container reads the code from it.
+
+If a job stops right away, its `output/noita-rl-<job>.out` says why. `Submit from your repo clone`
+means you weren't in `~/noita/Noita-mod`. `No Noita with noita.exe` usually means your clone is
+out of date: run `git pull`.
+
 ## How it works
 
 Each environment is a private headless Noita: the Windows game under 32-bit Wine, a
@@ -18,7 +59,7 @@ Slurm job (one node)
          └─ CourseEnv  ──files──  Noita.exe (Wine, Xvfb :k, own Wine prefix)
 ```
 
-- **Unattended start.** `NoitaInstance` (`src/noita_rl/runtime/headless_instance.py`)
+- **Unattended start.** `NoitaInstance` (`src/noita_rl/game/headless_instance.py`)
   writes the game's `config.xml`, mod list and `mod_settings.bin` before launch (agent
   mode, the course's rooms, low-quality rendering, no popups), then starts
   `noita.exe -gamemode 4`, which goes straight into the mod's game mode with no menu.
@@ -32,47 +73,46 @@ Slurm job (one node)
   its own saves and its own X display.
 - **Crashes.** A game that dies or stops answering is restarted, and its episode is
   recorded as truncated (`reason = crash` in `episodes.csv`); the other envs keep going.
-- **Stopping.** Slurm stops a job with SIGTERM (time limit or `scancel`); training saves
-  `latest/` first, and the games die with the job.
+- **Stopping.** `rosie` asks Slurm for SIGTERM 2 minutes before the time limit, and on
+  `scancel`. Training saves `latest/`, then the games close. After `scancel`, Slurm allows
+  30 seconds for this. A run stopped at its time limit shows as `FAILED` in `sacct`; it's
+  fine if the output ends with `Saved ...`.
 
 ## The team folder
 
-`/data/ai_club/noita-rl` holds what we share. Only the `bukowy-maic` group can open it.
+`/data/ai_club/noita-rl` holds what we share. Everyone on Rosie can read and change everything in it
+except `game/`, so be careful with `rm`. A checkpoint can run code when it's loaded, so only
+load ones from people you know.
 
 ```
 /data/ai_club/noita-rl/
 ├─ noita-headless.sif   the container (Wine, Mesa, VirtualGL, Python, torch, MLflow)
+├─ game/                Noita (read-only)
 ├─ nvidia32/            32-bit GPU libraries, one folder per driver version
 ├─ runs/<user>/<run>/   everyone's runs: config, CSV logs, checkpoints
-└─ mlflow.db            settings and curves of all runs (SQLite)
+├─ mlflow/mlflow.db     settings and curves of all runs (SQLite)
+└─ backups/             a copy of the database for each day someone trained
 ```
 
-You keep a clone of this repo (your code). Noita can live in `~/noita/game` or the team
-install at `$NOITA_SHARED/game` after `bash rosie setup-game` (from `noita-game.tar.gz`
-in `~/noita/` or on the team folder).
+You keep your own clone of this repo (the code you train with, so nobody's edits change your
+runs). Training uses the shared Noita unless you have your own copy in `~/noita/game`.
 
-## One-time setup
+## Using your own copy of Noita
 
-1. **On Rosie**, clone the repo:
+Optional: `rosie` uses `~/noita/game` instead of the shared copy if it exists.
 
-   ```bash
-   mkdir -p ~/noita && git clone https://github.com/trompeterm/Noita-mod.git ~/noita/Noita-mod
-   ```
-
-2. On a machine where **Noita is installed**, pack the game and send it (see [editor.md](editor.md)):
+1. On a machine where **Noita is installed**, pack the game and send it (see [editor.md](editor.md)):
 
    ```bash
    bash rosie package                  # -> output/dist/noita-game.tar.gz (~1.4 GB)
-   scp output/dist/noita-game.tar.gz dh-mgmt1.hpc.msoe.edu:~/noita/
+   scp output/dist/noita-game.tar.gz <username>@ad.msoe.edu@dh-mgmt1.hpc.msoe.edu:~/noita/
    ```
 
-3. **On Rosie**, unpack it:
+2. **On Rosie**, unpack it:
 
    ```bash
    CLEAN=1 bash ~/noita/Noita-mod/rosie setup
    ```
-
-For code changes, `git pull` in your clone is enough: the container reads the code from it.
 
 **Updating the shared container** (only when [`Dockerfile`](../Dockerfile) changes, and it changes for
 everyone): `bash rosie package --image` on a host with Docker, copy both files from
@@ -104,7 +144,7 @@ NUM_ENVS=30 sbatch --cpus-per-task=64 --mem=80G --gres=gpu:t4:4 --time=2-00:00:0
 | `EXTRA` | | extra `noita-rl train` flags, e.g. `--learning-rate 1e-4` |
 | `NAME` | `rosie` | run name prefix |
 | `REPO` | submit directory | code to train |
-| `GAME` | `~/noita/game` or `$NOITA_SHARED/game` | Noita install (`noita.exe`) |
+| `GAME` | `~/noita/game` if it exists, else the shared copy | the Noita install to run |
 | `NOITA_SHARED` | `/data/ai_club/noita-rl` | team folder |
 | `MLFLOW_TRACKING_URI` | team database | empty to skip MLflow |
 | `GPU` | `1` on GPU jobs | `0` for llvmpipe software rendering |

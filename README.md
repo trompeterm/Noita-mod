@@ -9,7 +9,7 @@ Authoring: `noita-rl mod-settings show|sync|export`, `noita-rl settings install`
 
 ## Quick start (Rosie)
 
-1. One-time setup: [docs/rosie.md](docs/rosie.md)
+1. Setup: [docs/rosie.md](docs/rosie.md#setup)
 2. Default config: [configs/reinforce_headless.toml](configs/reinforce_headless.toml)
 
 ```bash
