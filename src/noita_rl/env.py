@@ -250,11 +250,20 @@ class HeadlessNoitaEnv(NoitaRLEnv):
     def __init__(self, *, game_dir: str | Path, workdir: str | Path, rooms: Sequence[str] = ("flat", "step"),
                  room: int = 1, action_repeat: int = 4, action_buttons: Sequence[Sequence[str]] = ACTIONS,
                  render_threads: int = 2, overlay: bool = False, step_timeout_s: float = 60.0,
-                 launch_timeout_s: float = 180.0, max_restarts: int = 20, instance=None) -> None:
+                 launch_timeout_s: float = 180.0, max_restarts: int = 20, instance=None,
+                 order: str = "course", order_seed: int = 0) -> None:
         super().__init__(room=room, settings=Settings(action_repeat=action_repeat),
                          action_buttons=action_buttons)
         if not rooms:
             raise ValueError("rooms: give at least one course room")
+        if order not in ("course", "random"):
+            raise ValueError(f"Unknown order {order!r}: use 'course' or 'random'")
+        # "course": the next room after a success, the same one after a failure.
+        # "random": any room, every episode, so one hard room can't hide the others and
+        # rooms already learned keep being practised.
+        self.order = order
+        self._room_count = len(rooms)
+        self._order_rng = np.random.default_rng(order_seed)
         if instance is None:
             from noita_rl.platform.linux.instance import NoitaInstance
 
@@ -297,6 +306,8 @@ class HeadlessNoitaEnv(NoitaRLEnv):
 
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
         gym.Env.reset(self, seed=seed)
+        if self.order == "random":
+            self.room = int(self._order_rng.integers(1, self._room_count + 1))
         room = (options or {}).get("room", self.room)
         self._validate_room(room)
         self._needs_reset = True

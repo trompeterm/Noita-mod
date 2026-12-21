@@ -148,3 +148,15 @@ def test_channel_waits_for_its_own_observation(tmp_path):
             channel.act(0, timeout_s=0.2)
     finally:
         game.stop.set()
+
+
+def test_random_order_mixes_rooms_whatever_the_outcome(tmp_path):
+    env = HeadlessNoitaEnv(game_dir=tmp_path, workdir=tmp_path, instance=FakeInstance(tmp_path),
+                           step_timeout_s=0.5, launch_timeout_s=5, order="random")
+    try:
+        assert {env.reset()[1]["room"] for _ in range(12)} == {1, 2}
+        assert env.reset(options={"room": 2})[1]["room"] == 2  # asking for a room still works
+    finally:
+        env.close()
+    with pytest.raises(ValueError, match="Unknown order"):
+        HeadlessNoitaEnv(game_dir=tmp_path, workdir=tmp_path, instance=FakeInstance(tmp_path), order="best")

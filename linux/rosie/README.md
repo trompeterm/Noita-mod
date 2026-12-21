@@ -129,6 +129,9 @@ CONFIG=configs/ppo_movement.toml NUM_ENVS=2 STEPS=2000 sbatch linux/rosie/train.
 CONFIG=configs/ppo_movement.toml sbatch linux/rosie/train.sbatch
 ```
 
+By default a game moves to the next room only after a success. Add
+`EXTRA='--set env_params.order="random"'` to pick a random room for every attempt instead.
+
 ### Fighting curriculum
 
 The fighting configuration uses `courses/slot-1.json` (11 rooms with progressively

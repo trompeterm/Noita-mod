@@ -90,7 +90,7 @@ def course_rooms(course: str | list[str] | None) -> list[str]:
 @register_env("noita-headless")
 def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[str] = "flat,step",
                     action_repeat: int = 4, index: int = 0, room: int = 1, render_threads: int = 2,
-                    overlay: bool = False) -> gym.Env:
+                    overlay: bool = False, order: str = "course") -> gym.Env:
     """Linux: launch and own a headless Noita (Wine + Xvfb), stepped in lockstep.
 
     game_dir: the Noita install (read-only is fine). workdir: scratch space; this env uses
@@ -110,7 +110,8 @@ def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[st
 
     return env_module.HeadlessNoitaEnv(
         game_dir=game_dir, workdir=Path(workdir) / f"env{index}", rooms=course_rooms(course),
-        room=room, action_repeat=action_repeat, render_threads=render_threads, overlay=overlay)
+        room=room, action_repeat=action_repeat, render_threads=render_threads, overlay=overlay,
+        order=order, order_seed=index)
 
 
 @register_env("noita-world")
