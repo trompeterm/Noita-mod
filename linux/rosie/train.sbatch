@@ -26,6 +26,7 @@ WHO=${USER%%@*}
 RUNS=$NOITA_SHARED/runs/$WHO
 RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-${SLURM_JOB_ID:-local}
 mkdir -p "$RUNS"
+[ -e "$NOITA_SHARED/mlflow.db" ] || touch "$NOITA_SHARED/mlflow.db"  # SQLite would make it writable only for you
 COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || true)
 [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] || COMMIT=$COMMIT-modified
 CONFIG=${CONFIG:-configs/ppo_headless.toml}
