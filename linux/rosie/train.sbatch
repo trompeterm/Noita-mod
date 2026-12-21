@@ -18,10 +18,14 @@ set -euo pipefail
 export NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
 umask 000  # everyone on Rosie can read and change what we write in the shared folder
 SIF=${SIF:-$NOITA_SHARED/noita-headless.sif}
-GAME=${GAME:-$HOME/noita/game}  # your own copy of the game
+# The game: your own copy if you have one, else the team's.
+if [ -z "${GAME:-}" ]; then
+    GAME=$HOME/noita/game
+    [ -d "$GAME" ] || [ ! -r "$NOITA_SHARED/game/noita.exe" ] || GAME=$NOITA_SHARED/game
+fi
 REPO=${REPO:-${SLURM_SUBMIT_DIR:-$PWD}}
 [ -f "$REPO/src/noita_rl/cli.py" ] || { echo "Submit this from the top folder of your clone (or set REPO); $REPO isn't one"; exit 1; }
-[ -d "$GAME" ] || { echo "No Noita at $GAME: see 'One-time setup' in linux/rosie/README.md"; exit 1; }
+[ -d "$GAME" ] || { echo "No Noita at $GAME: see 'Setup' in linux/rosie/README.md"; exit 1; }
 WHO=${USER%%@*}
 RUNS=$NOITA_SHARED/runs/$WHO
 RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-${SLURM_JOB_ID:-local}
