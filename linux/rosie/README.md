@@ -119,6 +119,16 @@ scp course.json dh-mgmt1.hpc.msoe.edu:noita/Noita-mod/
 EXTRA='--set env_params.course="course.json"' sbatch linux/rosie/train.sbatch
 ```
 
+### Movement course
+
+`courses/movement.json` holds ten reach-goal rooms (a wall, a goal above, a goal below, lava
+and water pits), drawn as text in `courses/build_movement.py`:
+
+```bash
+CONFIG=configs/ppo_movement.toml NUM_ENVS=2 STEPS=2000 sbatch linux/rosie/train.sbatch  # smoke test
+CONFIG=configs/ppo_movement.toml sbatch linux/rosie/train.sbatch
+```
+
 ### Fighting curriculum
 
 The fighting configuration uses `courses/slot-1.json` (11 rooms with progressively

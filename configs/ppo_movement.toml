@@ -1,0 +1,22 @@
+# Movement (+ Liquids) course: ten reach-goal rooms, 30 seconds per attempt.
+# On Rosie: CONFIG=configs/ppo_movement.toml sbatch linux/rosie/train.sbatch
+agent = "ppo"
+env = "noita-headless"
+num_envs = 14
+steps = 1000000
+seed = 0
+checkpoint_every = 25000
+
+[agent_params]
+n_steps = 256
+batch_size = 128
+n_epochs = 5
+learning_rate = 3e-4
+gamma = 0.995
+ent_coef = 0.01
+net_arch = [128, 128]
+
+[env_params]
+course = "courses/movement.json"
+action_repeat = 4
+render_threads = 2
