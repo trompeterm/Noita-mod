@@ -29,6 +29,7 @@ HOST = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*")
 REMOTE_PATH = re.compile(r"/[A-Za-z0-9_./@+=,-]+")
 REMOTE_LOOP = """
 f=%s
+echo "trace ready"
 while read -t 60 -r offset limit; do
   if [ -r "$f" ] && info=$(stat -Lc '%%s %%Y' "$f"); then
     set -- $info
@@ -64,17 +65,22 @@ class LocalFile:
 class RemoteFile:
     def __init__(self, host: str, path: str) -> None:
         script = REMOTE_LOOP % shlex.quote(path)
-        options = ["BatchMode=yes", "ConnectTimeout=15", "ServerAliveInterval=15"]
+        options = ["BatchMode=yes", "ServerAliveInterval=15"]
         self.command = ["ssh", "-T", "-C", *(f"-o{option}" for option in options)]
         self.command += [host, f"exec bash -c {shlex.quote(script)}"]
         self.process: subprocess.Popen[bytes] | None = None
 
+    def connect(self) -> None:
+        self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        while (line := self.process.stdout.readline()) != b"trace ready\n":
+            if not line:
+                msg = "ssh ended before it connected"
+                raise ConnectionError(msg)
+
     def read(self, offset: int, limit: int) -> tuple[int, int, bytes]:
-        if self.process is None:
-            self.process = subprocess.Popen(
-                self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE
-            )
         try:
+            if self.process is None:
+                self.connect()
             self.process.stdin.write(f"{offset} {limit}\n".encode())
             self.process.stdin.flush()
             header = self.process.stdout.readline().split()
