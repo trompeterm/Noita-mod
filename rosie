@@ -363,7 +363,7 @@ build-image)
   echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record]" >&2
   echo "  sbatch rosie          train (default)" >&2
   echo "  sbatch rosie dump       live dump-obs one course (COURSE=flat|lava|water|enemies)" >&2
-  echo "  sbatch rosie dump-all   all builtins + 18 buttons each (GPU)" >&2
+  echo "  sbatch rosie dump-all   all builtins + combat buttons + polar (GPU)" >&2
   echo "  sbatch rosie verify   manufactured verify + live dump (HEADLESS=0 for Python only)" >&2
   echo "  sbatch rosie evaluate CHECKPOINT=.../latest  evaluation on cluster" >&2
   echo "  CHECKPOINT=.../latest COURSE=flat EXTRA='--video' sbatch rosie record  MP4 of trained agent" >&2

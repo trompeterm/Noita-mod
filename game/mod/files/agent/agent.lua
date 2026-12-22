@@ -454,9 +454,8 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     set("mButtonDownRightClick", "spray", held.spray == true)
     set("mButtonDownThrow", "throw", held.throw == true)
     local ax, ay, radius = A.polar_aim(aim_bin, aim_r)
-    if not held.fire and not held.spray and not held.throw then
-        local fx, fy = A.aim(held, state)
-        if fx ~= 0 or fy ~= 0 then ax, ay = fx, fy end
+    if from_mask == nil then
+        ax, ay = A.aim(held, state)
         radius = A.AIM_RADII[2]
     end
     local x, y = EntityGetTransform(player)
@@ -485,7 +484,7 @@ function A.read_commands(input)
     for key, digit in pairs(KEY_DIGITS) do
         if InputIsKeyJustDown(key) and #input.digits < 3 then input.digits = input.digits .. digit end
     end
-    if InputIsKeyJustDown(KEY_PERIOD) then input.digits = ""; return {} end
+    if InputIsKeyJustDown(KEY_PERIOD) then input.digits = ""; return {restart = true} end
     if InputIsKeyJustDown(KEY_ENTER) then
         local room = tonumber(input.digits)
         input.digits = ""
@@ -521,7 +520,7 @@ local function read_action(ch)
     file:close()
     line = line and string.gsub(line, "\r", "") or ""
     local seq, mask, command, rep, aim_bin, aim_r, shop =
-        string.match(line, "^(%d+) (%d+) (%-?%d+) (%d+)%s*(%d*)%s*(%d*)%s*(%-?%d*)$")
+        string.match(line, "^(%d+) (%d+) (%-?%d+) (%d+) (%d+) (%d+) (%-?%d+)$")
     seq = tonumber(seq)
     if not seq or seq <= ch.seq then return nil end
     return {seq = seq, mask = tonumber(mask), command = tonumber(command), rep = math.max(1, tonumber(rep)),

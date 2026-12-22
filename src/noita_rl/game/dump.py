@@ -9,7 +9,15 @@ import numpy as np
 from noita_rl.agents import agent_class, load_agent
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.catalog.load import load_course
-from noita_rl.combat import combat_from_buttons, combat_to_wire, idle_combat_action
+from noita_rl.combat import (
+    COMBAT_BUTTON_SWEEPS,
+    FIRE_ON,
+    MOVE_RIGHT,
+    combat_from_buttons,
+    combat_to_wire,
+    idle_combat_action,
+    polar_aim_unit,
+)
 from noita_rl.env_params import HeadlessEnvParams
 
 if TYPE_CHECKING:
@@ -22,7 +30,6 @@ from noita_rl.game.session import open_headless
 from noita_rl.game.x11_video import X11Recorder
 from noita_rl.spaces import (
     BUTTONS,
-    LEGAL_BUTTON_SWEEPS,
     PACKET_BYTES,
     RAYS,
     SENSOR_VECTOR_SIZE,
@@ -39,6 +46,22 @@ PROBE_SHORT_STEPS = 30
 PROBE_LONG_STEPS = 90
 PROBE_LEFT_CAP = 200
 PROBE_RIGHT_CAP = 400
+_POS_EPS = 0.25
+_AIM_EPS = 0.45
+_MOTION_RIGHT_STEPS = 3
+
+_COMBAT_POLAR_AIM_BIN = 6
+_COMBAT_POLAR_AIM_R = 1
+
+
+def _combat_sweep_actions() -> tuple[tuple[str, np.ndarray], ...]:
+    polar = idle_combat_action()
+    polar[2] = _COMBAT_POLAR_AIM_BIN
+    polar[3] = _COMBAT_POLAR_AIM_R
+    polar[4] = FIRE_ON
+    move_right = idle_combat_action()
+    move_right[0] = MOVE_RIGHT
+    return (("polar_aim", polar), ("move_right", move_right))
 
 
 def _json_default(value: object) -> object:
@@ -85,6 +108,9 @@ def packet_record(packet: AgentPacket, *, sensor: bool = True) -> dict[str, obje
         "buttons": sorted(packet.buttons),
         "aim_x": packet.aim_x,
         "aim_y": packet.aim_y,
+        "echo_aim_bin": packet.echo_aim_bin,
+        "echo_aim_r": packet.echo_aim_r,
+        "in_workshop": packet.in_workshop,
         "rays": packet.rays,
         "liquid_rays": packet.liquid_rays,
     }
@@ -115,8 +141,8 @@ class DumpRow:
         }
         if self.action is not None:
             row["action"] = self.action
-            if self.action < len(BUTTONS):
-                row["button"] = BUTTONS[self.action].value
+            if self.action < len(COMBAT_BUTTON_SWEEPS):
+                row["button"] = COMBAT_BUTTON_SWEEPS[self.action][0]
         if self.reward is not None:
             row["reward"] = self.reward
         if self.terminated is not None:
@@ -189,10 +215,17 @@ class DumpResult:
 
     def action_echo_ok(self) -> float:
         echo_rows = [r for r in self.records if r.kind == "step" and r.action is not None]
-        if len(echo_rows) < len(LEGAL_BUTTON_SWEEPS):
+        if len(echo_rows) < len(COMBAT_BUTTON_SWEEPS):
             return 0.0
-        sweep = echo_rows[: len(LEGAL_BUTTON_SWEEPS)]
+        sweep = echo_rows[: len(COMBAT_BUTTON_SWEEPS)]
         failed = sum(1 for row in sweep if row.checks)
+        return 1.0 if failed == 0 else 0.0
+
+    def action_state_ok(self) -> float:
+        rows = [r for r in self.records if r.kind.startswith(("step", "combat:"))]
+        if not rows:
+            return 0.0
+        failed = sum(1 for row in rows if row.checks)
         return 1.0 if failed == 0 else 0.0
 
     def right_dx(self) -> float:
@@ -276,12 +309,57 @@ def button_echo_checks(action: np.ndarray, packet: AgentPacket) -> list[str]:
     return []
 
 
-def slot_switch_checks(packet: AgentPacket) -> list[str]:
+def slot_switch_checks(slot: int, packet: AgentPacket) -> list[str]:
     errors: list[str] = []
-    if packet.held_slot not in (1, 2):
-        errors.append(f"held_slot {packet.held_slot}, expected 1 or 2 after wand select")
+    if packet.held_slot != slot:
+        errors.append(f"held_slot {packet.held_slot}, expected {slot}")
     if packet.held_kind != HeldKind.WAND:
         errors.append(f"held_kind {packet.held_kind.name}, expected WAND")
+    return errors
+
+
+def aim_echo_checks(action: np.ndarray, packet: AgentPacket) -> list[str]:
+    _mask, aim_bin, aim_r = combat_to_wire(action)
+    errors: list[str] = []
+    if packet.echo_aim_bin != aim_bin:
+        errors.append(f"echo_aim_bin {packet.echo_aim_bin}, expected {aim_bin}")
+    if packet.echo_aim_r != aim_r:
+        errors.append(f"echo_aim_r {packet.echo_aim_r}, expected {aim_r}")
+    if int(action[4]) == FIRE_ON:
+        want_x, want_y = polar_aim_unit(aim_bin)
+        if abs(packet.aim_x - want_x) > _AIM_EPS or abs(packet.aim_y - want_y) > _AIM_EPS:
+            errors.append(
+                f"aim ({packet.aim_x:+.3f},{packet.aim_y:+.3f}), "
+                f"expected ({want_x:+.3f},{want_y:+.3f}) for polar bin {aim_bin}"
+            )
+    return errors
+
+
+def button_state_checks(button: str, before: AgentPacket, after: AgentPacket) -> list[str]:
+    errors: list[str] = []
+    if after.steps <= before.steps:
+        errors.append(f"steps {after.steps} did not advance from {before.steps}")
+    if button == "left" and after.x > before.x - _POS_EPS:
+        errors.append(f"x {after.x:.2f} did not decrease from {before.x:.2f}")
+    elif button == "right" and after.x < before.x + _POS_EPS:
+        errors.append(f"x {after.x:.2f} did not increase from {before.x:.2f}")
+    elif button == "jump" and not (
+        not after.on_ground or after.y < before.y - _POS_EPS or after.vy > before.vy + 0.05
+    ):
+        errors.append(f"jump did not leave ground or move (y {after.y:.2f} vy {after.vy:+.2f})")
+    elif button == "slot_1":
+        errors.extend(slot_switch_checks(1, after))
+    elif button == "slot_2":
+        errors.extend(slot_switch_checks(2, after))
+    return errors
+
+
+def combat_state_checks(name: str, before: AgentPacket, after: AgentPacket) -> list[str]:
+    errors: list[str] = []
+    if after.steps <= before.steps:
+        errors.append(f"steps {after.steps} did not advance from {before.steps}")
+    if name == "move_right" and after.x < before.x + _POS_EPS:
+        errors.append(f"x {after.x:.2f} did not increase from {before.x:.2f}")
     return errors
 
 
@@ -293,7 +371,7 @@ def _headless_capture(env: "CourseEnv") -> tuple[int, int, int]:
     return game.capture
 
 
-def _run_dump(  # noqa: C901
+def _run_dump(  # noqa: C901, PLR0912
     env: "CourseEnv",
     *,
     course: str,
@@ -315,16 +393,20 @@ def _run_dump(  # noqa: C901
         )
     )
 
-    for index, sweep in enumerate(LEGAL_BUTTON_SWEEPS):
+    before = packet
+    for index, sweep in enumerate(COMBAT_BUTTON_SWEEPS):
         action = combat_from_buttons(sweep)
         obs, reward, term, trunc, info = env.step(action)
         packet = info["telemetry"]
-        step_checks = button_echo_checks(action, packet)
+        button = sweep[0]
+        step_checks = (
+            button_echo_checks(action, packet)
+            + button_state_checks(button, before, packet)
+            + aim_echo_checks(action, packet)
+        )
         shape = tuple(int(s) for s in obs.shape)
         if shape != (SENSOR_VECTOR_SIZE,):
             step_checks.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
-        if sweep == ("slot_2",):
-            step_checks.extend(slot_switch_checks(packet))
         records.append(
             DumpRow(
                 kind="step",
@@ -337,25 +419,29 @@ def _run_dump(  # noqa: C901
                 truncated=bool(trunc),
             )
         )
+        before = packet
         if term or trunc:
             break
 
     if not any(r.terminated or r.truncated for r in records if r.kind == "step"):
-        x_before = records[-1].packet.x
-        for _ in range(3):
-            obs, reward, term, trunc, info = env.step(combat_from_buttons(("right",)))
+        for name, action in _combat_sweep_actions():
+            before = packet
+            obs, reward, term, trunc, info = env.step(action)
             packet = info["telemetry"]
-            motion_checks: list[str] = []
+            combat_checks = (
+                button_echo_checks(action, packet)
+                + aim_echo_checks(action, packet)
+                + combat_state_checks(name, before, packet)
+            )
             shape = tuple(int(s) for s in obs.shape)
             if shape != (SENSOR_VECTOR_SIZE,):
-                motion_checks.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
+                combat_checks.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
             records.append(
                 DumpRow(
-                    kind="motion",
-                    checks=motion_checks,
+                    kind=f"combat:{name}",
+                    checks=combat_checks,
                     obs_shape=shape,
                     packet=packet,
-                    action=0,
                     reward=float(reward),
                     terminated=bool(term),
                     truncated=bool(trunc),
@@ -363,11 +449,43 @@ def _run_dump(  # noqa: C901
             )
             if term or trunc:
                 break
-        x_after = records[-1].packet.x
-        if x_after <= x_before:
-            records[-1].checks.append(
-                f"x {x_after:.2f} did not increase from {x_before:.2f} after right steps"
+
+    ended = any(
+        r.terminated or r.truncated for r in records if r.kind.startswith(("step", "combat:"))
+    )
+    if ended:
+        return DumpResult(records=records, course=course, room=room)
+
+    obs, info = env.reset()
+    x_before = info["telemetry"].x
+    motion_ended = False
+    for _ in range(_MOTION_RIGHT_STEPS):
+        obs, reward, term, trunc, info = env.step(combat_from_buttons(("right",)))
+        packet = info["telemetry"]
+        motion_checks: list[str] = []
+        shape = tuple(int(s) for s in obs.shape)
+        if shape != (SENSOR_VECTOR_SIZE,):
+            motion_checks.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
+        records.append(
+            DumpRow(
+                kind="motion",
+                checks=motion_checks,
+                obs_shape=shape,
+                packet=packet,
+                action=0,
+                reward=float(reward),
+                terminated=bool(term),
+                truncated=bool(trunc),
             )
+        )
+        if term or trunc:
+            motion_ended = True
+            break
+    x_after = records[-1].packet.x
+    if not motion_ended and x_after <= x_before:
+        records[-1].checks.append(
+            f"x {x_after:.2f} did not increase from {x_before:.2f} after right steps"
+        )
 
     return DumpResult(records=records, course=course, room=room)
 
@@ -569,10 +687,11 @@ def run_headless_dump(  # noqa: PLR0913
 def dump_metrics(result: DumpResult) -> dict[str, float]:
     metrics = {
         "spaces/obs_dim": float(SENSOR_VECTOR_SIZE),
-        "spaces/action_n": float(len(LEGAL_BUTTON_SWEEPS)),
+        "spaces/action_n": float(len(COMBAT_BUTTON_SWEEPS)),
         "spaces/packet_bytes": float(PACKET_BYTES),
         "dump/checks_failed": float(result.checks_failed()),
         "action/echo_ok": result.action_echo_ok(),
+        "action/state_ok": result.action_state_ok(),
         "action/right_dx": result.right_dx(),
     }
     if result.probe_checks is not None:

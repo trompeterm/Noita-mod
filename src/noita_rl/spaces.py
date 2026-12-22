@@ -391,6 +391,3 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
 
 _BASE_SENSOR = 12 + 4 + MATERIAL_PATCH * MATERIAL_PATCH + 5 + QUICK_SLOTS + WAND_SPELLS
 SENSOR_VECTOR_SIZE = _BASE_SENSOR + 4 * ENEMY_SLOTS + 3 * GOLD_SLOTS + 3 * RAYS
-
-
-LEGAL_BUTTON_SWEEPS = tuple((b.value,) for b in BUTTONS)

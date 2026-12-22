@@ -301,7 +301,7 @@ function NoitaRun.update_agent(gui)
     local command = A.read_commands(E.input)
     if E.channel_command then command, E.channel_command = E.channel_command, nil end
     if E.input.toggle_overlay then E.input.toggle_overlay = nil; E.overlay = not E.overlay end
-    if command then
+    if command and (command.room or command.restart) then
         E.cmd_seq = E.cmd_seq + 1
         if command.room and command.room >= 1 and command.room <= #run.rooms then
             run.index = command.room

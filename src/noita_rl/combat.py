@@ -198,3 +198,20 @@ MOVEMENT_ACTIONS = (
     ("right", "fire"),
     ("left", "fire"),
 )
+
+COMBAT_BUTTON_SWEEPS = (
+    ("left",),
+    ("right",),
+    ("up",),
+    ("down",),
+    ("jump",),
+    ("fire",),
+    ("kick",),
+    ("interact",),
+    ("spray",),
+    ("throw",),
+    ("slot_1",),
+    ("slot_2",),
+    ("slot_3",),
+    ("slot_4",),
+)

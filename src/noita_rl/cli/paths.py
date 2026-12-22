@@ -7,4 +7,6 @@ DIST_DIR = OUTPUT_DIR / "dist"
 
 def under_output(path: Path | str) -> Path:
     p = Path(path)
-    return p if p.is_absolute() else OUTPUT_DIR / p
+    if p.is_absolute() or p.parts[:1] == (OUTPUT_DIR.name,):
+        return p
+    return OUTPUT_DIR / p

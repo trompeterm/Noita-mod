@@ -117,12 +117,12 @@ class FileChannel:
         shop: int = SHOP_NONE,
     ) -> int:
         self.seq += 1
-        tmp = self.act_path.with_name(ACT_FILE + ".tmp")
-        tmp.write_text(
+        line = (
             f"{self.seq} {int(mask)} {int(command)} {max(1, int(repeat))} "
-            f"{int(aim_bin)} {int(aim_r)} {int(shop)}\n",
-            encoding="ascii",
+            f"{int(aim_bin)} {int(aim_r)} {int(shop)}\n"
         )
+        tmp = self.act_path.with_name(ACT_FILE + ".tmp")
+        tmp.write_text(line, encoding="ascii")
         for attempt in range(REPLACE_ATTEMPTS):
             try:
                 tmp.replace(self.act_path)

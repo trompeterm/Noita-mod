@@ -1,6 +1,7 @@
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from noita_rl.combat import polar_aim_unit
 from noita_rl.game.fixture import build_packet_bytes
 from noita_rl.spaces import BUTTONS, AgentPacket, Reason, parse_packet
 
@@ -57,6 +58,7 @@ class SimGame:
 
     def step(self, command: "StepCommand") -> AgentPacket:
         mask, repeat = command.mask, command.repeat
+        aim_bin, aim_r = command.aim_bin, command.aim_r
         buttons = frozenset(name for bit, name in enumerate(BUTTONS) if mask >> bit & 1)
         self._frame += repeat
         self._steps += repeat
@@ -64,6 +66,7 @@ class SimGame:
             self._x += 0.5 * repeat
         if "left" in buttons:
             self._x -= 0.5 * repeat
+        aim_x, aim_y = polar_aim_unit(aim_bin)
         reward_delta = 0.01 * repeat
         self._episode_return += reward_delta
         terminal = False
@@ -78,6 +81,10 @@ class SimGame:
         return replace(
             self._packet(),
             buttons=buttons,
+            aim_x=aim_x,
+            aim_y=aim_y,
+            echo_aim_bin=aim_bin,
+            echo_aim_r=aim_r,
             reward=reward_delta,
             episode_return=self._episode_return,
             terminal=terminal,

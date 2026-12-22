@@ -11,7 +11,14 @@ import numpy as np
 from noita_rl.agents.base import Transition
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import agent_class
-from noita_rl.catalog.cave import SKILLS, Skill, air_ratio, build_cave, build_workshop_drill, steel_ratio
+from noita_rl.catalog.cave import (
+    SKILLS,
+    Skill,
+    air_ratio,
+    build_cave,
+    build_workshop_drill,
+    steel_ratio,
+)
 from noita_rl.catalog.curriculum import Curriculum, MixKind, Outcome, StartKind
 from noita_rl.catalog.load import load_course
 from noita_rl.catalog.nre3 import decode, encode, problem
@@ -22,13 +29,16 @@ from noita_rl.combat import (
     combat_from_buttons,
     combat_to_wire,
     idle_combat_action,
+    polar_aim_unit,
 )
 from noita_rl.env import CourseEnv
 from noita_rl.episode import CourseProgress, step_from_packets
 from noita_rl.game.channel import ACT_FILE, OBS_FILE, FileChannel, button_mask
 from noita_rl.game.dump import (
     ProbeTrace,
+    aim_echo_checks,
     button_echo_checks,
+    button_state_checks,
     flat_room_checks,
     probe_findings,
     probe_run_checks,
@@ -256,6 +266,29 @@ def test_action_echo_masks() -> None:
         check(f"action.echo.{i}", not errs, errs[0] if errs else "")
 
 
+def test_button_state_checks() -> None:
+    still = packet_from_fixture(x=20.0, steps=0)
+    left = replace(still, x=19.5, steps=4)
+    right = replace(still, x=20.5, steps=4)
+    check("state.left", not button_state_checks("left", still, left))
+    check("state.right", not button_state_checks("right", still, right))
+    check("state.left_fail", bool(button_state_checks("left", still, right)))
+
+
+def test_aim_echo_checks() -> None:
+    action = idle_combat_action()
+    action[2] = 6
+    action[3] = 1
+    action[4] = 1
+    want_x, want_y = polar_aim_unit(6)
+    packet = packet_from_fixture(
+        echo_aim_bin=6, echo_aim_r=1, aim_x=want_x, aim_y=want_y, buttons=frozenset({"fire"})
+    )
+    check("aim.echo_ok", not aim_echo_checks(action, packet))
+    bad = replace(packet, echo_aim_bin=0)
+    check("aim.echo_fail", bool(aim_echo_checks(action, bad)))
+
+
 def test_flat_room_checks() -> None:
     good = packet_from_fixture()
     check("flat.checks_ok", not flat_room_checks(good))
@@ -471,10 +504,7 @@ def test_file_channel_roundtrip() -> None:
         sent = ch.send(button_mask(MOVEMENT_ACTIONS[2]), repeat=4)
         text = (channel_dir / "noita_rl_act.txt").read_text(encoding="ascii").strip()
         mask = button_mask(MOVEMENT_ACTIONS[2])
-        check(
-            "channel.act_file",
-            text == f"{sent} {mask} -1 4 0 0 -1",
-        )
+        check("channel.act_file", text == f"{sent} {mask} -1 4 0 0 -1")
 
 
 def main() -> int:
@@ -487,6 +517,8 @@ def main() -> int:
     test_reason_stats()
     test_probe_findings()
     test_action_echo_masks()
+    test_button_state_checks()
+    test_aim_echo_checks()
     test_flat_room_checks()
     test_course_env_loop()
     test_agents()

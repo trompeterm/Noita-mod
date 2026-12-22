@@ -104,15 +104,25 @@ class HeadlessGame:
                 if assignment is not None:
                     channel.write_room(assignment.blueprint)
                     channel.write_snapshot(assignment.snap_text)
-                command = RESTART if assignment is not None else room
-                packet = self._act(StepCommand(repeat=1), command)
+                    packet = self._act(StepCommand(repeat=1), RESTART)
+                elif 1 <= room <= len(self._instance.rooms):
+                    packet = self._act(StepCommand(repeat=1), room)
+                else:
+                    msg = (
+                        f"room {room} out of range for {len(self._instance.rooms)} "
+                        "provisioned room(s)"
+                    )
+                    raise ValueError(msg)
                 for _ in range(20):
-                    if packet.episode != before.episode and not packet.terminal:
+                    ready = packet.episode != before.episode and not packet.terminal
+                    if assignment is None:
+                        ready = ready and packet.room_index == room
+                    if ready:
                         break
                     packet = self._act(StepCommand(repeat=1))
                 else:
                     msg = (
-                        "Noita did not reload room "
+                        f"Noita did not start room {room} "
                         f"(last: room {packet.room_index}, ep {packet.episode})"
                     )
                     raise RuntimeError(msg)

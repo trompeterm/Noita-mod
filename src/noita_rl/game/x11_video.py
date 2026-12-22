@@ -16,7 +16,7 @@ class X11Recorder:
         height: int,
         path: Path,
         *,
-        fps: int = 15,
+        fps: int = 30,
     ) -> None:
         self.path = Path(path)
         self._input = f":{display}.0"

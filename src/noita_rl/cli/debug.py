@@ -6,6 +6,7 @@ from pathlib import Path
 from noita_rl.agents.registry import resolve_checkpoint
 from noita_rl.cli.evaluate_cmd import run_config
 from noita_rl.cli.paths import RUNS_DIR, under_output
+from noita_rl.combat import COMBAT_BUTTON_SWEEPS
 from noita_rl.env_params import HeadlessEnvParams
 from noita_rl.game import NoitaInstance, load_course
 from noita_rl.game.channel import FileChannel
@@ -20,7 +21,7 @@ from noita_rl.game.fixture import self_check as packet_self_check
 from noita_rl.game.resolve import resolve_game_dir
 from noita_rl.journal.logger import RunLogger
 from noita_rl.journal.tracking import import_run
-from noita_rl.spaces import LEGAL_BUTTON_SWEEPS, PACKET_BYTES, SENSOR_VECTOR_SIZE, AgentPacket
+from noita_rl.spaces import PACKET_BYTES, SENSOR_VECTOR_SIZE, AgentPacket
 
 BUILTIN_DUMP_COURSES = ("flat", "lava", "water", "enemies")
 _STATUS_EVERY_S = 10.0
@@ -65,10 +66,10 @@ def _write_dump_logger(
             "room": room,
             "spaces": {
                 "obs_dim": SENSOR_VECTOR_SIZE,
-                "action_n": len(LEGAL_BUTTON_SWEEPS),
+                "action_n": len(COMBAT_BUTTON_SWEEPS),
                 "packet_bytes": PACKET_BYTES,
             },
-            "actions": [list(b) for b in LEGAL_BUTTON_SWEEPS],
+            "actions": [list(b) for b in COMBAT_BUTTON_SWEEPS],
         }
     )
     logger.metrics(0, metrics)
@@ -102,8 +103,8 @@ def _print_dump_check_failures(result: DumpResult) -> None:
         if not row.checks:
             continue
         label = ""
-        if row.kind == "step" and row.action is not None and row.action < len(LEGAL_BUTTON_SWEEPS):
-            label = f" [{LEGAL_BUTTON_SWEEPS[row.action][0]}]"
+        if row.kind == "step" and row.action is not None and row.action < len(COMBAT_BUTTON_SWEEPS):
+            label = f" [{COMBAT_BUTTON_SWEEPS[row.action][0]}]"
         print(f"{row.kind}{label}: FAILED checks: {row.checks}", flush=True)
 
 
@@ -123,8 +124,10 @@ def _finish_dump_obs(result: DumpResult, failed: int, json_path: Path) -> int:
         return 1
     if result.probes is None:
         n_steps = sum(1 for r in result.records if r.kind == "step")
+        n_combat = sum(1 for r in result.records if r.kind.startswith("combat:"))
         print(
-            f"All {n_steps} legal button sweeps passed ({len(LEGAL_BUTTON_SWEEPS)} buttons)",
+            f"All {n_steps} button sweeps and {n_combat} combat-head checks passed "
+            f"({len(COMBAT_BUTTON_SWEEPS)} buttons)",
             flush=True,
         )
     print(f"Wrote {len(result.records)} frames to {json_path}", flush=True)
@@ -142,7 +145,6 @@ def dump_obs(  # noqa: PLR0913
     room: int = 1,
     probes: bool = False,
     video: bool = False,
-    record_video: bool = False,
 ) -> int:
     if self_check:
         errors = packet_self_check()
@@ -162,8 +164,7 @@ def dump_obs(  # noqa: PLR0913
 
     run_dir = _dump_obs_run_dir(output, out)
     json_path = (run_dir / "dump.json") if run_dir else (out or Path("output/dump-obs.json"))
-    want_video = video or record_video
-    video_path = json_path.with_name("dump.mp4") if want_video else None
+    video_path = json_path.with_name("dump.mp4") if video else None
     result = run_headless_dump(
         Path(game),
         Path(work),
@@ -205,7 +206,7 @@ def dump_obs_all(
             output=root / course,
             course=course,
             room=room,
-            record_video=True,
+            video=True,
         ):
             status = 1
     print(f"\nArtifacts under {root.resolve()}", flush=True)

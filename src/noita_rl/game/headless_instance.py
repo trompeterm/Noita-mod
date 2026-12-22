@@ -40,7 +40,7 @@ class NoitaInstance:
         self.game_dir = Path(game_dir)
         self.workdir = Path(workdir)
         self.rooms = list(rooms)
-        self.width, self.height, self.internal_size = width, height, internal_size
+        self.width, self.height, self.internal_size = width, height, internal_size or (427, 242)
         self.render_threads = render_threads
         self.overlay = overlay
         self.world = world
@@ -110,19 +110,6 @@ class NoitaInstance:
         shutil.rmtree(self.prefix, ignore_errors=True)
         shutil.copytree(template, self.prefix, symlinks=True)
 
-    def _staged_mod(self) -> Path:
-        staged = self.shared / "mod_source"
-        self.shared.mkdir(parents=True, exist_ok=True)
-        with (self.shared / "mod_source.lock").open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            if not (staged / "mod.xml").exists():
-                tmp = staged.with_name("mod_source.tmp")
-                shutil.rmtree(tmp, ignore_errors=True)
-                shutil.copytree(self.mod_source, tmp)
-                shutil.rmtree(staged, ignore_errors=True)
-                tmp.rename(staged)
-        return staged
-
     def _build_game_dir(self) -> None:
         shutil.rmtree(self.game, ignore_errors=True)
         (self.game / "mods").mkdir(parents=True)
@@ -131,7 +118,7 @@ class NoitaInstance:
             if entry.name not in SKIP:
                 (self.game / entry.name).symlink_to(entry)
         mod = self.game / "mods" / "noita_rl"
-        shutil.copytree(self._staged_mod(), mod)
+        shutil.copytree(self.mod_source, mod)
         xml = (mod / "mod.xml").read_text(encoding="utf-8")
         unrestricted = xml.replace(
             'request_no_api_restrictions="0"', 'request_no_api_restrictions="1"'

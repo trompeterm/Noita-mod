@@ -25,10 +25,15 @@ buttons, wand slots, materials, stains, and room-specific builtins.
 | Mines | `NOITA_RL_HEADLESS__WORLD=mines uv run noita-rl dump-obs …` | Vanilla biome, depth in packet |
 | Cluster | `sbatch rosie dump` (`EXTRA='--video'` for one course), `dump-all`, `verify` | Same on Rosie (GPU by default); `dump-all` and `verify` record video by default |
 
+`dump-obs` checks each combat-wire button in one episode: echo, polar aim when fired,
+combat-head sweeps, and position deltas vs the prior packet (`action/state_ok`).
+First step compares to reset (e.g. `left` moves x left on flat); `polar_aim` echoes bin/r.
+Aim is the polar heads (`aim_bin`, `aim_r`), not `aim_left` / `aim_right` buttons.
+
 After any change to the agent packet, loadout, env run/rules, builtins, or
 `src/noita_rl/spaces.py`, run live dump-obs on all builtins:
-`sbatch rosie dump-all` (flat, lava, water, enemies — 18 button sweeps). Packet version
-must match: `NoitaAgent.VERSION` in `agent.lua` and `AGENT_VERSION` in
+`sbatch rosie dump-all` (flat, lava, water, enemies — 14 combat buttons + polar heads).
+Packet version must match: `NoitaAgent.VERSION` in `agent.lua` and `AGENT_VERSION` in
 `spaces.py` (v5: polar aim, ray materials, wand spells, depth).
 
 `data/entities/...` files are not in this repository. Do not describe how a
