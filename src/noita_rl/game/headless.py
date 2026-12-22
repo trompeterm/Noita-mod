@@ -95,7 +95,7 @@ class HeadlessGame:
         for _ in range(3):
             try:
                 if (
-                    self._instance.params.world == "mines"
+                    self._instance.world == "mines"
                     and self.channel is not None
                     and self._alive()
                 ):
