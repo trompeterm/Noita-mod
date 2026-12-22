@@ -65,7 +65,14 @@ GPU=0 NUM_ENVS=35 EXTRA='--fast' sbatch --gres=none --cpus-per-task=72 --mem=120
 
 It patches each game's private copy of `noita.exe` (`src/noita_rl/game/exe_patch.py`); the install is never written, and another version of Noita is refused. A game that stops answering is restarted after 10 s instead of 60. Video turns fast mode off.
 
-Measured with REINFORCE on `flat` on one node: 340 steps/s with 35 fast games, 245 steps/s with 30 games on four T4 GPUs. In a profile of a short fast run, 59% of the time went to waiting for the games and 37% to choosing actions, one game at a time. Every reset (0.65 s) holds up all the games, so runs slow down once their episodes no longer end together.
+Games don't wait for each other (`training/games.py`): the trainer picks actions for whichever games are ready, in one batch. Measured with REINFORCE on one node:
+
+| | Games | `skills` | `flat` |
+| --- | --- | --- | --- |
+| Fast mode | 35 | 2,280 steps/s | 2,130 steps/s |
+| Four T4 GPUs | 30 | 420 steps/s | |
+
+Without a trainer, 35 fast games reach 3,800 steps/s on `skills`. The trainer's single process is the limit now: about a third of its time goes to choosing actions and a third to receiving steps.
 
 | Patch | Address | What changes |
 | --- | --- | --- |
