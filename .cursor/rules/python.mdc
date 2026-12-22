@@ -1,0 +1,36 @@
+---
+description: Python typing, settings, and imports for noita_rl
+globs: "**/*.py"
+alwaysApply: false
+---
+
+# Python
+
+Python 3.12, `uv` never `pip`. Imports at the top of each module: stdlib, third-party, `noita_rl`. No `from __future__ import annotations`. Type-only imports may use `if TYPE_CHECKING:`.
+
+Ruff: 100 cols; `uv run ruff check src && uv run ruff format src`.
+
+## Types
+
+Pydantic and dataclasses for real shapes. Not `dict[str, Any]` for settings, agent params, packets, or episode info. `StrEnum` / registry names, not `if agent == "reinforce"`. Typed returns, not tuples of unnamed fields. Equality on the model.
+
+`ReinforceParams` and `HeadlessEnvParams` reject unknown keys the way `Agent.resolve_config` already does. Do not `.to_dict()` a params object so a caller can pack it loosely again — pass the params type.
+
+## Settings
+
+`noita_rl.settings.Settings`, prefix `NOITA_RL_`. Nested `headless` and `reinforce` groups. No `os.getenv` at call sites.
+
+## Errors
+
+`try` only around Wine/Noita, `mod_settings.bin`, and missing files. Do not catch `ValueError` you raised to accumulate a string list.
+
+```python
+# no — catch-and-reparse
+try:
+    blueprints = course_blueprints(settings, ids)
+except ValueError as error:
+    problems.append(str(error))
+
+# yes — fail or return a typed result; CLI prints it
+blueprints = course_blueprints(settings, ids)
+```

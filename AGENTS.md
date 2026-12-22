@@ -1,0 +1,34 @@
+# Agent instructions
+
+Game events and entities: [agents.md](agents.md). Read it before changing rooms, scoring, spawns, or the agent packet. Reward amounts stay in the Lua files named there.
+
+Skills: [experiment](.claude/skills/experiment/SKILL.md), [debug-run](.claude/skills/debug-run/SKILL.md), [no-comments](.claude/skills/no-comments/SKILL.md), [no-slop](.claude/skills/no-slop/SKILL.md). Prefer small, complete diffs. Code should read like the domain, stay in thin layers, shrink rather than wrap, and use types instead of dicts and string modes.
+
+Always-on: `.cursor/rules/no-slop.mdc`. Python files also load `.cursor/rules/python.mdc`.
+
+## Python
+
+Python 3.12, `uv` never `pip`. No comments or docstrings. No `from __future__ import annotations`. Imports at the top of each module (stdlib, third-party, then `noita_rl`). Type-only imports may use `if TYPE_CHECKING:`.
+
+Pydantic / dataclasses / `StrEnum` for real shapes — not `dict[str, Any]`. `try` only at process, file, and game-binary boundaries. Concrete code until a second implementation exists; inline single-line delegates (`cli.py` cyclopts bindings excepted). `Settings` is pydantic-settings with prefix `NOITA_RL_`; no `os.getenv` at call sites.
+
+```bash
+uv sync --dev --extra training
+uv run ruff check src && uv run ruff format src
+uv run noita-rl dump-obs --self-check
+uv run noita-rl verify
+```
+
+Manufactured checks (`verify`) vs live game (`dump-obs`): [agents.md](agents.md) § Verification.
+
+## Experiments
+
+Before a training run or a change to scoring, rewards, or episode rules:
+
+- One-sentence hypothesis and the single variable you change
+- Read `episodes.csv` columns `reason`, `return`, `length`
+- One seed is a debug run, not a result
+
+## Rosie
+
+Docs map: [docs/README.md](docs/README.md). Cluster: [docs/rosie.md](docs/rosie.md). Runtime paths: `NOITA_GAME_DIR`, `NOITA_WORKDIR`, `NOITA_SHARED`.

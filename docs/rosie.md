@@ -1,0 +1,103 @@
+# rosie
+
+Train many headless Noita games on one Slurm node. First job: this page. Flags: `rosie` with no args, or `noita-rl --help`.
+
+## Setup
+
+Need a Rosie account. Game, container, and GPU libs are already on the cluster.
+
+1. On campus or GlobalProtect (`vpn.msoe.edu`).
+2. `ssh <username>@ad.msoe.edu@dh-mgmt1.hpc.msoe.edu` (both `@`s are real).
+3. Once: `mkdir -p ~/noita && git clone https://github.com/trompeterm/Noita-mod.git ~/noita/Noita-mod`
+4. Smoke, from the clone:
+
+```bash
+cd ~/noita/Noita-mod
+NUM_ENVS=8 STEPS=5000 NAME=test sbatch --cpus-per-task=20 --mem=30G --time=00:20:00 rosie
+```
+
+`squeue -u $USER` and `tail -f output/noita-rl-<job>.out`. Success ends with `Saved /data/ai_club/noita-rl/runs/...`.
+
+5. Real run: `NUM_ENVS=16 NAME=my-run sbatch --cpus-per-task=32 --mem=48G rosie`
+
+`git pull` in the clone; the container reads that code. Immediate fail: the `.out` says why. `Submit from your repo clone` means you were not in `~/noita/Noita-mod`.
+
+## Run
+
+`rosie` asks for one GPU (`GPU=1`). Software: `GPU=0 sbatch --gres=none …`.
+
+```bash
+sbatch rosie
+sbatch rosie dump
+COURSE=lava EXTRA='--probes' sbatch rosie dump
+sbatch rosie dump-all
+sbatch rosie verify
+COURSE=flat EXTRA='--video' sbatch rosie dump
+NUM_ENVS=30 sbatch --cpus-per-task=64 --mem=80G --gres=gpu:t4:4 --time=2-00:00:00 rosie
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NUM_ENVS` | 14 | parallel games |
+| `STEPS` | from config | total agent steps |
+| `CONFIG` | `configs/reinforce_headless.toml` | `course = skills` |
+| `EXTRA` | | extra CLI flags (`--probes`, `--video`, `--course …`) |
+| `NAME` | `rosie` | run name prefix |
+| `COURSE` | `flat` (dump only) | dump-obs room |
+| `GPU` | `1` on GPU jobs | `0` = llvmpipe |
+| `NOITA_SHARED` | `/data/ai_club/noita-rl` | team folder |
+
+`--cpus-per-task` ≈ 2×`NUM_ENVS`+4, `--mem` ≈ 2 GB×`NUM_ENVS`+8 GB. ~32 games/node with `GPU=1`. `scancel` saves `latest/` (30 s). Time-limit `FAILED` in `sacct` is fine if the log ends `Saved …`.
+
+```bash
+bash rosie mlflow
+EXTRA='--resume /data/ai_club/noita-rl/runs/<user>/<run>/latest' sbatch rosie
+uv run noita-rl compare /data/ai_club/noita-rl/runs/<user>/<run>
+```
+
+## Checkpoints, evaluate, video
+
+Each run under `output/runs/<timestamp>-<agent>-<name>/` (or the team copy in `/data/ai_club/noita-rl/runs/<user>/`) keeps `config.json`, `episodes.csv`, `latest/` (weights on every exit), and `checkpoints/step_<N>/` every `checkpoint_every` steps from config. Resume loads weights into a **new** run directory; pass `.../latest` or a `checkpoints/step_*` folder.
+
+| Goal | Command |
+| --- | --- |
+| Metrics on a saved agent | `CHECKPOINT=.../latest EPISODES=20 sbatch rosie evaluate` |
+| Watch a trained agent (MP4) | `CHECKPOINT=.../latest COURSE=flat EXTRA='--video --steps 2000' sbatch rosie record` → `output/videos/<run>_<course>_r<room>_s<seed>.mp4` |
+| Room layout oracle (not the policy) | `COURSE=flat EXTRA='--video' sbatch rosie dump` → MP4 next to `dump.json` |
+
+Use the same `COURSE` / `ROOM` for `dump` and `record` when checking that headless rooms match what the agent was trained on. `record` needs `ffmpeg` (same as `dump --video`).
+
+## Containers
+
+```
+Slurm node
+└─ singularity exec noita-headless.sif
+   └─ noita-rl train --num-envs N
+      └─ N × (CourseEnv ──files── noita.exe + unrestricted mod copy)
+```
+
+The game waits on the file channel. Each env has its own Wine prefix, X display, and `$SCRATCH/envs/env<i>`. A dead game restarts; that episode is `reason=crash`.
+
+Team folder `/data/ai_club/noita-rl/`: `noita-headless.sif`, read-only `game/`, `nvidia32/`, `runs/<user>/<run>/`, MLflow. Do not `rm` other people's runs. Only load checkpoints you trust.
+
+Optional private game: `bash rosie package` where Noita is installed, `scp` the tar to `~/noita/`, `CLEAN=1 bash ~/noita/Noita-mod/rosie setup`.
+
+**Rebuild team `noita-headless.sif`** (needs Docker on a compute node):
+
+```bash
+sbatch --cpus-per-task=8 --mem=24G --time=03:00:00 --wrap 'bash rosie build-image'
+```
+
+Or from a machine in the `docker` group: `bash rosie build-image`. Deploy writes `/data/ai_club/noita-rl/noita-headless.sif` and verifies `ffmpeg` inside the image.
+
+## If it breaks
+
+- Job log: `output/noita-rl-<jobid>.out`
+- Per-game: `$SCRATCH/envs/env<i>/` until the job ends
+- One game: `srun -p batch -c 4 --mem=8G --time=1:00:00 --pty bash`, then from the clone:
+
+```bash
+singularity exec --cleanenv --bind ~/noita/game:/game:ro,$PWD:/repo,/tmp:/scratch --pwd /repo \
+    /data/ai_club/noita-rl/noita-headless.sif env PYTHONPATH=/repo/src HOME=/scratch \
+    python -m noita_rl.cli headless --game-dir /game --workdir /scratch/debug
+```

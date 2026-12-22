@@ -1,0 +1,393 @@
+import struct
+from dataclasses import dataclass, field
+from enum import IntEnum, StrEnum
+
+import numpy as np
+
+AGENT_VERSION = 5
+RAYS = 16
+ENEMY_SLOTS = 8
+GOLD_SLOTS = 4
+QUICK_SLOTS = 4
+WAND_SPELLS = 6
+SPELL_VOCAB = 512
+RAY_RANGE = 160.0
+MATERIAL_PATCH = 5
+LOCATOR = (78, 82, AGENT_VERSION)
+
+_HEAD = "<2sBHIIBBBHBBBIIiihhhhHHIBIhhHHhhHBBBBH25B"
+_BODY = (
+    "hhH" * ENEMY_SLOTS
+    + "hh" * GOLD_SLOTS
+    + "B"
+    + "H" * RAYS * 2
+    + "16B3BHHB"
+    + "4B"
+    + f"{'H' * WAND_SPELLS}"
+    + f"{'B' * ENEMY_SLOTS}"
+)
+
+
+class Button(StrEnum):
+    left = "left"
+    right = "right"
+    up = "up"
+    down = "down"
+    jump = "jump"
+    fire = "fire"
+    kick = "kick"
+    interact = "interact"
+    aim_left = "aim_left"
+    aim_right = "aim_right"
+    aim_up = "aim_up"
+    aim_down = "aim_down"
+    spray = "spray"
+    throw = "throw"
+    slot_1 = "slot_1"
+    slot_2 = "slot_2"
+    slot_3 = "slot_3"
+    slot_4 = "slot_4"
+
+
+BUTTONS = tuple(Button)
+
+
+class Material(IntEnum):
+    AIR = 1
+    ROCK = 2
+    WOOD = 3
+    STEEL = 4
+    WATER = 5
+    LAVA = 6
+    SNOW = 7
+    GOLD = 8
+
+
+class HeldKind(IntEnum):
+    EMPTY = 0
+    WAND = 1
+    FLASK = 2
+    OTHER = 3
+
+
+class Stain(IntEnum):
+    NONE = 0
+    WET = 1
+    OIL = 2
+    ACID = 4
+    FIRE = 8
+
+
+def checksum(payload: bytes) -> int:
+    value = 0
+    for offset in range(0, len(payload), 4):
+        value ^= int.from_bytes(payload[offset : offset + 4].ljust(4, b"\x00"), "little")
+    return value & 0xFFFFFFFF
+
+
+_HEAD_PACK = struct.Struct(_HEAD)
+_BODY_PACK = struct.Struct("<" + _BODY + "I")
+PACKET_BYTES = _HEAD_PACK.size + _BODY_PACK.size
+
+
+class Objective(IntEnum):
+    REACH_GOAL = 1
+    KILL_ALL = 2
+    COLLECT_GOLD = 3
+    SURVIVE = 4
+
+
+class Reason(IntEnum):
+    NONE = 0
+    SUCCESS = 1
+    DIED = 2
+    LEFT_ROOM = 3
+    TIMEOUT = 4
+    WON = 5
+
+
+@dataclass(slots=True)
+class Target:
+    dx: float
+    dy: float
+    hp: float = 0.0
+
+
+@dataclass(slots=True)
+class AgentPacket:
+    frame: int
+    episode: int
+    cmd_seq: int
+    room_index: int
+    room_count: int
+    attempt: int
+    objective: Objective
+    terminal: bool
+    reason: Reason
+    steps: int
+    max_steps: int
+    reward: float
+    episode_return: float
+    x: float
+    y: float
+    vx: float
+    vy: float
+    hp: float
+    max_hp: float
+    gold: int
+    on_ground: bool
+    has_goal: bool
+    in_goal: bool
+    overlay: bool
+    buttons: frozenset[str]
+    aim_x: float
+    aim_y: float
+    mana: int
+    mana_max: int
+    goal_dx: float
+    goal_dy: float
+    goal_dist: float
+    enemies_alive: int
+    gold_left: int
+    held_slot: int
+    held_kind: HeldKind
+    stains: int
+    materials: tuple[int, ...]
+    enemies: list[Target] = field(default_factory=list)
+    golds: list[Target] = field(default_factory=list)
+    rays: list[float] = field(default_factory=list)
+    liquid_rays: list[float] = field(default_factory=list)
+    ray_materials: tuple[int, ...] = field(default_factory=tuple)
+    echo_aim_bin: int = 0
+    echo_aim_r: int = 0
+    in_workshop: bool = False
+    depth: int = 0
+    biome_id: int = 0
+    shop_legal: int = 0
+    quick_kinds: tuple[int, ...] = field(default_factory=tuple)
+    wand_spells: tuple[int, ...] = field(default_factory=tuple)
+    enemy_kinds: tuple[int, ...] = field(default_factory=tuple)
+
+
+def _buttons_from_mask(mask: int) -> frozenset[str]:
+    return frozenset(BUTTONS[i].value for i in range(len(BUTTONS)) if mask >> i & 1)
+
+
+def parse_packet(data: bytes) -> AgentPacket:
+    if len(data) < PACKET_BYTES:
+        msg = f"Agent packet too short: {len(data)} < {PACKET_BYTES}"
+        raise ValueError(msg)
+    if tuple(data[:3]) != LOCATOR:
+        msg = "Not an agent packet (bad magic or version)"
+        raise ValueError(msg)
+    length = int.from_bytes(data[3:5], "little")
+    if length != PACKET_BYTES - 4:
+        msg = f"Agent packet length {length} != {PACKET_BYTES - 4}: mod and Python out of sync"
+        raise ValueError(msg)
+    head = _HEAD_PACK.unpack(data[: _HEAD_PACK.size])
+    body = _BODY_PACK.unpack(data[_HEAD_PACK.size : PACKET_BYTES])
+    if checksum(data[:length]) != body[-1]:
+        msg = "Agent packet checksum mismatch"
+        raise ValueError(msg)
+    (
+        _,
+        _,
+        _,
+        frame,
+        episode,
+        cmd_seq,
+        room_index,
+        room_count,
+        attempt,
+        objective,
+        terminal,
+        reason,
+        steps,
+        max_steps,
+        reward,
+        ret,
+        x,
+        y,
+        vx,
+        vy,
+        hp,
+        max_hp,
+        gold,
+        flags,
+        buttons,
+        aim_x,
+        aim_y,
+        mana,
+        mana_max,
+        goal_dx,
+        goal_dy,
+        goal_dist,
+        enemies_alive,
+        gold_left,
+        held_slot,
+        held_kind,
+        stains,
+        *materials,
+    ) = head
+    v = body
+    i = 0
+    enemies = []
+    body_values = v[:-1]
+    for _ in range(ENEMY_SLOTS):
+        dx, dy, ehp = body_values[i : i + 3]
+        i += 3
+        if len(enemies) < enemies_alive:
+            enemies.append(Target(dx / 10, dy / 10, ehp / 100))
+    golds = []
+    for _ in range(GOLD_SLOTS):
+        dx, dy = body_values[i : i + 2]
+        i += 2
+        if len(golds) < gold_left:
+            golds.append(Target(dx / 10, dy / 10))
+    ray_count = body_values[i]
+    i += 1
+    rays = [d / 10 for d in body_values[i : i + ray_count]]
+    liquid = [d / 10 for d in body_values[i + ray_count : i + 2 * ray_count]]
+    i += 2 * ray_count
+    ray_mats = tuple(int(v) for v in body_values[i : i + RAYS])
+    i += RAYS
+    echo_aim_bin = int(body_values[i])
+    echo_aim_r = int(body_values[i + 1])
+    meta = int(body_values[i + 2])
+    depth = int(body_values[i + 3])
+    biome_id = int(body_values[i + 4])
+    shop_legal = int(body_values[i + 5])
+    i += 6
+    quick_kinds = tuple(int(v) for v in body_values[i : i + QUICK_SLOTS])
+    i += QUICK_SLOTS
+    wand_spells = tuple(int(v) for v in body_values[i : i + WAND_SPELLS])
+    i += WAND_SPELLS
+    enemy_kinds = tuple(int(v) for v in body_values[i : i + ENEMY_SLOTS])
+    mat = tuple(int(m) for m in materials)
+    return AgentPacket(
+        frame=frame,
+        episode=episode,
+        cmd_seq=cmd_seq,
+        room_index=room_index,
+        room_count=room_count,
+        attempt=attempt,
+        objective=Objective(objective),
+        terminal=bool(terminal),
+        reason=Reason(reason),
+        steps=steps,
+        max_steps=max_steps,
+        reward=reward / 1000,
+        episode_return=ret / 1000,
+        x=x / 10,
+        y=y / 10,
+        vx=vx / 10,
+        vy=vy / 10,
+        hp=hp / 100,
+        max_hp=max_hp / 100,
+        gold=gold,
+        on_ground=bool(flags & 1),
+        has_goal=bool(flags & 2),
+        in_goal=bool(flags & 4),
+        overlay=bool(flags & 8),
+        buttons=_buttons_from_mask(buttons),
+        aim_x=aim_x / 1000,
+        aim_y=aim_y / 1000,
+        mana=mana,
+        mana_max=mana_max,
+        goal_dx=goal_dx / 10,
+        goal_dy=goal_dy / 10,
+        goal_dist=goal_dist / 10,
+        enemies_alive=enemies_alive,
+        gold_left=gold_left,
+        held_slot=held_slot,
+        held_kind=HeldKind(held_kind),
+        stains=stains,
+        materials=mat,
+        enemies=enemies,
+        golds=golds,
+        rays=rays,
+        liquid_rays=liquid,
+        ray_materials=ray_mats,
+        echo_aim_bin=echo_aim_bin,
+        echo_aim_r=echo_aim_r,
+        in_workshop=bool(meta & 1),
+        depth=depth,
+        biome_id=biome_id,
+        shop_legal=shop_legal,
+        quick_kinds=quick_kinds,
+        wand_spells=wand_spells,
+        enemy_kinds=enemy_kinds,
+    )
+
+
+def packet_legend() -> dict[str, object]:
+    return {
+        "kind": "legend",
+        "packet_version": AGENT_VERSION,
+        "packet_bytes": PACKET_BYTES,
+        "sensor_dim": SENSOR_VECTOR_SIZE,
+        "buttons": [b.value for b in BUTTONS],
+        "materials": {m.name: int(m) for m in Material},
+        "held_kinds": {k.name: int(k) for k in HeldKind},
+        "stains": {s.name: int(s) for s in Stain if s != Stain.NONE},
+        "objectives": [o.name for o in Objective],
+        "reasons": [r.name for r in Reason],
+    }
+
+
+def sensor_vector(packet: AgentPacket) -> np.ndarray:
+    scale = RAY_RANGE
+    values = [
+        packet.vx / 200,
+        packet.vy / 200,
+        packet.hp / max(packet.max_hp, 0.01),
+        float(packet.on_ground),
+        packet.mana / max(packet.mana_max, 1),
+        1 - packet.steps / max(packet.max_steps, 1),
+        packet.enemies_alive / ENEMY_SLOTS,
+        packet.gold_left / GOLD_SLOTS,
+        packet.aim_x,
+        packet.aim_y,
+        packet.held_slot / 4.0,
+        float(packet.held_kind) / float(HeldKind.OTHER),
+    ]
+    values.extend(
+        float(packet.stains & bit != 0) for bit in (Stain.WET, Stain.OIL, Stain.ACID, Stain.FIRE)
+    )
+    values += [m / float(Material.GOLD) for m in packet.materials]
+    values += [
+        float(packet.in_workshop),
+        packet.depth / 64.0,
+        packet.biome_id / 256.0,
+        packet.echo_aim_bin / 24.0,
+        packet.echo_aim_r / 2.0,
+    ]
+    for kind in packet.quick_kinds[:QUICK_SLOTS]:
+        values.append(kind / float(HeldKind.OTHER))
+    for _ in range(max(0, QUICK_SLOTS - len(packet.quick_kinds))):
+        values.append(0.0)
+    for spell in packet.wand_spells[:WAND_SPELLS]:
+        values.append(spell / float(SPELL_VOCAB))
+    for _ in range(max(0, WAND_SPELLS - len(packet.wand_spells))):
+        values.append(0.0)
+    for slot in range(ENEMY_SLOTS):
+        e = packet.enemies[slot] if slot < len(packet.enemies) else None
+        kind = packet.enemy_kinds[slot] if slot < len(packet.enemy_kinds) else 0
+        if e:
+            values += [e.dx / scale, e.dy / scale, e.hp, kind / 255.0]
+        else:
+            values += [0.0, 0.0, 0.0, 0.0]
+    for slot in range(GOLD_SLOTS):
+        g = packet.golds[slot] if slot < len(packet.golds) else None
+        values += [g.dx / scale, g.dy / scale, 1.0] if g else [0.0, 0.0, 0.0]
+    values += [d / RAY_RANGE for d in packet.rays]
+    values += [d / RAY_RANGE for d in packet.liquid_rays]
+    for mat_id in packet.ray_materials[:RAYS]:
+        values.append(mat_id / float(Material.GOLD))
+    for _ in range(max(0, RAYS - len(packet.ray_materials))):
+        values.append(0.0)
+    return np.asarray(values, dtype=np.float32)
+
+
+_BASE_SENSOR = 12 + 4 + MATERIAL_PATCH * MATERIAL_PATCH + 5 + QUICK_SLOTS + WAND_SPELLS
+SENSOR_VECTOR_SIZE = _BASE_SENSOR + 4 * ENEMY_SLOTS + 3 * GOLD_SLOTS + 3 * RAYS

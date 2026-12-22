@@ -1,0 +1,6 @@
+<MagicNumbers
+  BIOME_MAP="mods/noita_rl/files/editor/biome_map.lua"
+  DESIGN_PLAYER_START_POS_X="28"
+  DESIGN_PLAYER_START_POS_Y="128"
+  VIRTUAL_RESOLUTION_X="256"
+  VIRTUAL_RESOLUTION_Y="144" />

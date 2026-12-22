@@ -1,0 +1,97 @@
+# Game laws
+
+This file lists the entities and episode events in the mod. Amounts that move
+(reward tables, time limits, the goal-progress scale, how long a result is held)
+stay in the Lua named below. A claim that is not in this file and not in that
+Lua is not a law.
+
+## Verification
+
+`noita-rl verify` is manufactured truth: packet fixture, `SimGame`, file-channel
+lockstep, and gym shapes. It never starts `noita.exe` and does not read what the
+mod actually puts on the wire. Green verify does not mean the game agrees.
+
+The real system check is headless **`dump-obs`**: live `noita.exe`, the mod
+channel in `game/mod/files/agent/agent.lua`, and Python `parse_packet` /
+`sensor_vector` on the same bytes. That is the gate for packet version, legal
+buttons, wand slots, materials, stains, and room-specific builtins.
+
+| Check | Command | Proves |
+| --- | --- | --- |
+| Layout only | `uv run noita-rl dump-obs --self-check` | Python fixture matches `spaces.py` |
+| Manufactured stack | `uv run noita-rl verify` | Sim + fixture + channel math |
+| Real game | `uv run noita-rl dump-obs --course flat --workdir …` | End-to-end mod ↔ Python |
+| Real game video | `dump-obs --video`, or `dump-obs-all` / `verify --headless` (MP4 next to `dump.json` under `output/`) | Same checks, playable Xvfb capture (`ffmpeg` required) |
+| Mines | `NOITA_RL_HEADLESS__WORLD=mines uv run noita-rl dump-obs …` | Vanilla biome, depth in packet |
+| Cluster | `sbatch rosie dump` (`EXTRA='--video'` for one course), `dump-all`, `verify` | Same on Rosie (GPU by default); `dump-all` and `verify` record video by default |
+
+`dump-obs` checks each combat-wire button in one episode: echo, polar aim when fired,
+combat-head sweeps, and position deltas vs the prior packet (`action/state_ok`).
+First step compares to reset (e.g. `left` moves x left on flat); `polar_aim` echoes bin/r.
+Aim is the polar heads (`aim_bin`, `aim_r`), not `aim_left` / `aim_right` buttons.
+
+After any change to the agent packet, loadout, env run/rules, builtins, or
+`src/noita_rl/spaces.py`, run live dump-obs on all builtins:
+`sbatch rosie dump-all` (flat, lava, water, enemies — 14 combat buttons + polar heads).
+Packet version must match: `NoitaAgent.VERSION` in `agent.lua` and `AGENT_VERSION` in
+`spaces.py` (v5: polar aim, ray materials, wand spells, depth).
+
+`data/entities/...` files are not in this repository. Do not describe how a
+slime, zombie, or nugget moves, shoots, or pays.
+
+## Hooks
+
+`game/mod/init.lua` registers these callbacks and no others:
+
+- `OnMagicNumbersAndWorldSeedInitialized` calls `SetWorldSeed(1337)` and `AutosaveDisable()`.
+- `OnWorldPreUpdate` calls `noita_editor_pre_update`.
+- `OnPlayerSpawned` calls `noita_editor_spawn`.
+- `OnWorldPostUpdate` calls `noita_editor_update`.
+
+After spawn, `game/mod/files/editor/editor.lua` runs one setup stage per frame and
+records it in `noita_rl.debug_stage` and `noita_rl.debug_trace`, in this order:
+`setup_damage`, `setup_room`, `setup_controls`, `setup_position`,
+`setup_camera`, `setup_library`, `setup_editor`.
+
+## Entities
+
+`EditorModel.entities` in `game/mod/files/editor/model.lua`. Role is the flag this
+mod branches on (`enemy` or `gold`).
+
+| Name | Path | Role |
+| --- | --- | --- |
+| Slime shooter | `data/entities/animals/slimeshooter_weak.xml` | enemy |
+| Zombie | `data/entities/animals/zombie.xml` | enemy |
+| Gold pickup | `data/entities/items/pickup/goldnugget_50.xml` | gold |
+
+Each attempt calls `noita_rl_apply_loadout` (`game/mod/files/editor/loadout.lua`)
+from `NoitaRun.start_room` with the hp, gold, and wand spell id written at that call.
+
+## Objectives
+
+`EditorModel.objectives`, in order: `reach_goal`, `kill_all`, `collect_gold`,
+`survive`.
+
+## Episode events
+
+`NoitaRules.room_result` in `game/mod/files/env/rules.lua` ends the attempt. The codes are
+`NoitaAgent.REASON` in `game/mod/files/agent/agent.lua`.
+
+| Code | Name | When |
+| --- | --- | --- |
+| 0 | none | The attempt is still going. |
+| 1 | success | The objective is met. For `survive`, meeting the time limit is success. |
+| 2 | died | Player `DamageModelComponent` hp is at or below the cutoff in `room_result`. Checked first. |
+| 3 | left_room | `EditorModel.outside` is true for the player. |
+| 4 | timeout | Steps reach `EditorModel.max_steps` and the objective is not `survive`. |
+
+`NoitaRules.agent_reward` in `rules.lua` adds, from `EditorModel.rewards` in `model.lua` for that
+objective: the per-step term, an hp drop, a gold increase, an alive-count drop
+for spawned enemies, and the success term. `reach_goal` also adds the change
+in `EditorModel.goal_distance`, scaled by `EditorModel.goal_progress_scale`.
+
+While a result is on screen, `noita_editor_pre_update` releases the controls.
+`NoitaAgent.HOLD_FRAMES` is how long that hold lasts.
+
+`collect_gold` succeeds when the wallet reaches the sum of the `gold` fields
+on the entities above. That sum is this mod's number.
