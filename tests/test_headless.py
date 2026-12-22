@@ -49,7 +49,7 @@ class FakeGame(threading.Thread):
         while not self.stop.is_set():
             try:
                 parts = (self.dir / ACT_FILE).read_text().split()
-                seq, mask, command, repeat = map(int, parts)
+                seq, mask, command, repeat, _ = map(int, parts)
             except (OSError, ValueError):
                 time.sleep(0.001)
                 continue

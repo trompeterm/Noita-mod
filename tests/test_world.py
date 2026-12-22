@@ -58,7 +58,8 @@ def play(lua_runtime, settings: str, at: tuple[int, int], frames: int = 3):
     lua_runtime.execute(f"frame = 100; boot(); hp = 2; px, py = {at[0]}, {at[1]}")
     for _ in range(frames):
         lua_runtime.execute("frame = frame + 1; noita_editor_pre_update(); noita_editor_update()")
-    return strip_packet(lua_runtime)
+    if lua_runtime.eval("#strip") > 0:  # nothing is drawn if there is a channel
+        return strip_packet(lua_runtime)
 
 
 def in_room(lua_runtime, goal: str = "nil"):
@@ -114,7 +115,8 @@ def test_world_episode_tracks_depth_and_ends_on_death(game, tmp_path):  # noqa: 
     game.execute("biome = '_EMPTY_'")
     channel = FileChannel(tmp_path)
     channel.send(0, repeat=1000)  # let the game run on
-    p = in_world(game, at=(28, 400), channel=str(tmp_path))
+    in_world(game, at=(28, 400), channel=str(tmp_path))
+    p = channel.read()[1]
     assert game.eval("#stamps") == 0 and not p.terminal  # no room is built
     stats = tmp_path / "noita_rl_world.txt"
     assert stats.read_text() == "depth=0\nbiome=_EMPTY_\n"  # walking downhill outside is not progress
@@ -122,7 +124,7 @@ def test_world_episode_tracks_depth_and_ends_on_death(game, tmp_path):  # noqa: 
     assert stats.read_text() == "depth=268\nbiome=$biome_coalmine\n"  # spawned at y = 132
     channel.send(0)  # the ending asks for an action at once
     game.execute("hp = 0; frame = 105; noita_editor_update()")
-    p = strip_packet(game)
+    p = channel.read()[1]
     assert p.terminal and p.reason == Reason.DIED and p.steps == 5
 
 

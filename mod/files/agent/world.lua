@@ -97,14 +97,13 @@ function W.update(w, gui)
     s.steps, s.max_steps = w.done and w.done.steps or (now - w.start_frame), w.max_frames
     s.reward, s.episode_return, s.overlay = 0, 0, w.overlay
     s.buttons, s.aim_x, s.aim_y = w.buttons, w.aim_x, w.aim_y
-    local bytes = A.pack(s)
-    local top = A.draw_strip(gui, bytes)
+    local top = w.channel and A.ORIGIN_Y or A.draw_strip(gui, A.pack(s))
     if w.overlay and alive then
         local x, y = EntityGetTransform(w.player)
         A.draw_overlay(gui, s, x, y, top, {room = "real game", objective = w.biome, reason = "", buttons = ""})
     end
     if w.channel then
         write_stats(w)
-        A.exchange(w.channel, bytes, now, w.done ~= nil and w.done.frame == now)
+        if A.due(w.channel, now) or w.done and w.done.frame == now then A.exchange(w.channel, A.pack(s), now) end
     end
 end
