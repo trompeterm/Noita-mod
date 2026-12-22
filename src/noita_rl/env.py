@@ -93,8 +93,15 @@ class CourseEnv(gym.Env):
             self._assignment = None
             if self.mines_starts is not None:
                 snap_text = self.mines_starts.sample(self._rng)
-                self._start = "failure" if snap_text else "live"
-            packet = self.game.reset(room=room, snap_text=snap_text)
+            try:
+                packet = self.game.reset(room=room, snap_text=snap_text)
+            except RuntimeError:
+                if snap_text is None:
+                    raise
+                print("mines snapshot start failed; live reset", flush=True)
+                snap_text = None
+                packet = self.game.reset(room=room, snap_text=None)
+            self._start = "failure" if snap_text else "live"
         self._packet = packet
         self._progress.room = room
         self._needs_reset = False

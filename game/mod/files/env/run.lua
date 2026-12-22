@@ -327,13 +327,18 @@ function NoitaRun.update_agent(gui)
     end
     if E.agent_reload then
         E.agent_reload = false
-        local room, err = NoitaRun.load_agent_room()
-        if room then
-            NoitaRun.replace_run_room(room)
+        if NoitaRl.world_mines() then
             NoitaRun.start_room(E.use_snapshot == true)
             E.use_snapshot = false
         else
-            run.note = err or "reload failed"
+            local room, err = NoitaRun.load_agent_room()
+            if room then
+                NoitaRun.replace_run_room(room)
+                NoitaRun.start_room(E.use_snapshot == true)
+                E.use_snapshot = false
+            else
+                run.note = err or "reload failed"
+            end
         end
     end
     local room = run.rooms[run.index]
@@ -349,11 +354,13 @@ function NoitaRun.update_agent(gui)
             if reason == 2 then NoitaRun.write_snapshot(ox, oy) end
         end
     elseif now - run.done.frame >= A.HOLD_FRAMES then
-        if run.done.reason == A.REASON.success then
-            run.index, run.attempts = run.index % #run.rooms + 1, 0
+        if not (NoitaRl.world_mines() and E.channel) then
+            if run.done.reason == A.REASON.success then
+                run.index, run.attempts = run.index % #run.rooms + 1, 0
+            end
+            NoitaRun.start_room(false)
+            room, run.done = run.rooms[run.index], nil
         end
-        NoitaRun.start_room(false)
-        room, run.done = run.rooms[run.index], nil
     end
 
     local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, spawned = E.spawned, model = M,
