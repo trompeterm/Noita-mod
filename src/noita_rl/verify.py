@@ -424,6 +424,14 @@ def test_gym_space_contains() -> None:
         env.close()
 
 
+def test_workshop_step() -> None:
+    env = CourseEnv(SimGame(_scratch / "workshop"), action_repeat=4)
+    env.reset(seed=0)
+    env._packet = replace(env._packet, in_workshop=True)  # noqa: SLF001
+    *_, truncated, info = env.step(env.action_space.sample())
+    check("gym.workshop_step", not truncated, info["reason"])
+
+
 def test_reinforce_update() -> None:
     env = CourseEnv(SimGame(_scratch / "reinforce"), room=1)
     agent = agent_class("reinforce")(
@@ -541,6 +549,7 @@ def main() -> int:
     test_agents()
     test_reinforce_update()
     test_gym_space_contains()
+    test_workshop_step()
     test_channel_lockstep()
     test_file_channel_roundtrip()
     test_exe_patch()
