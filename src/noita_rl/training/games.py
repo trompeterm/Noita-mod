@@ -51,6 +51,10 @@ class GamePool:
         self.missed = 0  # times an update didn't wait any longer for a game
         threading.Thread(target=self._accept, daemon=True).start()
         self._processes = start_games(self.address, key, local)
+        if params.get("fast"):
+            from noita_rl.envs import pin_to_core
+
+            pin_to_core(-1)  # the last core: ours alone if the job has one more than games
         try:
             while not any(game["ready"] for game in self._games.values()):
                 self._receive(1.0)
