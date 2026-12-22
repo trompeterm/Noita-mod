@@ -76,3 +76,14 @@ def test_actions_are_sampled_with_the_policys_probabilities():
     draws = Evenly(50_000)
     counts = np.bincount([games.sample(logits, draws) for _ in range(50_000)], minlength=54)
     np.testing.assert_allclose(counts / 50_000, np.exp(log_softmax(logits[None])[0]), atol=3e-5)
+
+
+def test_advantages_match_sb3_when_the_last_steps_do_not_fill_a_batch():
+    model = make_model()
+    chunks = experience(model, np.random.default_rng(1), 1000)
+    assert games.fill_buffer(model, chunks) == 896
+    buffer, data = model.rollout_buffer, chunks[0][0]
+    ours = buffer.advantages.copy(), buffer.returns.copy()
+    buffer.compute_returns_and_advantage(torch.tensor(data["values"][896:897]), data["starts"][896:897])
+    np.testing.assert_allclose(ours[0], buffer.advantages, atol=1e-5)
+    np.testing.assert_allclose(ours[1], buffer.returns, atol=1e-5)
