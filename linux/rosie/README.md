@@ -197,7 +197,7 @@ Steps/s on the movement course (Dec 2026, about 3,600 steps per update):
 |---|---|---|
 | GPU rendering, 4 T4s | 32 | 278 |
 | Fast mode, `ASYNC=1` | 35 | 3,400 |
-| Fast mode, 4 nodes | 140 | 6,300 |
+| Fast mode, 4 nodes | 140 | 6,200 |
 
 The games stand still during an update (0.3 s), which is a quarter of the time on one node and
 almost half on 4 nodes, so more nodes help less and less.
