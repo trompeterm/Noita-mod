@@ -30,6 +30,9 @@ PATCHES = {
     # run it at once. The main thread only spins until such tasks are done, and on a single core
     # (envs.pin_to_core) that spinning takes time from the threads it waits for.
     "inline": [("80 7f 25 00 74 20 8b 45 0c 8b 48 10", "80 7f 25 00 90 90 8b 45 0c 8b 48 10")],
+    # 0x47a852: "if FMOD didn't start, release it and play without sound": always. Noita's own
+    # path for a PC without audio, so nothing piles up; the mixer thread took 10% of a core.
+    "nosound": [("84 c0 0f 84 15 ff ff ff 68 da 00 00 00", "84 c0 90 e9 15 ff ff ff 68 da 00 00 00")],
 }
 
 
