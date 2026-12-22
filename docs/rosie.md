@@ -35,14 +35,16 @@ sbatch rosie dump-all
 sbatch rosie verify
 COURSE=flat EXTRA='--video' sbatch rosie dump
 NUM_ENVS=30 sbatch --cpus-per-task=64 --mem=80G --gres=gpu:t4:4 --time=2-00:00:00 rosie
+CONFIG=configs/ppo_mines.toml NAME=mines-ppo SEED=0 sbatch rosie
 ```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `NUM_ENVS` | 14 | parallel games |
 | `STEPS` | from config | total agent steps |
-| `CONFIG` | `configs/reinforce_headless.toml` | `course = skills` |
-| `EXTRA` | | extra CLI flags (`--probes`, `--video`, `--course …`) |
+| `SEED` | from config | `train --seed` |
+| `CONFIG` | `configs/ppo_mines.toml` | `world = mines` |
+| `EXTRA` | | extra CLI flags (`--probes`, `--video`, `--held-out`, `--course …`) |
 | `NAME` | `rosie` | run name prefix |
 | `COURSE` | `flat` (dump only) | dump-obs room |
 | `GPU` | `1` on GPU jobs | `0` = llvmpipe |
@@ -62,7 +64,8 @@ Each run under `output/runs/<timestamp>-<kind>-<labels>/` (or the team copy in `
 
 | Goal | Command |
 | --- | --- |
-| Metrics on a saved agent | `CHECKPOINT=.../latest EPISODES=20 sbatch rosie evaluate` → `{run}/episodes.csv` |
+| Metrics on a saved agent | `CHECKPOINT=.../latest EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate` → `{run}/episodes.csv` |
+| Random held-out | `AGENT=random EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate` |
 | Watch a trained agent (MP4) | `CHECKPOINT=.../latest COURSE=flat EXTRA='--video --steps 2000' sbatch rosie record` → `{run}/record.mp4` |
 | Room layout oracle (not the policy) | `COURSE=flat EXTRA='--video' sbatch rosie dump` → `{run}/dump.mp4` next to `dump.json` |
 

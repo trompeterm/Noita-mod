@@ -83,6 +83,7 @@ class Curriculum:
     name: str = "skills"
     failure_p: float = 0.5
     workshop_p: float = DEFAULT_WORKSHOP_P
+    held_out: bool = False
     _state: dict[Skill, _SkillState] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -93,6 +94,8 @@ class Curriculum:
         return tuple(sorted(HELDOUT_SEEDS))
 
     def observe(self, outcome: Outcome) -> None:
+        if self.held_out:
+            return
         st = self._state[outcome.skill]
         st.visits += 1
         st.recent.append(outcome.success)
@@ -120,7 +123,25 @@ class Curriculum:
                 return snap
         return None
 
+    def _sample_held_out(self, rng: "random.Random") -> Assignment:
+        skill = rng.choice(list(SKILLS))
+        seed = rng.choice(self.evaluate_seeds())
+        difficulty = rng.randint(0, MAX_DIFFICULTY)
+        room = build_cave(skill=skill, difficulty=difficulty, seed=seed)
+        return Assignment(
+            skill=skill,
+            second=None,
+            difficulty=difficulty,
+            seed=seed,
+            mix=MixKind.REHEARSAL,
+            start=StartKind.LIVE,
+            room=room,
+            blueprint=encode(room),
+        )
+
     def sample(self, rng: "random.Random") -> Assignment:
+        if self.held_out:
+            return self._sample_held_out(rng)
         if self.workshop_p > 0 and rng.random() < self.workshop_p:
             seed = rng.randrange(0, 9000)
             room = build_workshop_drill(difficulty=0, seed=seed)

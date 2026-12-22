@@ -93,7 +93,7 @@ in `EditorModel.goal_distance`, scaled by `EditorModel.goal_progress_scale`.
 
 ## Mines
 
-`noita_rl.world = mines` keeps the vanilla biome map (`init.lua` does not replace biomes or freeze the world seed). The editor room is not stamped and the player is not teleported onto it. `left_room` is not used. Depth is `floor(y / 512)` with +y down. The depth reward and time cap stay in `EditorModel.mines_depth_scale`, `mines_max_steps`, and `mines_rewards` in `model.lua`. Restarts return to the first vanilla spawn.
+`noita_rl.world = mines` keeps the vanilla biome map (`init.lua` does not replace biomes or freeze the world seed). The editor room is not stamped and the player is not teleported onto it. `left_room` is not used. Win is `floor(y / 512) ≥ mines_win_depth` (+y down). Packet and `episodes.csv` `depth` is 0 for `y < 0` (forest) and `1 + floor(y / 512)` underground, so mines entry is `depth ≥ 1`. Shaping is potential-based: `Φ = mines_depth_scale × max(0, y) / 512`, `F = Φ(s′) − Φ(s)`, death sets `Φ = 0` (clawback of last `Φ`). Living cost is forest only (`y < 0`). The time cap stays in `EditorModel.mines_max_steps` and `mines_rewards` in `model.lua`. Episode reset starts a new Noita process (fresh biome, forest spawn). `biome_id` is unused (always 0).
 
 While a result is on screen, `noita_editor_pre_update` releases the controls.
 `NoitaAgent.HOLD_FRAMES` is how long that hold lasts.

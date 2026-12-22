@@ -133,7 +133,7 @@ def agents() -> int:
                 else:
                     default = None
                 print(f"{'':<12}{field.name} = {default!r}")
-    print("Training: configs/reinforce_headless.toml and noita-rl train --config ...")
+    print("Training: configs/ppo_mines.toml and noita-rl train --config ...")
     return 0
 
 

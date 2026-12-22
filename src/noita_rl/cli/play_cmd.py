@@ -133,10 +133,11 @@ def _play_one(
         length += 1
         packet = info["telemetry"]
         if time.monotonic() - last > _STATUS_EVERY_S:
+            kick = " kick" if "kick" in packet.buttons else ""
             print(
                 f"ep {episode} depth {packet.depth} pos {packet.x:.0f},{packet.y:.0f} "
                 f"hp {packet.hp:.2f} gold {packet.gold} return {episode_return:.3f} "
-                f"steps {length}",
+                f"steps {length}{kick}",
                 flush=True,
             )
             last = time.monotonic()
@@ -236,7 +237,7 @@ def _print_play_summary(results: list[dict[str, Any]], run_dir: Path) -> None:
 def play(
     checkpoint: Path | None = None,
     *,
-    agent: str = "prior",
+    agent: str = "random",
     world: str = "mines",
     course: str = "flat",
     episodes: int = 1,

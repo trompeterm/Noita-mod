@@ -48,17 +48,18 @@ class HeadlessGame:
     def reconnect(self) -> None:
         self._connect(restart=True)
 
-    def _connect(self, *, restart: bool) -> None:
+    def _connect(self, *, restart: bool, count_crash: bool = True) -> None:
         self.channel = None
         while True:
             if restart:
-                self.restarts += 1
-                if self.restarts > self.max_restarts:
-                    msg = (
-                        f"Noita crashed {self.restarts} times in {self._instance.workdir}; "
-                        "giving up"
-                    )
-                    raise RuntimeError(msg)
+                if count_crash:
+                    self.restarts += 1
+                    if self.restarts > self.max_restarts:
+                        msg = (
+                            f"Noita crashed {self.restarts} times in {self._instance.workdir}; "
+                            "giving up"
+                        )
+                        raise RuntimeError(msg)
                 self._instance.restart()
             else:
                 self._instance.start()
@@ -68,6 +69,7 @@ class HeadlessGame:
             except TimeoutError as error:
                 print(f"Noita in {self._instance.workdir} did not start: {error}", flush=True)
                 restart = True
+                count_crash = True
                 continue
             self.channel = channel
             return
@@ -90,6 +92,12 @@ class HeadlessGame:
         self._last_assignment = assignment
         for _ in range(3):
             try:
+                if (
+                    self._instance.params.world == "mines"
+                    and self.channel is not None
+                    and self._alive()
+                ):
+                    self._connect(restart=True, count_crash=False)
                 channel = self._ensure_channel()
                 before = channel.read(channel.seq, self.step_timeout_s, alive=self._alive)[1]
                 if assignment is not None:

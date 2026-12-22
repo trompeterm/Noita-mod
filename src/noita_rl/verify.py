@@ -1,3 +1,4 @@
+import csv
 import random
 import sys
 import tempfile
@@ -9,9 +10,9 @@ from pathlib import Path
 import numpy as np
 
 from noita_rl.agents.base import Transition
-from noita_rl.agents.prior import prior_logits
+from noita_rl.agents.params import PpoParams
 from noita_rl.agents.random_agent import RandomAgent
-from noita_rl.agents.registry import agent_class
+from noita_rl.agents.registry import agent_class, available_agents
 from noita_rl.catalog.cave import (
     SKILLS,
     Skill,
@@ -26,10 +27,8 @@ from noita_rl.catalog.nre3 import decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
-    FIRE_ON,
     MOVE_RIGHT,
     MOVEMENT_ACTIONS,
-    VERT_UP,
     combat_from_buttons,
     combat_to_wire,
     idle_combat_action,
@@ -50,14 +49,13 @@ from noita_rl.game.dump import (
 from noita_rl.game.fixture import build_packet_bytes, self_check
 from noita_rl.game.sim import SimGame
 from noita_rl.game.step import StepCommand
+from noita_rl.journal.logger import RunLogger
 from noita_rl.settings import Settings
 from noita_rl.spaces import (
     BUTTONS,
     PACKET_BYTES,
-    RAY_MAT_START,
     SENSOR_VECTOR_SIZE,
     AgentPacket,
-    Material,
     Objective,
     Reason,
     Target,
@@ -83,7 +81,7 @@ _COURSE_PAIR_LEN = 2
 _CHANNEL_PARTS_MIN = 4
 _PACKET_FIXTURE_X = 24.0
 _TRAIN_NUM_ENVS = 8
-_REINFORCE_EPISODES = 5
+_PPO_ROLLOUT = 5
 
 
 @dataclass
@@ -252,6 +250,30 @@ def test_course_env_loop() -> None:
         env.close()
 
 
+def test_trace_csv() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        logger = RunLogger(Path(tmp), quiet=True)
+        packet = packet_from_fixture(x=100.0, y=-80.0, hp=3.5, gold=12)
+        logger.trace(8, 2, {"telemetry": packet}, action=[2, 0, 6, 1, 1, 0, 1])
+        logger.close()
+        rows = list(csv.DictReader((Path(tmp) / "trace.csv").open(encoding="utf-8")))
+        check("trace.row_count", cond=len(rows) == 1)
+        row = rows[0]
+        check(
+            "trace.packet",
+            cond=row["step"] == "8"
+            and row["env"] == "2"
+            and row["x"] == "100.0"
+            and row["y"] == "-80.0"
+            and row["hp"] == "3.5"
+            and row["gold"] == "12",
+        )
+        check(
+            "trace.action",
+            cond=row["move"] == "2" and row["fire"] == "1" and row["wand"] == "1",
+        )
+
+
 def test_action_echo_masks() -> None:
     for i, buttons in enumerate(MOVEMENT_ACTIONS):
         action = combat_from_buttons(buttons)
@@ -299,25 +321,10 @@ def test_agents() -> None:
     rnd = RandomAgent(env_stub.observation_space, env_stub.action_space, seed=0)
     a = rnd.act(obs)
     check("random_agent.act", cond=env_stub.action_space.contains(a))
-    agent = agent_class("reinforce")(env_stub.observation_space, env_stub.action_space, {}, 0)
-    b = agent.act(obs)
-    check("reinforce.act", cond=env_stub.action_space.contains(b))
-    prior = agent_class("prior")(env_stub.observation_space, env_stub.action_space, {}, 0)
-    c = prior.act(obs)
-    check("prior.act", cond=env_stub.action_space.contains(c))
+    check("agents.available", cond=available_agents() == ["ppo", "random"])
     ppo = agent_class("ppo")(env_stub.observation_space, env_stub.action_space, {"hidden": 32}, 0)
     d = ppo.act(obs, explore=False)
     check("ppo.act", cond=env_stub.action_space.contains(d))
-    fight = sensor_vector(packet_from_fixture(enemies=[Target(80, 0, 1.0)], enemies_alive=1))
-    fire = prior_logits(fight)
-    check("prior.fight_fire", cond=int(np.argmax(fire[4])) == FIRE_ON)
-    open_cave = sensor_vector(packet_from_fixture())
-    walk = prior_logits(open_cave)
-    check("prior.descend_right", cond=int(np.argmax(walk[0])) == MOVE_RIGHT)
-    lava = open_cave.copy()
-    lava[RAY_MAT_START + 4] = float(Material.LAVA) / float(Material.GOLD)
-    dodge = prior_logits(lava)
-    check("prior.lava_jump", cond=int(np.argmax(dodge[1])) == VERT_UP)
 
 
 def test_load_course_and_config() -> None:
@@ -327,12 +334,12 @@ def test_load_course_and_config() -> None:
     skills = load_course("skills")
     check("course.skills_boot", cond=len(skills) == 1 and skills[0].startswith("NRE"))
     repo = Path(__file__).resolve().parents[2]
-    cfg = Settings.from_toml(repo / "configs" / "reinforce_headless.toml")
+    cfg = Settings.from_toml(repo / "configs" / "ppo_mines.toml")
     check("config.num_envs", cond=cfg.num_envs == _TRAIN_NUM_ENVS)
     check("config.course", cond=cfg.headless.course == "flat")
-    ppo_cfg = Settings.from_toml(repo / "configs" / "ppo_mines.toml")
-    check("config.ppo_agent", cond=ppo_cfg.agent == "ppo")
-    check("config.ppo_world", cond=ppo_cfg.headless.world == "mines")
+    check("config.ppo_agent", cond=cfg.agent == "ppo")
+    check("config.ppo_world", cond=cfg.headless.world == "mines")
+    check("config.ppo_steps", cond=cfg.ppo.num_steps == PpoParams().num_steps)
 
 
 def test_catalog() -> None:
@@ -388,6 +395,13 @@ def test_catalog() -> None:
     hold = Curriculum(failure_p=0.0)
     seeds = {hold.sample(random.Random(0)).seed for _ in range(_HELDOUT_SAMPLES)}
     check("curriculum.heldout", cond=seeds.isdisjoint(hold.evaluate_seeds()))
+    eval_hold = Curriculum(held_out=True)
+    eval_rng = random.Random(0)
+    eval_seeds = {eval_hold.sample(eval_rng).seed for _ in range(_HELDOUT_SAMPLES)}
+    check(
+        "curriculum.heldout_eval",
+        cond=eval_seeds <= set(eval_hold.evaluate_seeds()) and len(eval_seeds) > 1,
+    )
     c0, c1 = (Curriculum(failure_p=0.0), Curriculum(failure_p=0.0))
     r0, r1 = (random.Random(0), random.Random(1))
     stream0 = [c0.sample(r0).seed for _ in range(8)]
@@ -437,40 +451,16 @@ def test_gym_space_contains() -> None:
         env.close()
 
 
-def test_reinforce_update() -> None:
-    env = CourseEnv(SimGame(_scratch / "reinforce"), room=1)
-    agent = agent_class("reinforce")(
-        env.observation_space, env.action_space, {"hidden": 32, "episodes_per_update": 1}, 0
-    )
-    obs = sensor_vector(packet_from_fixture())
-    for i in range(_REINFORCE_EPISODES):
-        action = agent.act(obs, explore=False)
-        agent.observe(
-            Transition(
-                obs=obs,
-                action=action,
-                reward=0.05,
-                next_obs=obs,
-                terminated=i == _REINFORCE_EPISODES - 1,
-                truncated=False,
-            )
-        )
-    check("reinforce.ready", cond=agent.ready_to_update())
-    metrics = agent.update()
-    check("reinforce.metrics", cond="policy_loss" in metrics and "batch_steps" in metrics)
-    env.close()
-
-
 def test_ppo_update() -> None:
     env = CourseEnv(SimGame(_scratch / "ppo"), room=1)
     agent = agent_class("ppo")(
         env.observation_space,
         env.action_space,
-        {"hidden": 32, "episodes_per_update": 1, "epochs": 1},
+        {"hidden": 32, "num_steps": _PPO_ROLLOUT, "epochs": 1, "minibatch_size": 4},
         0,
     )
     obs = sensor_vector(packet_from_fixture())
-    for i in range(_REINFORCE_EPISODES):
+    for i in range(_PPO_ROLLOUT):
         action = agent.act(obs, explore=False)
         agent.observe(
             Transition(
@@ -478,14 +468,48 @@ def test_ppo_update() -> None:
                 action=action,
                 reward=0.05,
                 next_obs=obs,
-                terminated=i == _REINFORCE_EPISODES - 1,
+                terminated=i == _PPO_ROLLOUT - 1,
                 truncated=False,
-                info={"depth": 0, "room": 1, "room_count": 1},
+                info={"depth": 0, "room": 1, "room_count": 1, "skill": "gap", "difficulty": 0},
             )
         )
     check("ppo.ready", cond=agent.ready_to_update())
     metrics = agent.update()
-    check("ppo.metrics", cond="policy_loss" in metrics and "batch_steps" in metrics)
+    check(
+        "ppo.metrics",
+        cond="policy_loss" in metrics
+        and "batch_steps" in metrics
+        and "explained_var" in metrics
+        and "clipfrac" in metrics,
+    )
+    critic = agent_class("ppo")(
+        env.observation_space,
+        env.action_space,
+        {
+            "hidden": 32,
+            "num_steps": _PPO_ROLLOUT,
+            "epochs": 1,
+            "minibatch_size": 4,
+            "skill_critic": True,
+        },
+        0,
+    )
+    for i in range(_PPO_ROLLOUT):
+        action = critic.act(obs, explore=False)
+        critic.observe(
+            Transition(
+                obs=obs,
+                action=action,
+                reward=0.05,
+                next_obs=obs,
+                terminated=i == _PPO_ROLLOUT - 1,
+                truncated=False,
+                info={"depth": 0, "skill": "lava", "difficulty": 2},
+            )
+        )
+    check("ppo.skill_critic.ready", cond=critic.ready_to_update())
+    skill_metrics = critic.update()
+    check("ppo.skill_critic.metrics", cond="explained_var" in skill_metrics)
     env.close()
 
 
@@ -561,8 +585,8 @@ def main() -> int:
     test_aim_echo_checks()
     test_flat_room_checks()
     test_course_env_loop()
+    test_trace_csv()
     test_agents()
-    test_reinforce_update()
     test_ppo_update()
     test_gym_space_contains()
     test_channel_lockstep()

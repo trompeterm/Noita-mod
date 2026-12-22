@@ -129,7 +129,7 @@ def train(
     out_dir = (
         new_run(RunKind.TRAIN, settings.agent, suffix) if output is None else under_output(output)
     )
-    out_dir.mkdir(parents=True, exist_ok=False)
+    out_dir.mkdir(parents=True, exist_ok=True)
     game_dir, workdir = resolve_headless_paths(
         os.environ.get("NOITA_GAME_DIR"),
         os.environ.get("NOITA_WORKDIR"),
@@ -175,6 +175,8 @@ def train(
     record = settings.to_record(
         agent_config=policy.config, resumed_from=str(resume) if resume else None
     )
+    record["git"] = os.environ.get("NOITA_GIT", "")
+    record["job"] = os.environ.get("NOITA_JOB", "")
     if settings.num_envs > 1:
         space = gym_env.get_attr("action_space")[0]
     else:

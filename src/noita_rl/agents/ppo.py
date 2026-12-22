@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -8,12 +9,11 @@ from torch import nn
 
 from noita_rl.agents.base import Agent, Transition
 from noita_rl.agents.params import PpoParams
-from noita_rl.agents.prior import prior_logits
 from noita_rl.agents.registry import register_agent
+from noita_rl.catalog.cave import SKILLS
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
-    FIRE_OFF,
-    GAMMA_COMBAT,
+    FIRE_ON,
     GAMMA_WORKSHOP,
     MOVE_IDLE,
     MOVE_LEFT,
@@ -34,8 +34,55 @@ from noita_rl.spaces import (
 
 WEIGHTS_FILE = "weights.pt"
 _ADV_EPS = 1e-8
+_VAR_EPS = 1e-8
+_RMS_EPS = 1e-8
+_OBS_CLIP = 10.0
 _AIM_BIN_INDEX = 2
 _AIM_RADIUS_INDEX = 3
+_SKILL_INDEX = {skill.value: index for index, skill in enumerate(SKILLS)}
+_MAX_DIFFICULTY = 3.0
+_TARGET_KL_MULT = 1.5
+
+
+class _Rms:
+    def __init__(self, size: int) -> None:
+        self.mean = np.zeros(size, dtype=np.float64)
+        self.var = np.ones(size, dtype=np.float64)
+        self.count = 1e-4
+
+    def update(self, batch: np.ndarray) -> None:
+        x = np.asarray(batch, dtype=np.float64)
+        if x.ndim == 1:
+            x = x[None, :]
+        bmean = x.mean(axis=0)
+        bvar = x.var(axis=0)
+        bcount = x.shape[0]
+        delta = bmean - self.mean
+        total = self.count + bcount
+        self.mean = self.mean + delta * bcount / total
+        m_a = self.var * self.count
+        m_b = bvar * bcount
+        m2 = m_a + m_b + delta**2 * self.count * bcount / total
+        self.var = m2 / total
+        self.count = total
+
+    def normalize(self, batch: np.ndarray) -> np.ndarray:
+        x = np.asarray(batch, dtype=np.float32)
+        scale = np.sqrt(self.var.astype(np.float32) + _RMS_EPS)
+        return np.clip((x - self.mean.astype(np.float32)) / scale, -_OBS_CLIP, _OBS_CLIP)
+
+
+@dataclass
+class _Batch:
+    obs: torch.Tensor
+    act: torch.Tensor
+    adv: torch.Tensor
+    ret: torch.Tensor
+    extra: torch.Tensor
+    ws: torch.Tensor
+    skills: torch.Tensor
+    old_log: torch.Tensor
+    old_val: torch.Tensor
 
 
 def mlp(sizes: list[int]) -> nn.Sequential:
@@ -98,7 +145,13 @@ class PpoAgent(Agent):
         hidden = self.config["hidden"]
         self.encoder = CombatEncoder(hidden)
         self.heads = nn.ModuleList([nn.Linear(hidden, size) for size in ACTION_HEAD_SIZES])
-        self.value_combat = mlp([n_obs + 2, hidden, hidden, 1])
+        self.skill_critic = bool(self.config["skill_critic"])
+        if self.skill_critic:
+            self.value_combat = mlp([n_obs + 2, hidden, hidden])
+            self.skill_heads = nn.ModuleList([nn.Linear(hidden, 1) for _ in SKILLS])
+        else:
+            self.value_combat = mlp([n_obs + 2, hidden, hidden, 1])
+            self.skill_heads = None
         self.value_workshop = mlp([n_obs + 2, hidden, hidden, 1])
         params = [
             *self.encoder.parameters(),
@@ -106,98 +159,117 @@ class PpoAgent(Agent):
             *self.value_combat.parameters(),
             *self.value_workshop.parameters(),
         ]
+        if self.skill_heads is not None:
+            params.extend(self.skill_heads.parameters())
+        self._learnable = params
         self.optimizer = torch.optim.Adam(params, lr=self.config["learning_rate"])
         self.generator = torch.Generator().manual_seed(seed)
-        self._episodes: dict[int, list[Transition]] = {}
-        self.finished: list[list[Transition]] = []
+        self._np_rng = np.random.RandomState(seed)
+        self._rollout: dict[int, list[Transition]] = {}
         self.head_mask = head_mask_for_obs(in_workshop=False)
+        self._rms = _Rms(n_obs)
 
-    def _head_logits(self, hidden: torch.Tensor, obs: np.ndarray) -> list[torch.Tensor]:
-        logits = [head(hidden) for head in self.heads]
-        if hidden.ndim == 1:
-            prior = prior_logits(obs)
-            return [
-                logit + self.torch.as_tensor(p, dtype=logit.dtype)
-                for logit, p in zip(logits, prior, strict=True)
-            ]
-        priors = [prior_logits(row) for row in np.asarray(obs)]
-        mixed = []
-        for index, logit in enumerate(logits):
-            stacked = self.torch.as_tensor(
-                np.stack([item[index] for item in priors]), dtype=logit.dtype
-            )
-            mixed.append(logit + stacked)
-        return mixed
+    def _head_logits(self, hidden: torch.Tensor) -> list[torch.Tensor]:
+        return [head(hidden) for head in self.heads]
+
+    def _normalize(self, obs: np.ndarray, *, update: bool) -> torch.Tensor:
+        if update:
+            self._rms.update(obs)
+        return self.torch.as_tensor(self._rms.normalize(obs), dtype=self.torch.float32)
 
     def _sample_heads(
-        self, logits: list[torch.Tensor], *, explore: bool
-    ) -> tuple[np.ndarray, torch.Tensor]:
+        self,
+        logits: list[torch.Tensor],
+        workshop: torch.Tensor,
+        *,
+        explore: bool,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         torch = self.torch
-        action = np.zeros(len(ACTION_HEAD_SIZES), dtype=np.int64)
-        log_prob = torch.zeros(())
-        mask = self.head_mask
-        active = (
-            mask.move,
-            mask.vertical,
-            mask.aim_angle,
-            mask.aim_radius,
-            mask.fire,
-            mask.alt,
-            mask.wand,
-            mask.shop,
-        )
-        for index, (logit, on) in enumerate(zip(logits, active, strict=True)):
-            if not on:
-                continue
+        batch = logits[0].shape[0]
+        actions = torch.zeros(batch, len(ACTION_HEAD_SIZES), dtype=torch.int64)
+        log_prob = torch.zeros(batch)
+        combat = torch.logical_not(workshop)
+        for index, logit in enumerate(logits):
             dist = torch.distributions.Categorical(logits=logit)
             if explore:
                 probs = torch.softmax(logit, dim=-1)
-                choice = int(torch.multinomial(probs, 1, generator=self.generator))
+                choice = torch.multinomial(probs, 1, generator=self.generator).squeeze(-1)
             else:
-                choice = int(torch.argmax(logit))
-            action[index] = choice
-            log_prob = log_prob + dist.log_prob(torch.tensor(choice))
-        return action, log_prob
+                choice = torch.argmax(logit, dim=-1)
+            actions[:, index] = choice
+            lp = dist.log_prob(choice)
+            active = combat if index < SHOP_HEAD_INDEX else workshop
+            log_prob = log_prob + torch.where(active, lp, torch.zeros_like(lp))
+        fire_on = torch.logical_and(combat, actions[:, 4] == FIRE_ON)
+        actions[:, _AIM_BIN_INDEX] = torch.where(
+            fire_on, actions[:, _AIM_BIN_INDEX], torch.zeros_like(actions[:, _AIM_BIN_INDEX])
+        )
+        actions[:, _AIM_RADIUS_INDEX] = torch.where(
+            fire_on, actions[:, _AIM_RADIUS_INDEX], torch.zeros_like(actions[:, _AIM_RADIUS_INDEX])
+        )
+        return actions, log_prob
 
     def act(self, obs: np.ndarray, *, explore: bool = True) -> np.ndarray:
-        self.head_mask = head_mask_for_obs(in_workshop=in_workshop_obs(obs))
+        squeezed = obs.ndim == 1
+        batch = obs[None, :] if squeezed else obs
+        workshop = torch.as_tensor([in_workshop_obs(row) for row in batch])
+        self.head_mask = head_mask_for_obs(in_workshop=bool(workshop[0].item()))
         with self.torch.no_grad():
-            hidden = self.encoder(self.torch.as_tensor(obs, dtype=self.torch.float32))
-            logits = self._head_logits(hidden, obs)
-        action, _ = self._sample_heads(logits, explore=explore)
-        if not self.head_mask.shop and action[4] == FIRE_OFF:
-            action[_AIM_BIN_INDEX] = 0
-            action[_AIM_RADIUS_INDEX] = 0
-        return action
+            hidden = self.encoder(self._normalize(batch, update=explore))
+            logits = self._head_logits(hidden)
+            actions, _ = self._sample_heads(logits, workshop, explore=explore)
+        out = actions.numpy()
+        return out[0] if squeezed else out
 
     def observe(self, transition: Transition) -> None:
-        episode = self._episodes.setdefault(transition.env_id, [])
-        episode.append(transition)
-        if transition.done:
-            self.finished.append(episode)
-            self._episodes[transition.env_id] = []
+        self._rollout.setdefault(transition.env_id, []).append(transition)
 
     def ready_to_update(self) -> bool:
-        return len(self.finished) >= self.config["episodes_per_update"]
+        if not self._rollout:
+            return False
+        need = int(self.config["num_steps"])
+        return all(len(steps) >= need for steps in self._rollout.values())
+
+    def _extra_tuple(self, info: dict[str, Any]) -> tuple[float, float]:
+        depth = float(info.get("depth", 0)) / 64.0
+        if self.skill_critic:
+            return (depth, float(info.get("difficulty", 0)) / _MAX_DIFFICULTY)
+        room = float(info.get("room", 1))
+        count = max(float(info.get("room_count", 1)), 1.0)
+        return (depth, room / count)
+
+    def _skill_ids(self, infos: list[dict[str, Any]]) -> torch.Tensor:
+        ids = []
+        for info in infos:
+            raw = info.get("skill", "")
+            name = raw if isinstance(raw, str) else getattr(raw, "value", str(raw))
+            ids.append(_SKILL_INDEX.get(name, 0))
+        return torch.as_tensor(ids, dtype=torch.int64)
 
     def _values(
-        self, obs: torch.Tensor, extra: torch.Tensor, workshops: torch.Tensor
+        self,
+        obs: torch.Tensor,
+        extra: torch.Tensor,
+        workshops: torch.Tensor,
+        skill_index: torch.Tensor,
     ) -> torch.Tensor:
         critic_in = torch.cat([obs, extra], dim=-1)
-        return torch.where(
-            workshops,
-            self.value_workshop(critic_in).squeeze(-1),
-            self.value_combat(critic_in).squeeze(-1),
-        )
+        if self.skill_heads is None:
+            combat = self.value_combat(critic_in).squeeze(-1)
+        else:
+            hidden = self.value_combat(critic_in)
+            stacked = torch.stack([head(hidden).squeeze(-1) for head in self.skill_heads], dim=-1)
+            combat = stacked.gather(-1, skill_index.view(-1, 1)).squeeze(-1)
+        workshop = self.value_workshop(critic_in).squeeze(-1)
+        return torch.where(workshops, workshop, combat)
 
     def _log_probs(
         self,
         hidden: torch.Tensor,
-        obs_np: np.ndarray,
         act: torch.Tensor,
         workshops: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        logits = self._head_logits(hidden, obs_np)
+        logits = self._head_logits(hidden)
         log_probs = torch.zeros(act.shape[0])
         entropies = torch.zeros(act.shape[0])
         fire_on = act[:, 4] == 1
@@ -215,10 +287,55 @@ class PpoAgent(Agent):
             entropies = entropies + torch.where(active, ent, torch.zeros_like(ent))
         return log_probs, entropies
 
-    def update(self) -> dict[str, float]:
+    def _gae(self, steps: list[Transition]) -> tuple[list[float], list[float]]:
         torch = self.torch
         lam = self.config["gae_lambda"]
-        observations, actions, advantages, returns, workshops, critic_extra = (
+        combat_gamma = float(self.config["gamma"])
+        raw = np.asarray([t.obs for t in steps])
+        obs = self._normalize(raw, update=False)
+        extra = torch.as_tensor([self._extra_tuple(t.info) for t in steps], dtype=torch.float32)
+        ws = torch.as_tensor([bool(t.info.get("in_workshop", False)) for t in steps])
+        skills = self._skill_ids([t.info for t in steps])
+        with torch.no_grad():
+            values = self._values(obs, extra, ws, skills)
+            last = steps[-1]
+            if last.terminated or last.truncated:
+                bootstrap = 0.0
+            else:
+                next_obs = self._normalize(last.next_obs[None, :], update=False)
+                next_extra = torch.as_tensor([self._extra_tuple(last.info)], dtype=torch.float32)
+                next_ws = torch.as_tensor([bool(last.info.get("in_workshop", False))])
+                next_skill = self._skill_ids([last.info])
+                bootstrap = float(self._values(next_obs, next_extra, next_ws, next_skill)[0])
+        advantages: list[float] = []
+        returns: list[float] = []
+        gae = 0.0
+        next_v = bootstrap
+        for t in reversed(range(len(steps))):
+            ended = steps[t].terminated or steps[t].truncated
+            mask = 0.0 if ended else 1.0
+            if ended:
+                next_v = 0.0
+            gamma = GAMMA_WORKSHOP if bool(ws[t]) else combat_gamma
+            delta = steps[t].reward + gamma * next_v - float(values[t])
+            gae = delta + gamma * lam * mask * gae
+            advantages.insert(0, gae)
+            returns.insert(0, gae + float(values[t]))
+            next_v = float(values[t])
+        return advantages, returns
+
+    def _take_windows(self) -> list[list[Transition]]:
+        need = int(self.config["num_steps"])
+        windows = []
+        for env_id in sorted(self._rollout):
+            steps = self._rollout[env_id]
+            windows.append(steps[:need])
+            self._rollout[env_id] = steps[need:]
+        return windows
+
+    def _flatten(self, windows: list[list[Transition]]) -> _Batch:
+        observations, actions, advantages, returns, workshops, extras, infos = (
+            [],
             [],
             [],
             [],
@@ -226,68 +343,74 @@ class PpoAgent(Agent):
             [],
             [],
         )
-        for episode in self.finished:
-            obs_e = torch.as_tensor(np.asarray([t.obs for t in episode]), dtype=torch.float32)
-            extra_e = torch.as_tensor(
-                [
-                    (
-                        float(t.info.get("depth", 0)) / 64.0,
-                        float(t.info.get("room", 1)) / max(float(t.info.get("room_count", 1)), 1.0),
-                    )
-                    for t in episode
-                ],
-                dtype=torch.float32,
-            )
-            ws_e = torch.as_tensor([bool(t.info.get("in_workshop", False)) for t in episode])
-            with torch.no_grad():
-                values = self._values(obs_e, extra_e, ws_e)
-            gae = 0.0
-            next_v = 0.0
-            episode_adv: list[float] = []
-            episode_ret: list[float] = []
-            for t in reversed(range(len(episode))):
-                gamma = GAMMA_WORKSHOP if bool(ws_e[t]) else GAMMA_COMBAT
-                delta = episode[t].reward + gamma * next_v - float(values[t])
-                gae = delta + gamma * lam * gae
-                episode_adv.insert(0, gae)
-                episode_ret.insert(0, gae + float(values[t]))
-                next_v = float(values[t])
-            for t, step in enumerate(episode):
+        for window in windows:
+            adv, ret = self._gae(window)
+            for t, step in enumerate(window):
                 observations.append(step.obs)
                 actions.append(step.action)
-                advantages.append(episode_adv[t])
-                returns.append(episode_ret[t])
+                advantages.append(adv[t])
+                returns.append(ret[t])
                 workshops.append(bool(step.info.get("in_workshop", False)))
-                critic_extra.append(
-                    (
-                        float(step.info.get("depth", 0)) / 64.0,
-                        float(step.info.get("room", 1))
-                        / max(float(step.info.get("room_count", 1)), 1.0),
-                    )
-                )
-        self.finished = []
-
-        obs = torch.as_tensor(np.asarray(observations), dtype=torch.float32)
-        obs_np = np.asarray(observations)
+                extras.append(self._extra_tuple(step.info))
+                infos.append(step.info)
+        adv_t = torch.as_tensor(advantages, dtype=torch.float32)
+        if len(adv_t) > 1:
+            adv_t = (adv_t - adv_t.mean()) / (adv_t.std() + _ADV_EPS)
+        raw = np.asarray(observations)
+        obs = self._normalize(raw, update=False)
         act = torch.as_tensor(np.asarray(actions), dtype=torch.int64)
-        adv = torch.as_tensor(advantages, dtype=torch.float32)
-        ret = torch.as_tensor(returns, dtype=torch.float32)
-        extra = torch.as_tensor(critic_extra, dtype=torch.float32)
         ws = torch.as_tensor(workshops)
-        if len(adv) > 1:
-            adv = (adv - adv.mean()) / (adv.std() + _ADV_EPS)
+        extra_t = torch.as_tensor(extras, dtype=torch.float32)
+        skills = self._skill_ids(infos)
         with torch.no_grad():
-            old_log, _ = self._log_probs(self.encoder(obs), obs_np, act, ws)
+            old_log, _ = self._log_probs(self.encoder(obs), act, ws)
+            old_val = self._values(obs, extra_t, ws, skills)
+        return _Batch(
+            obs=obs,
+            act=act,
+            adv=adv_t,
+            ret=torch.as_tensor(returns, dtype=torch.float32),
+            extra=extra_t,
+            ws=ws,
+            skills=skills,
+            old_log=old_log,
+            old_val=old_val,
+        )
 
+    def _set_lr(self) -> float:
+        base = float(self.config["learning_rate"])
+        if self.horizon <= 0:
+            lr = base
+        else:
+            frac = max(0.0, 1.0 - self.steps_done / self.horizon)
+            lr = base * frac
+        for group in self.optimizer.param_groups:
+            group["lr"] = lr
+        return lr
+
+    def _epoch(
+        self, batch: _Batch
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, list[float], list[float], bool]:
+        clip = float(self.config["clip"])
+        minibatch = min(int(self.config["minibatch_size"]), len(batch.ret))
         last_policy = last_value = last_entropy = torch.zeros(())
-        for _ in range(int(self.config["epochs"])):
-            hidden = self.encoder(obs)
-            log_probs, entropies = self._log_probs(hidden, obs_np, act, ws)
-            values = self._values(obs, extra, ws)
-            ratio = torch.exp(log_probs - old_log)
-            clipped = torch.clamp(ratio, 1.0 - self.config["clip"], 1.0 + self.config["clip"])
-            policy_loss = -torch.min(ratio * adv, clipped * adv).mean()
-            value_loss = ((ret - values) ** 2).mean()
+        clipfracs: list[float] = []
+        approx_kls: list[float] = []
+        order = np.arange(len(batch.ret))
+        self._np_rng.shuffle(order)
+        for start in range(0, len(batch.ret), minibatch):
+            mb = order[start : start + minibatch]
+            hidden = self.encoder(batch.obs[mb])
+            log_probs, entropies = self._log_probs(hidden, batch.act[mb], batch.ws[mb])
+            values = self._values(batch.obs[mb], batch.extra[mb], batch.ws[mb], batch.skills[mb])
+            logratio = log_probs - batch.old_log[mb]
+            ratio = torch.exp(logratio)
+            clipped = torch.clamp(ratio, 1.0 - clip, 1.0 + clip)
+            policy_loss = -torch.min(ratio * batch.adv[mb], clipped * batch.adv[mb]).mean()
+            v_clip = batch.old_val[mb] + (values - batch.old_val[mb]).clamp(-clip, clip)
+            unclipped = (values - batch.ret[mb]) ** 2
+            clipped_v = (v_clip - batch.ret[mb]) ** 2
+            value_loss = 0.5 * torch.max(unclipped, clipped_v).mean()
             loss = (
                 policy_loss
                 + self.config["value_coef"] * value_loss
@@ -295,31 +418,64 @@ class PpoAgent(Agent):
             )
             self.optimizer.zero_grad()
             loss.backward()
+            nn.utils.clip_grad_norm_(self._learnable, float(self.config["max_grad_norm"]))
             self.optimizer.step()
             last_policy, last_value, last_entropy = policy_loss, value_loss, entropies.mean()
+            clipfracs.append(float(((ratio - 1.0).abs() > clip).float().mean().item()))
+            approx_kl = float(((ratio - 1.0) - logratio).mean().item())
+            approx_kls.append(approx_kl)
+            if approx_kl > _TARGET_KL_MULT * float(self.config["target_kl"]):
+                return last_policy, last_value, last_entropy, clipfracs, approx_kls, True
+        return last_policy, last_value, last_entropy, clipfracs, approx_kls, False
 
-        move = act[:, 0].float()
+    def update(self) -> dict[str, float]:
+        lr = self._set_lr()
+        batch = self._flatten(self._take_windows())
+        last_policy = last_value = last_entropy = self.torch.zeros(())
+        clipfracs: list[float] = []
+        approx_kls: list[float] = []
+        stopped = 0.0
+        for _ in range(int(self.config["epochs"])):
+            last_policy, last_value, last_entropy, epoch_clip, epoch_kl, halt = self._epoch(batch)
+            clipfracs.extend(epoch_clip)
+            approx_kls.extend(epoch_kl)
+            if halt:
+                stopped = 1.0
+                break
+        with self.torch.no_grad():
+            pred = self._values(batch.obs, batch.extra, batch.ws, batch.skills)
+            var_y = float(batch.ret.var().item())
+            explained = 1.0 - float((batch.ret - pred).var().item()) / (var_y + _VAR_EPS)
+        move = batch.act[:, 0].float()
         return {
             "policy_loss": float(last_policy.item()),
             "value_loss": float(last_value.item()),
             "entropy": float(last_entropy.item()),
-            "batch_steps": float(len(ret)),
+            "approx_kl": float(sum(approx_kls) / max(len(approx_kls), 1)),
+            "clipfrac": float(sum(clipfracs) / max(len(clipfracs), 1)),
+            "explained_var": explained,
+            "batch_steps": float(len(batch.ret)),
+            "lr": lr,
+            "kl_stop": stopped,
             "action/move_idle": float((move == MOVE_IDLE).float().mean()),
             "action/move_left": float((move == MOVE_LEFT).float().mean()),
             "action/move_right": float((move == MOVE_RIGHT).float().mean()),
         }
 
     def save_weights(self, directory: Path) -> None:
-        self.torch.save(
-            {
-                "encoder": self.encoder.state_dict(),
-                "heads": self.heads.state_dict(),
-                "value_combat": self.value_combat.state_dict(),
-                "value_workshop": self.value_workshop.state_dict(),
-                "optimizer": self.optimizer.state_dict(),
-            },
-            Path(directory) / WEIGHTS_FILE,
-        )
+        state: dict[str, Any] = {
+            "encoder": self.encoder.state_dict(),
+            "heads": self.heads.state_dict(),
+            "value_combat": self.value_combat.state_dict(),
+            "value_workshop": self.value_workshop.state_dict(),
+            "optimizer": self.optimizer.state_dict(),
+        }
+        if self.skill_heads is not None:
+            state["skill_heads"] = self.skill_heads.state_dict()
+        state["rms_mean"] = self.torch.as_tensor(self._rms.mean)
+        state["rms_var"] = self.torch.as_tensor(self._rms.var)
+        state["rms_count"] = self.torch.tensor(self._rms.count)
+        self.torch.save(state, Path(directory) / WEIGHTS_FILE)
 
     def load_weights(self, directory: Path) -> None:
         state = self.torch.load(Path(directory) / WEIGHTS_FILE, weights_only=True)
@@ -327,4 +483,10 @@ class PpoAgent(Agent):
         self.heads.load_state_dict(state["heads"])
         self.value_combat.load_state_dict(state["value_combat"])
         self.value_workshop.load_state_dict(state["value_workshop"])
+        if self.skill_heads is not None:
+            self.skill_heads.load_state_dict(state["skill_heads"])
         self.optimizer.load_state_dict(state["optimizer"])
+        if "rms_mean" in state:
+            self._rms.mean = state["rms_mean"].detach().cpu().numpy().astype(np.float64)
+            self._rms.var = state["rms_var"].detach().cpu().numpy().astype(np.float64)
+            self._rms.count = float(state["rms_count"].item())

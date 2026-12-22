@@ -22,7 +22,7 @@ Dump names: `flat`, `step`, `lava`, `water`, `enemies`, plus skill names.
 Default: `--course skills`. A JSON course is `{"rooms": ["NRE3:…", …]}`.
 
 ```bash
-uv run noita-rl train --config configs/reinforce_headless.toml
+uv run noita-rl train --config configs/ppo_mines.toml
 COURSE=lava EXTRA='--probes' sbatch rosie dump
 uv run noita-rl compare /data/ai_club/noita-rl/runs/<user>/<run>
 ```

@@ -1,6 +1,6 @@
 # Docs
 
-Train a shared policy on many Noita rooms. The game waits for every action. Rewards and episode laws stay in the Lua [agents.md](../agents.md) names. Papers we would act on live in [index/](index/README.md). CLI flags are `noita-rl --help`.
+Train a shared policy on many Noita rooms. The game waits for every action. Rewards and episode laws stay in the Lua [agents.md](../agents.md) names. Techniques (what exists, where shown, Sutton) live in [index/](index/README.md). CLI flags are `noita-rl --help`.
 
 ## Diátaxis
 
@@ -8,7 +8,8 @@ Train a shared policy on many Noita rooms. The game waits for every action. Rewa
 | --- | --- |
 | Tutorial | [rosie.md](rosie.md) Setup (first job on the cluster) |
 | How-to | [rosie.md](rosie.md) Run, [rooms.md](rooms.md), [editor.md](editor.md) |
-| Explanation | [index/](index/README.md), [agents.md](../agents.md) |
+| Explanation | [index/](index/README.md) (Sutton + methods + reward + …), [agents.md](../agents.md) |
+| Runs | [experiments.md](experiments.md) (hypothesis, one variable, `episodes.csv` claim) |
 | Reference | the code |
 
 ## C4
@@ -23,4 +24,4 @@ trainer  -->  noita-rl (Python)  --files-->  N × Noita.exe+mod
 
 Containers: Python trainer, Lua mod, file channel, Rosie (Slurm + `noita-headless.sif`). Components are the seams in [AGENTS.md](../AGENTS.md). Code is not documented here.
 
-Default train: `course = skills` (PCG caves: gap, lava, water, enemies, gold). One seed is a debug run. Read `episodes.csv` columns `reason`, `return`, `length`, and `skill`.
+Default train: `world = mines`. Skills caves (gap, lava, water, enemies, gold) stay for dump and verify. One seed is a debug run. Read `episodes.csv` columns `reason`, `return`, `length`.

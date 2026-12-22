@@ -1,6 +1,6 @@
 # Noita RL
 
-A shared REINFORCE policy plays generated and authored [Noita](https://noitagame.com/) rooms. The game **waits** for every action. Scoring stays in Lua; Python diffs `episode_return`.
+A shared PPO policy plays vanilla mines and authored [Noita](https://noitagame.com/) rooms. The game **waits** for every action. Scoring stays in Lua; Python diffs `episode_return`.
 
 Docs map: [docs/README.md](docs/README.md). Cluster: [docs/rosie.md](docs/rosie.md). Game laws: [agents.md](agents.md).
 
@@ -24,4 +24,4 @@ uv run noita-rl record output/runs/<run>/latest --video --workdir …
 
 Saved weights: `latest/` and `checkpoints/step_*` under each run (`config.json` `kind`). Slurm logs: `output/jobs/<jobid>.out`. Cluster evaluate and MP4 rollouts: [docs/rosie.md](docs/rosie.md) § Checkpoints, evaluate, video.
 
-Config: [configs/reinforce_headless.toml](configs/reinforce_headless.toml) (`course = skills`). ~1.5–2 cores and 2 GB per game.
+Config: [configs/ppo_mines.toml](configs/ppo_mines.toml) (`world = mines`). ~1.5–2 cores and 2 GB per game.

@@ -1,7 +1,6 @@
 import struct
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
-from typing import Self
 
 import numpy as np
 
@@ -349,37 +348,6 @@ RAY_START = GOLD_START + 3 * GOLD_SLOTS
 LIQUID_START = RAY_START + RAYS
 RAY_MAT_START = LIQUID_START + RAYS
 SENSOR_VECTOR_SIZE = RAY_MAT_START + RAYS
-_WORKSHOP_ON = 0.5
-
-
-@dataclass(frozen=True, slots=True)
-class SensorView:
-    hp: float
-    on_ground: bool
-    mana: float
-    in_workshop: bool
-    depth: float
-    enemies: np.ndarray
-    golds: np.ndarray
-    rays: np.ndarray
-    liquid: np.ndarray
-    ray_materials: np.ndarray
-
-    @classmethod
-    def from_obs(cls, obs: np.ndarray) -> Self:
-        row = np.asarray(obs, dtype=np.float32)
-        return cls(
-            hp=float(row[2]),
-            on_ground=float(row[3]) > _WORKSHOP_ON,
-            mana=float(row[4]),
-            in_workshop=float(row[IN_WORKSHOP_INDEX]) > _WORKSHOP_ON,
-            depth=float(row[DEPTH_INDEX]),
-            enemies=row[ENEMY_START:GOLD_START].reshape(ENEMY_SLOTS, 4),
-            golds=row[GOLD_START:RAY_START].reshape(GOLD_SLOTS, 3),
-            rays=row[RAY_START:LIQUID_START],
-            liquid=row[LIQUID_START:RAY_MAT_START],
-            ray_materials=row[RAY_MAT_START : RAY_MAT_START + RAYS],
-        )
 
 
 def sensor_vector(packet: AgentPacket) -> np.ndarray:

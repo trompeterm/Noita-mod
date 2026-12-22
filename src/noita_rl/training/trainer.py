@@ -30,6 +30,7 @@ class Trainer:
         self.num_envs = int(getattr(env, "num_envs", 1) or 1)
         self.step = agent.steps_done
         self._next_checkpoint = self.step + checkpoint_every
+        agent.horizon = self.step + steps
 
     def record_episode(
         self, info: dict, episode_return: float, length: int, step: int | None = None
@@ -76,20 +77,27 @@ class Trainer:
         end = self.step + self.steps
         while self.step < end:
             action = agent.act(obs, explore=True)
-            next_obs, reward, terminated, truncated, info = env.step(action)
+            next_obs, reward, terminated, truncated, next_info = env.step(action)
             self.step += 1
             episode_return += reward
             length += 1
             agent.observe(
                 Transition(
-                    obs, action, float(reward), next_obs, bool(terminated), bool(truncated), info
+                    obs,
+                    action,
+                    float(reward),
+                    next_obs,
+                    bool(terminated),
+                    bool(truncated),
+                    info,
                 )
             )
+            self.logger.trace(self.step, 0, next_info, action=action)
             done = terminated or truncated
             if done:
-                self.record_episode(info, episode_return, length)
+                self.record_episode(next_info, episode_return, length)
                 episode_return, length = 0.0, 0
-            obs = next_obs
+            obs, info = next_obs, next_info
             if agent.ready_to_update():
                 metrics = agent.update()
                 if metrics:
@@ -102,15 +110,19 @@ class Trainer:
     def _loop_vector(self) -> None:
         agent, env = self.agent, self.env
         n = self.num_envs
-        obs, _ = env.reset()
+        obs, reset_infos = env.reset()
+        cur_info = [_info_at(reset_infos, i) for i in range(n)]
         episode_returns = np.zeros(n, dtype=np.float64)
         episode_lengths = np.zeros(n, dtype=np.int64)
         end = self.step + self.steps
         while self.step < end:
-            actions = np.stack([agent.act(obs[i], explore=True) for i in range(n)])
+            acted = agent.act(obs, explore=True)
+            actions = np.asarray(acted)
+            if actions.ndim == 1:
+                actions = np.stack([agent.act(obs[i], explore=True) for i in range(n)])
             next_obs, rewards, terminated, truncated, infos = env.step(actions)
             for i in range(n):
-                info = _info_at(infos, i)
+                done_info = _info_at(infos, i)
                 agent.observe(
                     Transition(
                         obs[i],
@@ -119,16 +131,24 @@ class Trainer:
                         next_obs[i],
                         bool(terminated[i]),
                         bool(truncated[i]),
-                        info,
+                        cur_info[i],
                         env_id=i,
                     )
                 )
                 episode_returns[i] += rewards[i]
                 episode_lengths[i] += 1
+                self.logger.trace(self.step, i, done_info, action=actions[i])
                 if terminated[i] or truncated[i]:
-                    self.record_episode(info, float(episode_returns[i]), int(episode_lengths[i]))
+                    self.record_episode(
+                        done_info, float(episode_returns[i]), int(episode_lengths[i])
+                    )
                     episode_returns[i] = 0.0
                     episode_lengths[i] = 0
+                cur_info[i] = {
+                    key: values[i]
+                    for key, values in infos.items()
+                    if key != "final_info" and isinstance(values, (list, np.ndarray))
+                }
             self.step += n
             obs = next_obs
             if agent.ready_to_update():
