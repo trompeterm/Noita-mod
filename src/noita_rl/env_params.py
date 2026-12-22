@@ -11,6 +11,7 @@ class HeadlessEnvParams:
     room: int = 1
     overlay: bool = False
     gpu: str = ""
+    fast: bool = False
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:

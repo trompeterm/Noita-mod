@@ -146,7 +146,7 @@ class CourseEnv(gym.Env):
             return self._cut_short(previous, "crash")
         if packet.episode != previous.episode:
             return self._cut_short(previous, "desync")
-        if packet.frame - previous.frame != self.action_repeat and not packet.terminal:
+        if packet.frame - previous.frame != command.repeat and not packet.terminal:
             return self._cut_short(previous, "frame_delta")
         result = step_from_packets(previous, packet, self._progress)
         self._packet = packet

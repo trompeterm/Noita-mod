@@ -36,10 +36,10 @@ A claim names the technique, the situation it was measured in, and the column of
 | Seam | Fact |
 | --- | --- |
 | Packet | `AgentPacket` v5, `src/noita_rl/spaces.py` / `game/mod/files/agent/agent.lua` |
-| Obs | `sensor_vector`: body, wand/spells, entity slots, ray distances + materials, depth |
+| Obs | `sensor_vector`: body, wand/spells, entity slots, ray distances + materials, depth, mines 5×5 live occupancy |
 | Actions | `MultiDiscrete` combat heads + workshop atoms, `action_repeat = 4` |
-| Timing | File lockstep: `FileChannel` ↔ `NoitaAgent.exchange`. The game waits. |
-| Learner | `PpoAgent`: clipped PPO, GAE(λ), parallel `AsyncVectorEnv`, combat encoder, optional skill-conditioned critic |
+| Timing | File lockstep: `FileChannel` ↔ `NoitaAgent.exchange`. `GamePool` runs games that do not wait for each other. Fast mode skips draw / real-time waits. |
+| Learner | `PpoAgent`: clipped PPO, GAE(λ), combat encoder, optional skill-conditioned critic |
 | Rewards | Scalar from Lua `NoitaRules.agent_reward`. Python does not re-score. |
 | Rooms | Default train `world = mines`. Skills caves (`gap` `lava` `water` `enemies` `gold`) for dump/verify. Editor still 32×20 |
 

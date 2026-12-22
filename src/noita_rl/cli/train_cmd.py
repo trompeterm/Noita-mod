@@ -1,13 +1,14 @@
 import os
 import signal
+from functools import partial
 from pathlib import Path
 from typing import Never
 
 from noita_rl.agents import agent_class, load_agent
 from noita_rl.cli.paths import RunKind, new_run, under_output
-from noita_rl.game.session import open_headless, open_headless_vec, resolve_headless_paths
-from noita_rl.journal.logger import RunLogger
+from noita_rl.game.session import open_headless, resolve_headless_paths
 from noita_rl.settings import Settings
+from noita_rl.training.games import GamePool
 from noita_rl.training.trainer import Trainer
 
 
@@ -39,7 +40,7 @@ def _enforce_positive(
         _positive("hidden", hidden)
 
 
-def build_settings(
+def build_settings(  # noqa: C901
     *,
     config: Path | None = None,
     agent: str | None = None,
@@ -50,6 +51,7 @@ def build_settings(
     course: str | None = None,
     action_repeat: int | None = None,
     render_threads: int | None = None,
+    fast: bool | None = None,
     learning_rate: float | None = None,
     gamma: float | None = None,
     hidden: int | None = None,
@@ -72,6 +74,8 @@ def build_settings(
         settings.headless.action_repeat = action_repeat
     if render_threads is not None:
         settings.headless.render_threads = render_threads
+    if fast is not None:
+        settings.headless.fast = fast
     settings.apply_agent_overrides(
         learning_rate=learning_rate,
         gamma=gamma,
@@ -103,6 +107,7 @@ def train(
     course: str | None = None,
     action_repeat: int | None = None,
     render_threads: int | None = None,
+    fast: bool | None = None,
     learning_rate: float | None = None,
     gamma: float | None = None,
     hidden: int | None = None,
@@ -120,6 +125,7 @@ def train(
         course=course,
         action_repeat=action_repeat,
         render_threads=render_threads,
+        fast=fast,
         learning_rate=learning_rate,
         gamma=gamma,
         hidden=hidden,
@@ -134,15 +140,15 @@ def train(
         os.environ.get("NOITA_GAME_DIR"),
         os.environ.get("NOITA_WORKDIR"),
     )
-    if settings.num_envs > 1:
-        gym_env = open_headless_vec(game_dir, workdir, settings.headless, settings.num_envs)
-    else:
-        gym_env = open_headless(game_dir, workdir, settings.headless)
-    obs_space = getattr(gym_env, "single_observation_space", gym_env.observation_space)
-    act_space = getattr(gym_env, "single_action_space", gym_env.action_space)
+    games = GamePool(
+        [
+            partial(open_headless, game_dir, workdir, settings.headless, index=index)
+            for index in range(settings.num_envs)
+        ]
+    )
     try:
         if resume:
-            policy = load_agent(resume, obs_space, act_space)
+            policy = load_agent(resume, games.observation_space, games.action_space)
             if policy.name != settings.agent:
                 print(
                     f"Resuming a {policy.name} agent (the checkpoint decides the algorithm).",
@@ -150,13 +156,13 @@ def train(
                 )
         else:
             policy = agent_class(settings.agent)(
-                obs_space,
-                act_space,
+                games.observation_space,
+                games.action_space,
                 settings.agent_params(),
                 settings.seed,
             )
     except BaseException:
-        gym_env.close()
+        games.close()
         raise
 
     def stop(_signum: int, _frame: object) -> Never:
@@ -167,21 +173,19 @@ def train(
     run_tags = {"run_name": settings.name} if settings.name else None
     trainer = Trainer(
         policy,
-        gym_env,
-        RunLogger(out_dir, quiet=quiet, tags=run_tags),
+        games,
+        out_dir,
         steps=settings.steps,
         checkpoint_every=settings.checkpoint_every,
+        quiet=quiet,
+        run_tags=run_tags,
     )
     record = settings.to_record(
         agent_config=policy.config, resumed_from=str(resume) if resume else None
     )
+    record["actions"] = games.action_space.nvec.tolist()
     record["git"] = os.environ.get("NOITA_GIT", "")
     record["job"] = os.environ.get("NOITA_JOB", "")
-    if settings.num_envs > 1:
-        space = gym_env.get_attr("action_space")[0]
-    else:
-        space = gym_env.unwrapped.action_space
-    record["actions"] = space.nvec.tolist()
     trainer.logger.write_config(record)
     envs = f"{settings.num_envs} parallel headless games" if settings.num_envs > 1 else "headless"
     print(

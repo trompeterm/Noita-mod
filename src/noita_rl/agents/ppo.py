@@ -19,7 +19,6 @@ from noita_rl.combat import (
     MOVE_LEFT,
     MOVE_RIGHT,
     SHOP_HEAD_INDEX,
-    head_mask_for_obs,
     in_workshop_obs,
 )
 from noita_rl.spaces import (
@@ -174,7 +173,6 @@ class PpoAgent(Agent):
         self._np_rng = np.random.RandomState(seed)
         self._rollout: dict[int, list[Transition]] = {}
         self._visits: dict[int, int] = {}
-        self.head_mask = head_mask_for_obs(in_workshop=False)
         self._rms = _Rms(n_obs)
 
     def _head_logits(self, hidden: torch.Tensor) -> list[torch.Tensor]:
@@ -204,9 +202,9 @@ class PpoAgent(Agent):
                 choice = torch.multinomial(probs, 1, generator=self.generator).squeeze(-1)
             else:
                 choice = torch.argmax(logit, dim=-1)
-            actions[:, index] = choice
-            lp = dist.log_prob(choice)
             active = combat if index < SHOP_HEAD_INDEX else workshop
+            actions[:, index] = torch.where(active, choice, torch.zeros_like(choice))
+            lp = dist.log_prob(choice)
             log_prob = log_prob + torch.where(active, lp, torch.zeros_like(lp))
         fire_on = torch.logical_and(combat, actions[:, 4] == FIRE_ON)
         actions[:, _AIM_BIN_INDEX] = torch.where(
@@ -221,13 +219,15 @@ class PpoAgent(Agent):
         squeezed = obs.ndim == 1
         batch = obs[None, :] if squeezed else obs
         workshop = torch.as_tensor([in_workshop_obs(row) for row in batch])
-        self.head_mask = head_mask_for_obs(in_workshop=bool(workshop[0].item()))
         with self.torch.no_grad():
             hidden = self.encoder(self._normalize(batch, update=explore))
             logits = self._head_logits(hidden)
             actions, _ = self._sample_heads(logits, workshop, explore=explore)
         out = actions.numpy()
         return out[0] if squeezed else out
+
+    def act_batch(self, observations: np.ndarray) -> np.ndarray:
+        return np.asarray(self.act(observations, explore=True))
 
     def observe(self, transition: Transition) -> None:
         coef = float(self.config["count_coef"])

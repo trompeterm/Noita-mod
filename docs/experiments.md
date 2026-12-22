@@ -14,7 +14,7 @@ This is the log. Fork new jobs from **this** SHA, not from e3 / e10 / e12.
 | Forest | same potential (y < 0 is below the door); `per_step` 0 |
 | Geometry | mines 5×5 live `RaytraceSurfaces` occupancy |
 | Clock | `mines_max_steps` 40 min, PEB on timeout |
-| Train | `NUM_ENVS=16` `STEPS=1e6` `configs/ppo_mines.toml` |
+| Train | `NUM_ENVS=16` `STEPS=1e6` `configs/ppo_mines.toml` `fast = true` `GamePool` |
 | Learner | PPO clip + GAE, `gamma` 0.995, `entropy_coef` 0.01, `action_repeat` 4 |
 
 Folded from **e11** `e0f477e` (The Work; max y **984**, 0 × id 4) and **e14** `66ac687` (40 min clock). e14 finished: 13 timeouts at 2400 s, max y **722**, 0 × id 4 — the clock worked; they did not pass e11’s 984 or the mountain.

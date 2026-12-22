@@ -8,6 +8,8 @@ if TYPE_CHECKING:
     from noita_rl.game.headless_instance import NoitaInstance
     from noita_rl.spaces import AgentPacket
 
+ROOM_START_FRAMES = 40
+
 
 class HeadlessGame:
     def __init__(
@@ -112,7 +114,7 @@ class HeadlessGame:
                         "provisioned room(s)"
                     )
                     raise ValueError(msg)
-                for _ in range(20):
+                for _ in range(ROOM_START_FRAMES):
                     ready = packet.episode != before.episode and not packet.terminal
                     if assignment is None:
                         ready = ready and packet.room_index == room

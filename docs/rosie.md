@@ -58,6 +58,37 @@ EXTRA='--resume /data/ai_club/noita-rl/runs/<user>/<run>/latest' sbatch rosie
 uv run noita-rl compare /data/ai_club/noita-rl/runs/<user>/<run>
 ```
 
+## Fast mode
+
+`--fast` (or `fast = true` under `[headless]`) runs Noita's own physics without drawing or waiting for real time. It needs no GPU:
+
+```bash
+GPU=0 NUM_ENVS=35 EXTRA='--fast' sbatch --gres=none --cpus-per-task=72 --mem=120G rosie
+```
+
+It patches each game's private copy of `noita.exe` (`src/noita_rl/game/exe_patch.py`); the install is never written, and another version of Noita is refused. A game that stops answering is restarted after 10 s instead of 60. Video turns fast mode off.
+
+Games don't wait for each other (`training/games.py`): the trainer picks actions for whichever games are ready, in one batch. Measured with REINFORCE on one node:
+
+| | Games | `skills` | `flat` |
+| --- | --- | --- | --- |
+| Fast mode | 35 | 2,280 steps/s | 2,130 steps/s |
+| Four T4 GPUs | 30 | 420 steps/s | |
+
+Without a trainer, 35 fast games reach 3,800 steps/s on `skills`. The trainer's single process is the limit now: about a third of its time goes to choosing actions and a third to receiving steps.
+
+| Patch | Address | What changes |
+| --- | --- | --- |
+| `nowait` | `0xddb9cd` | No wait for the rest of 1/60 s. The physics step stays 1/60 s |
+| `noswap`, `nodraw` | `0xdd9450`, `0xddbe2a` | No drawing. The lists of things to draw are still emptied (`0xf06e20`): left alone they grow 11 KB per frame |
+| `inline` | `0x84c255`, `0x84c1e0` | The thread pool's tasks run at once on the main thread. Do not drop the second one: nobody waits for those tasks, and at this speed the game then crashes, probably because they overwrite the next frame's work |
+| `notiles` | `0x723650` | Visible cells are not coloured. Two kinds of particles that used that picture look in the world instead |
+| `light` | `0x6f1f0c` | Light and fog are updated on the main thread. They must be: the player code reads them |
+| `fastgrid`, `sqrt` | `0x864060`, `0x44a410` | Same results with faster instructions |
+| `nosound`, `noprofiler`, `noevents` | `0x47a852`, `0x45cd50`, `0xddbfb5` | No sound, no internal profiler, no window events |
+
+After changing a patch, run `EXTRA='--fast' sbatch rosie dump-all` and a training run of an hour or more: crashes can be absent in short runs.
+
 ## Checkpoints, evaluate, video
 
 Each run under `output/runs/<timestamp>-<kind>-<labels>/` (or the team copy in `/data/ai_club/noita-rl/runs/<user>/<timestamp>-<NAME>-<jobid>/`) keeps `config.json` with `kind` (`train`, `play`, `dump-obs`, `dump-all`, `verify`, `evaluate`, `record`). Training adds `episodes.csv`, `latest/` (weights on every exit), and `checkpoints/step_<N>/` every `checkpoint_every` steps from config. Cluster jobs also write `job.out` (symlink to `output/jobs/<jobid>.out`). Resume loads weights into a **new** run directory; pass `.../latest` or a `checkpoints/step_*` folder.

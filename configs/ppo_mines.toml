@@ -11,6 +11,7 @@ world = "mines"
 action_repeat = 4
 render_threads = 2
 gpu = "auto"
+fast = true
 
 [ppo]
 learning_rate = 3e-4

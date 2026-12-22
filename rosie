@@ -339,7 +339,7 @@ dump)
 dump-all)
   rosie_default_gpu
   NAME=${NAME:-dump-all}
-  _rosie_job dump-obs-all --room "${ROOM:-1}"
+  _rosie_job dump-obs-all --room "${ROOM:-1}" ${EXTRA:-}
   ;;
 
 verify)

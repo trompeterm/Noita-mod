@@ -160,6 +160,7 @@ def dump_obs(
     world: str = "skills",
     probes: bool = False,
     video: bool = False,
+    fast: bool = False,
 ) -> int:
     if self_check:
         errors = packet_self_check()
@@ -187,13 +188,15 @@ def dump_obs(
         msg = "dump-obs needs --output or --out"
         raise ValueError(msg)
     video_path = json_path.with_name("dump.mp4") if video else None
-    params = HeadlessEnvParams(course=course, room=room, world=world, action_repeat=4, gpu="auto")
     result = run_headless_dump(
         Path(game),
         Path(work),
-        params,
+        course=course,
+        room=room,
+        world=world,
         probes=probes,
         video=video_path,
+        fast=fast,
     )
     failed = result.checks_failed()
     metrics = dump_metrics(result)
@@ -212,6 +215,7 @@ def dump_obs_all(
     workdir: str | None = None,
     output: Path | None = None,
     room: int = 1,
+    fast: bool = False,
 ) -> int:
     root = under_output(output) if output is not None else new_run(RunKind.DUMP_ALL)
     root.mkdir(parents=True, exist_ok=True)
@@ -238,7 +242,8 @@ def dump_obs_all(
             output=root / course,
             course=course,
             room=room,
-            video=True,
+            video=not fast,
+            fast=fast,
         ):
             status = 1
     print(f"\nArtifacts under {root.resolve()}", flush=True)

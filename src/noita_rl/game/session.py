@@ -1,10 +1,6 @@
 import os
-from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
-
-from gymnasium.vector import AsyncVectorEnv
 
 from noita_rl.catalog.curriculum import curriculum_named
 from noita_rl.catalog.load import load_course
@@ -14,8 +10,6 @@ from noita_rl.game.headless_instance import NoitaInstance
 from noita_rl.game.resolve import resolve_game_dir
 
 if TYPE_CHECKING:
-    import gymnasium as gym
-
     from noita_rl.env_params import HeadlessEnvParams
 
 
@@ -46,33 +40,23 @@ def open_headless(
 ) -> CourseEnv:
     curriculum = curriculum_named(params.course) if isinstance(params.course, str) else None
     rooms = load_course(params.course)
-    env_params = params
-    gpu = gpu_device(resolve_gpu(params), index)
-    if gpu != params.gpu:
-        env_params = replace(params, gpu=gpu)
-    instance = NoitaInstance(game_dir, workdir / f"env{index}", rooms, env_params)
+    instance = NoitaInstance(
+        game_dir,
+        workdir / f"env{index}",
+        rooms,
+        render_threads=params.render_threads,
+        overlay=params.overlay,
+        world=params.world,
+        gpu="" if params.fast else gpu_device(resolve_gpu(params), index),
+        fast=params.fast,
+    )
     return CourseEnv(
-        HeadlessGame(instance),
+        HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0),
         curriculum=curriculum,
         room=params.room,
         action_repeat=params.action_repeat,
         rng_seed=index,
     )
-
-
-def open_headless_vec(
-    game_dir: Path,
-    workdir: Path,
-    params: "HeadlessEnvParams",
-    num_envs: int,
-) -> "gym.Env":
-    if num_envs < 1:
-        msg = "num_envs must be at least 1"
-        raise ValueError(msg)
-    factories = [
-        partial(open_headless, game_dir, workdir, params, index=i) for i in range(num_envs)
-    ]
-    return AsyncVectorEnv(factories)
 
 
 def resolve_headless_paths(

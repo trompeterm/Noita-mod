@@ -1,10 +1,13 @@
 import json
 from dataclasses import dataclass
 from enum import IntEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from noita_rl.agents import agent_class, load_agent
+from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.catalog.load import load_course
 from noita_rl.combat import (
     COMBAT_BUTTON_SWEEPS,
@@ -16,6 +19,13 @@ from noita_rl.combat import (
     idle_combat_action,
     polar_aim_unit,
 )
+from noita_rl.env_params import HeadlessEnvParams
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from noita_rl.env import CourseEnv
+
 from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.session import open_headless
 from noita_rl.game.x11_video import X11Recorder
@@ -32,13 +42,6 @@ from noita_rl.spaces import (
     packet_legend,
     sensor_vector,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
-
-    from noita_rl.env import CourseEnv
-    from noita_rl.env_params import HeadlessEnvParams
 
 PROBE_SHORT_STEPS = 30
 PROBE_LONG_STEPS = 90
@@ -109,7 +112,6 @@ def packet_record(packet: AgentPacket, *, sensor: bool = True) -> dict[str, obje
         "echo_aim_bin": packet.echo_aim_bin,
         "echo_aim_r": packet.echo_aim_r,
         "in_workshop": packet.in_workshop,
-        "depth": packet.depth,
         "rays": packet.rays,
         "liquid_rays": packet.liquid_rays,
     }
@@ -208,7 +210,7 @@ class DumpResult:
     probes: list[ProbeTrace] | None = None
     probe_findings: list[ProbeFinding] | None = None
     probe_checks: list[str] | None = None
-    video_path: "Path | None" = None
+    video_path: Path | None = None
 
     def checks_failed(self) -> int:
         return sum(len(row.checks) for row in self.records)
@@ -235,7 +237,7 @@ class DumpResult:
         return float(motion[-1].packet.x - motion[0].packet.x)
 
 
-def write_dump(path: "Path", result: DumpResult) -> None:
+def write_dump(path: Path, result: DumpResult) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = [packet_legend(), *[row.to_json() for row in result.records]]
     if result.probes:
@@ -371,51 +373,49 @@ def _headless_capture(env: "CourseEnv") -> tuple[int, int, int]:
     return game.capture
 
 
-def _obs_shape(obs: np.ndarray) -> tuple[tuple[int, ...], list[str]]:
-    shape = tuple(int(s) for s in obs.shape)
-    if shape != (SENSOR_VECTOR_SIZE,):
-        return shape, [f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)"]
-    return shape, []
-
-
-def _ended(row: DumpRow) -> bool:
-    return bool(row.terminated or row.truncated)
-
-
-def _dump_reset(
+def _run_dump(  # noqa: C901, PLR0912, PLR0915
     env: "CourseEnv",
+    *,
     course: str,
-    after_reset: "Callable[[], None] | None",
-) -> DumpRow:
+    room: int,
+    world: str = "skills",
+    after_reset: "Callable[[], None] | None" = None,
+) -> DumpResult:
+    records: list[DumpRow] = []
     obs, info = env.reset()
     if after_reset is not None:
         after_reset()
     packet = info["telemetry"]
-    return DumpRow(
-        kind="reset",
-        checks=space_checks(env, obs) + room_reset_checks(course, packet),
-        obs_shape=tuple(int(s) for s in obs.shape),
-        packet=packet,
+    reset_checks = space_checks(env, obs)
+    if world != "mines":
+        reset_checks += room_reset_checks(course, packet)
+    records.append(
+        DumpRow(
+            kind="reset",
+            checks=reset_checks,
+            obs_shape=tuple(int(s) for s in obs.shape),
+            packet=packet,
+        )
     )
 
-
-def _dump_buttons(env: "CourseEnv", before: AgentPacket) -> list[DumpRow]:
-    records: list[DumpRow] = []
-    packet = before
+    before = packet
     for index, sweep in enumerate(COMBAT_BUTTON_SWEEPS):
         action = combat_from_buttons(sweep)
         obs, reward, term, trunc, info = env.step(action)
         packet = info["telemetry"]
-        shape, shape_errors = _obs_shape(obs)
+        button = sweep[0]
+        step_checks = (
+            button_echo_checks(action, packet)
+            + button_state_checks(button, before, packet)
+            + aim_echo_checks(action, packet)
+        )
+        shape = tuple(int(s) for s in obs.shape)
+        if shape != (SENSOR_VECTOR_SIZE,):
+            step_checks.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
         records.append(
             DumpRow(
                 kind="step",
-                checks=(
-                    button_echo_checks(action, packet)
-                    + button_state_checks(sweep[0], before, packet)
-                    + aim_echo_checks(action, packet)
-                    + shape_errors
-                ),
+                checks=step_checks,
                 obs_shape=shape,
                 packet=packet,
                 action=index,
@@ -427,53 +427,56 @@ def _dump_buttons(env: "CourseEnv", before: AgentPacket) -> list[DumpRow]:
         before = packet
         if term or trunc:
             break
-    return records
 
-
-def _dump_combat(env: "CourseEnv", before: AgentPacket) -> list[DumpRow]:
-    records: list[DumpRow] = []
-    packet = before
-    for name, action in _combat_sweep_actions():
-        before = packet
-        obs, reward, term, trunc, info = env.step(action)
-        packet = info["telemetry"]
-        shape, shape_errors = _obs_shape(obs)
-        records.append(
-            DumpRow(
-                kind=f"combat:{name}",
-                checks=(
-                    button_echo_checks(action, packet)
-                    + aim_echo_checks(action, packet)
-                    + combat_state_checks(name, before, packet)
-                    + shape_errors
-                ),
-                obs_shape=shape,
-                packet=packet,
-                reward=float(reward),
-                terminated=bool(term),
-                truncated=bool(trunc),
+    if not any(r.terminated or r.truncated for r in records if r.kind == "step"):
+        for name, action in _combat_sweep_actions():
+            before = packet
+            obs, reward, term, trunc, info = env.step(action)
+            packet = info["telemetry"]
+            combat_checks = (
+                button_echo_checks(action, packet)
+                + aim_echo_checks(action, packet)
+                + combat_state_checks(name, before, packet)
             )
-        )
-        if term or trunc:
-            break
-    return records
+            shape = tuple(int(s) for s in obs.shape)
+            if shape != (SENSOR_VECTOR_SIZE,):
+                combat_checks.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
+            records.append(
+                DumpRow(
+                    kind=f"combat:{name}",
+                    checks=combat_checks,
+                    obs_shape=shape,
+                    packet=packet,
+                    reward=float(reward),
+                    terminated=bool(term),
+                    truncated=bool(trunc),
+                )
+            )
+            if term or trunc:
+                break
 
+    ended = any(
+        r.terminated or r.truncated for r in records if r.kind.startswith(("step", "combat:"))
+    )
+    if ended:
+        return DumpResult(records=records, course=course, room=room, world=world)
 
-def _dump_motion(env: "CourseEnv") -> list[DumpRow]:
-    records: list[DumpRow] = []
-    _obs, info = env.reset()
+    obs, info = env.reset()
     x_before = info["telemetry"].x
-    ended = False
+    motion_ended = False
     for _ in range(_MOTION_RIGHT_STEPS):
         action = idle_combat_action()
         action[0] = MOVE_RIGHT
         obs, reward, term, trunc, info = env.step(action)
         packet = info["telemetry"]
-        shape, shape_errors = _obs_shape(obs)
+        motion_checks: list[str] = []
+        shape = tuple(int(s) for s in obs.shape)
+        if shape != (SENSOR_VECTOR_SIZE,):
+            motion_checks.append(f"obs shape {shape}, expected ({SENSOR_VECTOR_SIZE},)")
         records.append(
             DumpRow(
                 kind="motion",
-                checks=shape_errors,
+                checks=motion_checks,
                 obs_shape=shape,
                 packet=packet,
                 action=0,
@@ -483,31 +486,15 @@ def _dump_motion(env: "CourseEnv") -> list[DumpRow]:
             )
         )
         if term or trunc:
-            ended = True
+            motion_ended = True
             break
     x_after = records[-1].packet.x
-    if not ended and x_after <= x_before:
+    if not motion_ended and x_after <= x_before:
         records[-1].checks.append(
             f"x {x_after:.2f} did not increase from {x_before:.2f} after right steps"
         )
-    return records
 
-
-def _run_dump(
-    env: "CourseEnv",
-    *,
-    course: str,
-    room: int,
-    after_reset: "Callable[[], None] | None" = None,
-) -> DumpResult:
-    reset_row = _dump_reset(env, course, after_reset)
-    records = [reset_row, *_dump_buttons(env, reset_row.packet)]
-    if not any(_ended(row) for row in records if row.kind == "step"):
-        records.extend(_dump_combat(env, records[-1].packet))
-    if any(_ended(row) for row in records if row.kind.startswith(("step", "combat:"))):
-        return DumpResult(records=records, course=course, room=room)
-    records.extend(_dump_motion(env))
-    return DumpResult(records=records, course=course, room=room)
+    return DumpResult(records=records, course=course, room=room, world=world)
 
 
 def _run_probe_trace(env: "CourseEnv", name: str, action: np.ndarray, cap: int) -> ProbeTrace:
@@ -653,36 +640,29 @@ def run_reward_probes(
     return list(traces.values()), probe_findings(traces, course=course), probe_run_checks(traces)
 
 
-def _dump_probes(
-    env: "CourseEnv", params: "HeadlessEnvParams", video: "Path | None", reset_row: DumpRow
-) -> DumpResult:
-    course = params.course if isinstance(params.course, str) else "skills"
-    traces, findings, checks = run_reward_probes(env, course=course)
-    return DumpResult(
-        records=[reset_row],
-        course=course,
-        room=params.room,
-        world=params.world,
-        probes=traces,
-        probe_findings=findings,
-        probe_checks=checks,
-        video_path=video,
-    )
-
-
-def run_headless_dump(
-    game_dir: "Path",
-    workdir: "Path",
-    params: "HeadlessEnvParams",
+def run_headless_dump(  # noqa: PLR0913
+    game_dir: Path,
+    workdir: Path,
     *,
+    course: str = "flat",
+    room: int = 1,
+    world: str = "skills",
     probes: bool = False,
-    video: "Path | None" = None,
+    video: Path | None = None,
+    fast: bool = False,
 ) -> DumpResult:
+    params = HeadlessEnvParams(
+        course=course,
+        room=room,
+        world=world,
+        action_repeat=4,
+        gpu="auto",
+        fast=fast and video is None,
+    )
     if video is not None:
         params.overlay = True
     env = open_headless(game_dir, workdir, params)
     recorder: X11Recorder | None = None
-    course = params.course if isinstance(params.course, str) else "skills"
 
     def start_video() -> None:
         nonlocal recorder
@@ -694,9 +674,30 @@ def run_headless_dump(
 
     try:
         if probes:
-            return _dump_probes(env, params, video, _dump_reset(env, course, start_video))
-        result = _run_dump(env, course=course, room=params.room, after_reset=start_video)
-        result.world = params.world
+            obs, info = env.reset()
+            start_video()
+            packet = info["telemetry"]
+            result = DumpResult(
+                records=[
+                    DumpRow(
+                        kind="reset",
+                        checks=space_checks(env, obs)
+                        + ([] if world == "mines" else room_reset_checks(course, packet)),
+                        obs_shape=tuple(int(s) for s in obs.shape),
+                        packet=packet,
+                    )
+                ],
+                course=course,
+                room=room,
+                world=world,
+                video_path=video,
+            )
+            traces, findings, checks = run_reward_probes(env, course=course)
+            result.probes = traces
+            result.probe_findings = findings
+            result.probe_checks = checks
+            return result
+        result = _run_dump(env, course=course, room=room, world=world, after_reset=start_video)
         result.video_path = video
         return result
     finally:
@@ -715,15 +716,72 @@ def dump_metrics(result: DumpResult) -> dict[str, float]:
         "action/state_ok": result.action_state_ok(),
         "action/right_dx": result.right_dx(),
     }
-    if result.records:
-        packet = result.records[0].packet
-        metrics["spawn/x"] = float(packet.x)
-        metrics["spawn/y"] = float(packet.y)
-        metrics["spawn/depth"] = float(packet.depth)
-        metrics["spawn/max_steps"] = float(packet.max_steps)
     if result.probe_checks is not None:
         metrics["dump/probe_checks_failed"] = float(len(result.probe_checks))
     if result.probe_findings:
         for finding in result.probe_findings:
             metrics[f"probe/{finding.name}"] = 1.0 if finding.held else 0.0
     return metrics
+
+
+def record_rollout(  # noqa: PLR0913
+    game_dir: Path,
+    workdir: Path,
+    *,
+    params: HeadlessEnvParams | None = None,
+    course: str = "flat",
+    room: int = 1,
+    steps: int = 64,
+    seed: int = 0,
+    agent_name: str = "random",
+    checkpoint: Path | None = None,
+    video: Path | None = None,
+    explore: bool | None = None,
+) -> Path:
+    if checkpoint is not None and agent_name != "random":
+        msg = "record_rollout takes checkpoint or agent_name, not both"
+        raise ValueError(msg)
+    headless = params or HeadlessEnvParams(course=course, room=room, action_repeat=4)
+    if video is not None:
+        headless.overlay = True
+        headless.fast = False
+    env = open_headless(game_dir, workdir, headless)
+    out = Path(workdir) / "rollout.jsonl"
+    rows: list[dict[str, object]] = []
+    recorder: X11Recorder | None = None
+    try:
+        if checkpoint is not None:
+            policy = load_agent(checkpoint, env.observation_space, env.action_space)
+            do_explore = True if explore is None else explore
+        elif agent_name == "random":
+            policy = RandomAgent(env.observation_space, env.action_space, seed=seed)
+            do_explore = True if explore is None else explore
+        else:
+            policy = agent_class(agent_name)(env.observation_space, env.action_space, {}, seed)
+            do_explore = True if explore is None else explore
+        obs, _info = env.reset(seed=seed)
+        if video is not None:
+            display, width, height = _headless_capture(env)
+            recorder = X11Recorder(display, width, height, video)
+            recorder.start()
+        for _ in range(steps):
+            action = policy.act(obs, explore=do_explore)
+            next_obs, reward, term, trunc, _info = env.step(action)
+            act_row = action.tolist() if isinstance(action, np.ndarray) else int(action)
+            rows.append(
+                {
+                    "obs": obs.tolist(),
+                    "action": act_row,
+                    "reward": float(reward),
+                    "done": bool(term or trunc),
+                }
+            )
+            obs = next_obs
+            if term or trunc:
+                obs, _info = env.reset()
+        out.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+        return out
+    finally:
+        if recorder is not None:
+            recorder.stop()
+        env.close()
