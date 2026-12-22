@@ -345,7 +345,7 @@ async function poll() {
     }
     const loading = status.size - status.read > 4 << 20;
     $("state").textContent = loading ? `Loading, ${Math.floor(100 * status.read / status.size)}%`
-      : count ? `Log last written ${age(status.age)}` : "";
+      : count ? `Log last written ${age(status.age)}` : status.columns.length ? "trace.csv has no rows yet" : "";
     $("problem").textContent = status.problem
       || (status.skipped ? `Rows or blocks that could not be read: ${status.skipped}` : "");
   } catch {
