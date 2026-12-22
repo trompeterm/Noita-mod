@@ -15,8 +15,8 @@ Aborted jobs (not results): 316320 disk-full at 30 envs; 316323 idle-table train
 | 316325 mines-reward-check | play | none (random) | `reason`, `depth` | done |
 | 316337 e1-mines-pbrs | integer Φ | integer-depth PBRS + clawback | died `return` ≤ 0; `depth` ≥ 1 | done |
 | 316355 e1-mines-pbrs-y | `3a7cafb-modified` | `Φ ∝ max(0,y)` | `depth` not all 0; died `return` ≤ 0 | running (old `floor(y/512)` logger) |
-| e2-mines-depth | *(commit 1)* | packet `depth` 0 iff `y<0`; living cost forest only | died `depth` ≥ 1; died `return` ≤ 0; mean died `y` | queued after commit |
-| e3-mines-peb | *(commit 2)* | GAE bootstrap on `truncated` (Pardo) | timeout `return` vs died; not more `reason=died` | after e2 commit |
+| e2-mines-depth | `49ac489` / 316376 | packet `depth` 0 iff `y<0`; living cost forest only | died `depth` ≥ 1; died `return` ≤ 0; mean died `y` | running |
+| e3-mines-peb | *(commit 2)* | GAE bootstrap on `truncated` (Pardo) | timeout `return` vs died; not more `reason=died` | after this commit |
 | e4-mines-gamma-f | *(commit 3)* | `F = γΦ′ − Φ` (`mines_gamma`) | died `return` ≤ 0; mean died `y` | after e3 |
 
 Keep every diverged run. One seed is a debug run.

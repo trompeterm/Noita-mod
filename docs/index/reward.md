@@ -73,7 +73,7 @@ Source: Pardo, Tavakoli, Levdik, Kormushev, ICML 2018, [arXiv:1712.00378](https:
 
 **Sutton.** Episodic vs continuing (3.3). A timeout is not a terminal state of the original MDP unless you define it to be.
 
-**Here.** `episode.py` sets `truncated` on `reason=timeout` and `terminated` on death/win. `PpoAgent._gae` currently ORs the two flags and zeros the bootstrap (CleanRL default, not Pardo). Mines `mines_max_steps` is the clock.
+**Here.** `episode.py` sets `truncated` on `reason=timeout` and `terminated` on death/win. `PpoAgent._gae` bootstraps `V(s′)` on truncation and zeros only on termination (Pardo 2018 Eq. 6). λ-recursion still cuts at both episode ends. Mines `mines_max_steps` is the clock.
 
 ## Reward scaling and clipping
 

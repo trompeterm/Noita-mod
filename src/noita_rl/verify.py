@@ -64,6 +64,7 @@ from noita_rl.spaces import (
 )
 
 _REWARD_EPS = 1e-06
+_GAE_EPS = 1e-5
 _RETURN_EPS = 1e-09
 _AIR_RATIO_LO = 0.04
 _AIR_RATIO_HI = 0.55
@@ -510,6 +511,14 @@ def test_ppo_update() -> None:
     check("ppo.skill_critic.ready", cond=critic.ready_to_update())
     skill_metrics = critic.update()
     check("ppo.skill_critic.metrics", cond="explained_var" in skill_metrics)
+    info = {"depth": 0, "room": 1, "room_count": 1, "skill": "gap", "difficulty": 0}
+    action = agent.act(obs, explore=False)
+    shared = {"obs": obs, "action": action, "reward": 1.0, "next_obs": obs, "info": info}
+    _, ret_term = agent._gae([Transition(**shared, terminated=True, truncated=False)])
+    _, ret_trunc = agent._gae([Transition(**shared, terminated=False, truncated=True)])
+    _, ret_live = agent._gae([Transition(**shared, terminated=False, truncated=False)])
+    check("ppo.peb.term_is_r", cond=abs(ret_term[0] - 1.0) < _REWARD_EPS)
+    check("ppo.peb.trunc_is_live", cond=abs(ret_trunc[0] - ret_live[0]) < _GAE_EPS)
     env.close()
 
 

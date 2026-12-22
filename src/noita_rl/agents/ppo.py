@@ -263,6 +263,14 @@ class PpoAgent(Agent):
         workshop = self.value_workshop(critic_in).squeeze(-1)
         return torch.where(workshops, workshop, combat)
 
+    def _value_at(self, obs: np.ndarray, info: dict[str, Any]) -> float:
+        torch = self.torch
+        batch = self._normalize(obs[None, :], update=False)
+        extra = torch.as_tensor([self._extra_tuple(info)], dtype=torch.float32)
+        workshops = torch.as_tensor([bool(info.get("in_workshop", False))])
+        skills = self._skill_ids([info])
+        return float(self._values(batch, extra, workshops, skills)[0])
+
     def _log_probs(
         self,
         hidden: torch.Tensor,
@@ -299,25 +307,29 @@ class PpoAgent(Agent):
         with torch.no_grad():
             values = self._values(obs, extra, ws, skills)
             last = steps[-1]
-            if last.terminated or last.truncated:
-                bootstrap = 0.0
-            else:
-                next_obs = self._normalize(last.next_obs[None, :], update=False)
-                next_extra = torch.as_tensor([self._extra_tuple(last.info)], dtype=torch.float32)
-                next_ws = torch.as_tensor([bool(last.info.get("in_workshop", False))])
-                next_skill = self._skill_ids([last.info])
-                bootstrap = float(self._values(next_obs, next_extra, next_ws, next_skill)[0])
+            bootstrap = 0.0 if last.terminated else self._value_at(last.next_obs, last.info)
+            trunc_boot = {
+                t: self._value_at(step.next_obs, step.info)
+                for t, step in enumerate(steps)
+                if step.truncated
+            }
         advantages: list[float] = []
         returns: list[float] = []
         gae = 0.0
         next_v = bootstrap
         for t in reversed(range(len(steps))):
-            ended = steps[t].terminated or steps[t].truncated
-            mask = 0.0 if ended else 1.0
-            if ended:
-                next_v = 0.0
+            step = steps[t]
             gamma = GAMMA_WORKSHOP if bool(ws[t]) else combat_gamma
-            delta = steps[t].reward + gamma * next_v - float(values[t])
+            if step.terminated:
+                boot = 0.0
+                mask = 0.0
+            elif step.truncated:
+                boot = trunc_boot[t]
+                mask = 0.0
+            else:
+                boot = next_v
+                mask = 1.0
+            delta = step.reward + gamma * boot - float(values[t])
             gae = delta + gamma * lam * mask * gae
             advantages.insert(0, gae)
             returns.insert(0, gae + float(values[t]))
