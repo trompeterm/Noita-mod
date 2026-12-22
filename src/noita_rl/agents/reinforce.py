@@ -18,7 +18,6 @@ from noita_rl.combat import (
     MOVE_LEFT,
     MOVE_RIGHT,
     SHOP_HEAD_INDEX,
-    head_mask_for_obs,
     in_workshop_obs,
 )
 
@@ -26,6 +25,7 @@ WEIGHTS_FILE = "weights.pt"
 _ADV_EPS = 1e-8
 _AIM_BIN_INDEX = 2
 _AIM_RADIUS_INDEX = 3
+_FIRE_INDEX = 4
 
 
 def mlp(sizes: list[int]) -> nn.Sequential:
@@ -71,57 +71,29 @@ class ReinforceAgent(Agent):
         self.generator = torch.Generator().manual_seed(seed)
         self._episodes: dict[int, list[Transition]] = {}
         self.finished: list[list[Transition]] = []
-        self.head_mask = head_mask_for_obs(in_workshop=False)
-
-    def _encode(self, obs: np.ndarray) -> torch.Tensor:
-        return self.encoder(self.torch.as_tensor(obs, dtype=self.torch.float32))
-
-    def _head_logits(self, hidden: torch.Tensor) -> list[torch.Tensor]:
-        return [head(hidden) for head in self.heads]
-
-    def _sample_heads(
-        self,
-        logits: list[torch.Tensor],
-        *,
-        explore: bool,
-        fire_only_aim: bool,
-    ) -> np.ndarray:
-        torch = self.torch
-        action = np.zeros(len(ACTION_HEAD_SIZES), dtype=np.int64)
-        mask = self.head_mask
-        active = (
-            mask.move,
-            mask.vertical,
-            mask.aim_angle and (not fire_only_aim or explore),
-            mask.aim_radius and (not fire_only_aim or explore),
-            mask.fire,
-            mask.alt,
-            mask.wand,
-            mask.shop,
-        )
-        for index, (logit, _size, on) in enumerate(
-            zip(logits, ACTION_HEAD_SIZES, active, strict=True)
-        ):
-            if not on:
-                continue
-            if explore:
-                probs = torch.softmax(logit, dim=-1)
-                choice = int(torch.multinomial(probs, 1, generator=self.generator))
-            else:
-                choice = int(torch.argmax(logit))
-            action[index] = choice
-        return action
 
     def act(self, obs: np.ndarray, *, explore: bool = True) -> np.ndarray:
-        self.head_mask = head_mask_for_obs(in_workshop=in_workshop_obs(obs))
-        with self.torch.no_grad():
-            hidden = self._encode(obs)
-            logits = self._head_logits(hidden)
-        action = self._sample_heads(logits, explore=explore, fire_only_aim=False)
-        if not self.head_mask.shop and action[4] == FIRE_OFF:
-            action[_AIM_BIN_INDEX] = 0
-            action[_AIM_RADIUS_INDEX] = 0
-        return action
+        return self._choose(obs[None], explore=explore)[0]
+
+    def act_batch(self, observations: np.ndarray) -> np.ndarray:
+        return self._choose(observations, explore=True)
+
+    def _choose(self, observations: np.ndarray, *, explore: bool) -> np.ndarray:
+        torch = self.torch
+        with torch.no_grad():
+            hidden = self.encoder(torch.as_tensor(observations, dtype=torch.float32))
+            logits = torch.cat([head(hidden) for head in self.heads], dim=1)
+            if explore:
+                logits -= torch.empty_like(logits).exponential_(generator=self.generator).log()
+            heads = logits.split(ACTION_HEAD_SIZES, dim=1)
+            actions = torch.stack([head.argmax(dim=1) for head in heads], dim=1).numpy()
+        workshop = in_workshop_obs(observations)
+        actions[workshop, :SHOP_HEAD_INDEX] = 0
+        actions[~workshop, SHOP_HEAD_INDEX] = 0
+        no_aim = actions[:, _FIRE_INDEX] == FIRE_OFF
+        actions[no_aim, _AIM_BIN_INDEX] = 0
+        actions[no_aim, _AIM_RADIUS_INDEX] = 0
+        return actions
 
     def observe(self, transition: Transition) -> None:
         episode = self._episodes.setdefault(transition.env_id, [])

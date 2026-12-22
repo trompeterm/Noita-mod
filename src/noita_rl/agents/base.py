@@ -4,9 +4,10 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import numpy as np
+
 if TYPE_CHECKING:
     import gymnasium as gym
-    import numpy as np
 
 CHECKPOINT_FORMAT = 1
 AGENT_FILE = "agent.json"
@@ -62,6 +63,9 @@ class Agent(ABC):
 
     @abstractmethod
     def act(self, obs: "np.ndarray", *, explore: bool = True) -> "np.ndarray | int": ...
+
+    def act_batch(self, observations: "np.ndarray") -> "np.ndarray":
+        return np.stack([self.act(obs) for obs in observations])
 
     def observe(self, transition: Transition) -> None:
         pass

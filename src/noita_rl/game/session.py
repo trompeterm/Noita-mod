@@ -1,9 +1,6 @@
 import os
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
-
-from gymnasium.vector import AsyncVectorEnv
 
 from noita_rl.catalog.curriculum import curriculum_named
 from noita_rl.catalog.load import load_course
@@ -13,8 +10,6 @@ from noita_rl.game.headless_instance import NoitaInstance
 from noita_rl.game.resolve import resolve_game_dir
 
 if TYPE_CHECKING:
-    import gymnasium as gym
-
     from noita_rl.env_params import HeadlessEnvParams
 
 
@@ -62,21 +57,6 @@ def open_headless(
         action_repeat=params.action_repeat,
         rng_seed=index,
     )
-
-
-def open_headless_vec(
-    game_dir: Path,
-    workdir: Path,
-    params: "HeadlessEnvParams",
-    num_envs: int,
-) -> "gym.Env":
-    if num_envs < 1:
-        msg = "num_envs must be at least 1"
-        raise ValueError(msg)
-    factories = [
-        partial(open_headless, game_dir, workdir, params, index=i) for i in range(num_envs)
-    ]
-    return AsyncVectorEnv(factories)
 
 
 def resolve_headless_paths(

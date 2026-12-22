@@ -25,7 +25,7 @@ Compact structured state, not pixels. The game waits. One MLP policy + value. De
 | Obs | `sensor_vector`: body, wands/spells, live entities, ray materials, depth |
 | Actions | `MultiDiscrete` 7-head combat + workshop atoms, `action_repeat = 4` |
 | Timing | File lockstep: `FileChannel` ↔ `NoitaAgent.exchange` |
-| Learner | REINFORCE + shared value MLP, parallel `AsyncVectorEnv` (per-env RNG) |
+| Learner | REINFORCE + shared value MLP, `GamePool` of games that don't wait for each other (per-env RNG) |
 | Rooms | PCG caves (`gap` `lava` `water` `enemies` `gold`); editor still 32×20 |
 
 ## Rules of use

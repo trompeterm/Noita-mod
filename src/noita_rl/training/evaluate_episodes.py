@@ -1,7 +1,5 @@
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-
 if TYPE_CHECKING:
     import gymnasium as gym
 
@@ -38,13 +36,3 @@ def run_episodes(
             }
         )
     return results
-
-
-def _info_at(infos: dict, index: int) -> dict:
-    if "final_info" in infos and infos["final_info"][index] is not None:
-        return infos["final_info"][index]
-    return {
-        key: values[index]
-        for key, values in infos.items()
-        if isinstance(values, (list, np.ndarray))
-    }

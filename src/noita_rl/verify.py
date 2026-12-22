@@ -4,9 +4,12 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
+import torch
 
 from noita_rl.agents.base import Transition
 from noita_rl.agents.random_agent import RandomAgent
@@ -27,6 +30,7 @@ from noita_rl.combat import (
     ACTION_HEAD_SIZES,
     MOVE_RIGHT,
     MOVEMENT_ACTIONS,
+    SHOP_HEAD_INDEX,
     combat_from_buttons,
     combat_to_wire,
     idle_combat_action,
@@ -59,6 +63,11 @@ from noita_rl.spaces import (
     parse_packet,
     sensor_vector,
 )
+from noita_rl.training.games import GamePool
+from noita_rl.training.trainer import Trainer
+
+if TYPE_CHECKING:
+    from noita_rl.game.step import StepCommand
 
 _REWARD_EPS = 1e-6
 _RETURN_EPS = 1e-9
@@ -79,6 +88,12 @@ _CHANNEL_PARTS_MIN = 4
 _PACKET_FIXTURE_X = 24.0
 _TRAIN_NUM_ENVS = 8
 _REINFORCE_EPISODES = 5
+_BATCH_ROWS = 4000
+_ODDS_TOLERANCE = 0.05
+_SLOW_STEP_S = 0.05
+_POOL_STEPS = 300
+_POOL_LEAD = 5
+_TRAIN_STEPS = 400
 
 
 @dataclass
@@ -459,6 +474,78 @@ def test_reinforce_update() -> None:
     env.close()
 
 
+def _sim_env(workdir: Path, action_repeat: int) -> CourseEnv:
+    return CourseEnv(SimGame(workdir), action_repeat=action_repeat)
+
+
+class _SlowSim(SimGame):
+    def step(self, command: "StepCommand") -> AgentPacket:
+        time.sleep(_SLOW_STEP_S)
+        return super().step(command)
+
+
+def _slow_env(workdir: Path) -> CourseEnv:
+    return CourseEnv(_SlowSim(workdir))
+
+
+def test_reinforce_batch() -> None:
+    env = _sim_env(_scratch / "batch", 4)
+    agent = agent_class("reinforce")(env.observation_space, env.action_space, {}, 0)
+    obs = np.stack([sensor_vector(packet_from_fixture())] * _BATCH_ROWS)
+    obs[::2] = sensor_vector(replace(packet_from_fixture(), in_workshop=True))
+    obs[1::2] = sensor_vector(replace(packet_from_fixture(), in_workshop=False))
+    actions = agent.act_batch(obs)
+    shop, combat = actions[::2], actions[1::2]
+    check("reinforce.batch_legal", all(env.action_space.contains(row) for row in actions))
+    check("reinforce.batch_shop", not shop[:, :SHOP_HEAD_INDEX].any())
+    check("reinforce.batch_combat", not combat[:, SHOP_HEAD_INDEX].any())
+    with torch.no_grad():
+        hidden = agent.encoder(torch.as_tensor(obs[1:2]))
+        odds = torch.softmax(agent.heads[0](hidden)[0], dim=0).numpy()
+    seen = np.bincount(combat[:, 0], minlength=len(odds)) / len(combat)
+    check("reinforce.batch_odds", np.abs(seen - odds).max() < _ODDS_TOLERANCE, f"{seen} {odds}")
+    best = [agent.act(row, explore=False)[0] for row in obs[1:2]]
+    check("reinforce.greedy", best == [int(odds.argmax())])
+
+
+def test_game_pool() -> None:
+    slow, fast = _scratch / "slow", _scratch / "fast"
+    games = GamePool([partial(_slow_env, slow), partial(_sim_env, fast, 4)])
+    env_steps = [0, 0]
+    chained = True
+    last: dict[int, np.ndarray] = {}
+    right = idle_combat_action()
+    right[0] = MOVE_RIGHT
+    episodes = 0
+    while env_steps[1] < _POOL_STEPS:
+        turns = games.ready()
+        for turn in turns:
+            if turn.played:
+                env_steps[turn.env_id] += 1
+                chained &= np.array_equal(last[turn.env_id], turn.played.obs)
+                chained &= turn.played.done or np.array_equal(turn.obs, turn.played.next_obs)
+                episodes += turn.played.done
+            last[turn.env_id] = turn.obs
+        games.act(turns, np.stack([right] * len(turns)))
+    games.close()
+    check("games.independent", env_steps[1] > _POOL_LEAD * env_steps[0], str(env_steps))
+    check("games.transitions", chained)
+    check("games.new_episodes", episodes > 1)
+
+
+def test_trainer() -> None:
+    games = GamePool([partial(_sim_env, _scratch / f"train{i}", 4) for i in range(2)])
+    agent = agent_class("reinforce")(
+        games.observation_space, games.action_space, {"episodes_per_update": 1}, 0
+    )
+    output = _scratch / "run"
+    trainer = Trainer(agent, games, output, steps=_TRAIN_STEPS, checkpoint_every=100, quiet=True)
+    check("trainer.status", trainer.run() == 0)
+    check("trainer.steps", trainer.step >= _TRAIN_STEPS)
+    check("trainer.saved", (output / "latest" / "agent.json").is_file())
+    check("trainer.checkpoints", (output / "checkpoints").is_dir())
+
+
 def _channel_responder(channel_dir: Path, stop: threading.Event) -> None:
     body = build_packet_bytes()
     seq = 0
@@ -548,6 +635,9 @@ def main() -> int:
     test_course_env_loop()
     test_agents()
     test_reinforce_update()
+    test_reinforce_batch()
+    test_game_pool()
+    test_trainer()
     test_gym_space_contains()
     test_workshop_step()
     test_channel_lockstep()
