@@ -614,7 +614,7 @@ def test_game_pool() -> None:
     slow, fast = _scratch / "slow", _scratch / "fast"
     games = GamePool([partial(_slow_env, slow), partial(_sim_env, fast, 4)])
     env_steps = [0, 0]
-    chained = before = True
+    chained = before = positions = True
     last: dict[int, np.ndarray] = {}
     right = idle_combat_action()
     right[0] = MOVE_RIGHT
@@ -627,6 +627,7 @@ def test_game_pool() -> None:
                 chained &= np.array_equal(last[turn.env_id], turn.played.obs)
                 chained &= turn.played.done or np.array_equal(turn.obs, turn.played.next_obs)
                 episodes += turn.played.done
+                positions &= isinstance(turn.result["telemetry"], AgentPacket)
                 before &= turn.played.done or turn.result["frame"] > turn.played.info["frame"]
             last[turn.env_id] = turn.obs
         games.act(turns, np.stack([right] * len(turns)))
@@ -635,6 +636,7 @@ def test_game_pool() -> None:
     check("games.transitions", chained)
     check("games.new_episodes", episodes > 1)
     check("games.info_before_move", before)
+    check("games.positions", positions)
 
 
 def test_trainer() -> None:
@@ -653,8 +655,6 @@ def test_trainer() -> None:
     check("trainer.saved", (output / "latest" / "agent.json").is_file())
     with (output / "trace.csv").open(encoding="utf-8") as file:
         check("trainer.trace", len(list(csv.DictReader(file))) == trainer.step)
-    with (output / "episodes.csv").open(encoding="utf-8") as file:
-        check("trainer.episode_y", all(row["y"] for row in csv.DictReader(file)))
     with (output / "metrics.csv").open(encoding="utf-8") as file:
         rates = [float(row["value"]) for row in csv.DictReader(file) if row["key"] == "lr"]
     check("trainer.lr_falls", rates[-1] < rates[0] / 2, f"{rates[0]} to {rates[-1]}")
