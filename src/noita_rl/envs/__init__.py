@@ -45,16 +45,20 @@ def make_vec_env(name: str, params: dict[str, Any] | None, num_envs: int):
     it to give every instance its own directory).
     """
     import functools
-    import inspect
 
     from stable_baselines3.common.vec_env import SubprocVecEnv
 
     if name not in _ENVS:
         make_env(name, params)  # raises the "unknown env" error
+    return SubprocVecEnv([functools.partial(make_env, name, env_params(name, params, i)) for i in range(num_envs)])
+
+
+def env_params(name: str, params: dict[str, Any] | None, index: int) -> dict[str, Any]:
+    """params, plus this copy's ``index`` if the env takes one."""
+    import inspect
+
     takes_index = "index" in inspect.signature(_ENVS[name]).parameters
-    factories = [functools.partial(make_env, name, {**(params or {}), **({"index": i} if takes_index else {})})
-                 for i in range(num_envs)]
-    return SubprocVecEnv(factories)
+    return {**(params or {}), **({"index": index} if takes_index else {})}
 
 
 def is_realtime(env) -> bool:
@@ -96,6 +100,20 @@ def gpu_device(gpu: str, index: int) -> str:
         return gpu
     visible = [d for d in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if d.strip()]
     return f"egl{index % len(visible)}" if len(visible) > 1 else "egl"
+
+
+def pin_to_core(slot: int) -> None:
+    """Keep this process, and the game it starts, on one physical core: Noita hands work between
+    threads all the time, which is slower across cores."""
+    import os
+    from pathlib import Path
+
+    cores: dict[tuple[str, ...], set[int]] = {}
+    for cpu in sorted(os.sched_getaffinity(0)):  # only the CPUs Slurm gave this job
+        topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
+        core = tuple((topology / name).read_text() for name in ("physical_package_id", "core_id"))
+        cores.setdefault(core, set()).add(cpu)
+    os.sched_setaffinity(0, list(cores.values())[slot % len(cores)])
 
 
 @register_env("noita-headless")

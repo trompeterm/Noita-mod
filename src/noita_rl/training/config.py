@@ -32,6 +32,7 @@ class ExperimentConfig:
     seed: int = 0
     checkpoint_every: int = 5_000
     num_envs: int = 1  # >1: that many envs in parallel processes (Stable-Baselines3 agents)
+    async_games: bool = False  # games don't wait for each other (training/games.py; ppo, a2c)
     name: str = ""
     agent_params: dict[str, Any] = field(default_factory=dict)
     env_params: dict[str, Any] = field(default_factory=dict)
@@ -58,6 +59,8 @@ class ExperimentConfig:
         for key in ("steps", "checkpoint_every", "num_envs"):
             if not isinstance(getattr(self, key), int) or getattr(self, key) < 1:
                 raise ValueError(f"{key} must be a positive integer")
+        if not isinstance(self.async_games, bool):
+            raise ValueError("async_games must be true or false")
         for key in ("agent_params", "env_params"):
             if not isinstance(getattr(self, key), dict):
                 raise ValueError(f"{key} must be a table of parameters")

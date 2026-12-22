@@ -27,6 +27,12 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--checkpoint-every", type=positive_int, help="Steps between checkpoints")
     parser.add_argument("--num-envs", type=positive_int,
                         help="Parallel environments (Stable-Baselines3 agents; e.g. noita-headless instances)")
+    parser.add_argument("--async-games", action="store_true", default=None,
+                        help="Games don't wait for each other (ppo, a2c; not for the live game)")
+    parser.add_argument("--local-envs", type=positive_int, default=None,
+                        help="With --async-games: start this many of the --num-envs here; the others join from "
+                             "other nodes with `noita-rl games`")
+    parser.add_argument("--port", type=int, default=0, help="Port those other games connect to")
     parser.add_argument("--action-repeat", type=positive_int, help="Game frames per action (env_params.action_repeat)")
     parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
                         help="Override any config value, e.g. agent_params.gamma=0.95 (repeatable)")
@@ -41,7 +47,7 @@ def build_config(args: argparse.Namespace):
 
     config = ExperimentConfig.from_toml(args.config) if args.config else ExperimentConfig()
     data = config.to_dict()
-    for key in ("agent", "env", "steps", "seed", "checkpoint_every", "num_envs"):
+    for key in ("agent", "env", "steps", "seed", "checkpoint_every", "num_envs", "async_games"):
         value = getattr(args, key, None)
         if value is not None:
             data[key] = value
@@ -61,10 +67,20 @@ def run(args: argparse.Namespace) -> int:
     if config.num_envs > 1 and not agent_class(config.agent).owns_loop:
         raise SystemExit(f"num_envs > 1 needs a Stable-Baselines3 agent (ppo, a2c, dqn); {config.agent} "
                          "trains on one env")
+    if config.async_games and not getattr(agent_class(config.agent), "on_policy", False):
+        raise SystemExit(f"async_games needs ppo or a2c, not {config.agent}")
     output = args.output or Path("runs") / f"{datetime.now():%Y%m%d-%H%M%S}-{config.agent}-{config.env}"
     output.mkdir(parents=True, exist_ok=False)
 
-    if config.num_envs > 1:
+    if config.async_games:
+        from noita_rl.training.games import GamePool
+
+        env = GamePool(config.env, config.env_params, config.num_envs, seed=config.seed,
+                       local=args.local_envs, port=args.port)
+        if env.get_attr("realtime")[0]:
+            env.close()
+            raise SystemExit("async_games can't use the live game: there is only one, in real time")
+    elif config.num_envs > 1:
         env = make_vec_env(config.env, config.env_params, config.num_envs)
     else:
         env = make_env(config.env, config.env_params)
@@ -93,7 +109,7 @@ def run(args: argparse.Namespace) -> int:
     record = config.to_dict()
     record["agent_params"] = agent.config  # with defaults filled in
     record["resumed_from"] = str(args.resume) if args.resume else None
-    buttons = env.get_attr("action_buttons")[0] if config.num_envs > 1 else getattr(env.unwrapped, "action_buttons", ())
+    buttons = env.get_attr("action_buttons")[0] if hasattr(env, "get_attr") else getattr(env.unwrapped, "action_buttons", ())
     record["actions"] = [sorted(b) for b in buttons]
     trainer.logger.write_config(record)
     envs = f"{config.num_envs} x {config.env}" if config.num_envs > 1 else config.env

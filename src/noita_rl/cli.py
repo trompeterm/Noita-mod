@@ -161,6 +161,13 @@ def cmd_sync_rooms(args: argparse.Namespace) -> int:
         return 0
 
 
+def cmd_games(args: argparse.Namespace) -> int:
+    from noita_rl.training.games import join_pool
+
+    host, port = args.connect.rsplit(":", 1)
+    return join_pool(host, int(port), args.count)
+
+
 def cmd_headless(args: argparse.Namespace) -> int:
     """Linux: launch one headless Noita and keep it running with idle actions (debugging)."""
     import time
@@ -444,6 +451,11 @@ def build_parser() -> argparse.ArgumentParser:
                           help="Course JSON from export-course, or built-in rooms (default: flat,step)")
     headless.add_argument("--render-threads", type=int, default=2)
     headless.set_defaults(func=cmd_headless)
+
+    games = sub.add_parser("games", help="Add this machine's games to a `train --async-games` run elsewhere")
+    games.add_argument("--connect", required=True, metavar="HOST:PORT", help="The trainer (its --port)")
+    games.add_argument("--count", type=int, required=True, help="How many games to start here")
+    games.set_defaults(func=cmd_games)
 
     track = sub.add_parser("mlflow-import", help="Copy finished run folders into MLflow (MLFLOW_TRACKING_URI)")
     track.add_argument("runs", type=Path, nargs="+", help="Run folders with a config.json")

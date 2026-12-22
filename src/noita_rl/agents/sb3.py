@@ -12,6 +12,7 @@ register it. Requires: uv sync --extra training
 from __future__ import annotations
 
 import io
+import time
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,11 @@ class SB3Agent(Agent):
     def learn(self, env, steps, trainer):
         from stable_baselines3.common.logger import configure
 
+        from noita_rl.training.games import GamePool
+
+        if isinstance(env, GamePool):
+            self._learn_from_games(env, steps, trainer)
+            return
         if getattr(env, "num_envs", 1) != self.model.n_envs:
             # set_env() refuses a different number of envs; load() accepts it.
             buffer = io.BytesIO()
@@ -86,6 +92,37 @@ class SB3Agent(Agent):
             self.model.learn(steps, callback=callback, reset_num_timesteps=self.steps_done == 0)
         finally:  # an interrupted run is saved with its real step count too
             self.steps_done = int(self.model.num_timesteps)
+
+    def _learn_from_games(self, pool, steps, trainer):
+        """SB3's on-policy loop, with the experience coming from a GamePool."""
+        from stable_baselines3.common.logger import configure
+
+        from noita_rl.training.games import fill_buffer, policy_blob
+
+        model = self.model
+        logger = configure(str(trainer.output / "sb3"), ["csv"])
+        model.set_logger(logger)
+        begun, first = time.monotonic(), model.num_timesteps
+        try:
+            while model.num_timesteps - first < steps:
+                started = time.monotonic()
+                games = pool.collect(policy_blob(model.policy, model.gamma), model.n_steps * pool.num_envs)
+                collected = time.monotonic()
+                model.num_timesteps += fill_buffer(model, games)
+                for info, episode_return, length in (e for chunks in games for c in chunks for e in c["episodes"]):
+                    trainer.record_episode(info, episode_return, length, model.num_timesteps)
+                model.train()
+                logger.record("time/collect_s", collected - started)
+                logger.record("time/update_s", time.monotonic() - collected)
+                logger.record("time/games", len(games))
+                logger.record("time/missed", pool.missed)
+                logger.record("time/time_elapsed", time.monotonic() - begun)
+                logger.record("time/total_timesteps", model.num_timesteps)
+                trainer.log_metrics(model.num_timesteps, dict(logger.name_to_value))
+                logger.dump(model.num_timesteps)
+                trainer.maybe_checkpoint(model.num_timesteps)
+        finally:
+            self.steps_done = int(model.num_timesteps)
 
     def save_weights(self, directory: Path) -> None:
         self.model.save(Path(directory) / MODEL_FILE)

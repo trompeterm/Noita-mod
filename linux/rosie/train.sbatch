@@ -3,12 +3,13 @@
 #   sbatch linux/rosie/train.sbatch                              # defaults below
 #   NUM_ENVS=2 STEPS=2000 sbatch linux/rosie/train.sbatch        # quick smoke test
 #   GPU=1 NUM_ENVS=32 sbatch --gres=gpu:t4:4 -c 40 linux/rosie/train.sbatch   # render on GPUs
+#   NUM_ENVS=128 sbatch --nodes=4 -c 64 --mem=120G linux/rosie/train.sbatch    # one run on 4 nodes
 # Submit it from your clone of the repo: that code is what trains. The container, GPU
 # libraries, runs and MLflow database are the team's, in $NOITA_SHARED (linux/rosie/README.md).
 #SBATCH --job-name=noita-rl
 #SBATCH --partition=batch              # Rosie CPU nodes (`sinfo -s` lists partitions)
 #SBATCH --nodes=1
-#SBATCH --ntasks=1
+#SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=32             # ~2 cores per game + a few for PPO
 #SBATCH --mem=48G                      # ~1 GB per game + PPO
 #SBATCH --time=12:00:00
@@ -30,9 +31,9 @@ REPO=${REPO:-${SLURM_SUBMIT_DIR:-$PWD}}
 WHO=${USER%%@*}
 RUNS=$NOITA_SHARED/runs/$WHO
 RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-${SLURM_JOB_ID:-local}
-mkdir -p "$RUNS"
+[ -n "${JOIN:-}" ] || mkdir -p "$RUNS"
 # The team database, made once (one job at a time, and writable for teammates).
-if [ -z "${MLFLOW_TRACKING_URI+set}" ]; then
+if [ -z "${MLFLOW_TRACKING_URI+set}" ] && [ -z "${JOIN:-}" ]; then
     MLFLOW_TRACKING_URI="sqlite:///$NOITA_SHARED/mlflow/mlflow.db?timeout=60"
     if [ ! -s "$NOITA_SHARED/mlflow/mlflow.db" ]; then
         mkdir -p "$NOITA_SHARED/mlflow"
@@ -75,16 +76,41 @@ if [ "${GPU:-0}" = 1 ]; then
     export SINGULARITYENV_CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-}
 fi
 
+if [ -n "${JOIN:-}" ]; then  # an extra node of a bigger job (see below): only games, for the trainer at $JOIN
+    echo "node $(hostname)  games $NUM_ENVS for $JOIN"
+    singularity exec --cleanenv "${NV[@]}" --bind "$BINDS" --pwd /repo "$SIF" \
+        env PYTHONPATH=/repo/src NOITA_GAME_DIR=/game NOITA_WORKDIR=/scratch/envs HOME=/scratch/home \
+        NOITA_GPU="$NOITA_GPU" OMP_NUM_THREADS=1 python -m noita_rl.cli games --connect "$JOIN" --count "$NUM_ENVS"
+    exit
+fi
+
+# ASYNC=1, or more than one node: games don't wait for each other (training/games.py). The
+# other nodes run this same script with JOIN set, and share the NUM_ENVS games equally.
+NODES=${SLURM_JOB_NUM_NODES:-1}
+ASYNC_ARGS=()
+[ "${ASYNC:-0}" != 1 ] && [ "$NODES" = 1 ] || ASYNC_ARGS=(--async-games)
+if [ "$NODES" -gt 1 ]; then
+    PORT=$((20000 + SLURM_JOB_ID % 40000))
+    EACH=$((NUM_ENVS / NODES))
+    ASYNC_ARGS+=(--local-envs $((NUM_ENVS - EACH * (NODES - 1))) --port $PORT)
+    # In the environment, not on a command line, which everyone on the node can read.
+    SINGULARITYENV_NOITA_GAMES_KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+    export SINGULARITYENV_NOITA_GAMES_KEY
+    JOIN=$SLURMD_NODENAME:$PORT NUM_ENVS=$EACH REPO=$REPO GAME=$GAME SIF=$SIF srun --nodes=$((NODES - 1)) \
+        --ntasks=$((NODES - 1)) --exclude="$SLURMD_NODENAME" --cpus-per-task="$SLURM_CPUS_PER_TASK" --cpu-bind=none \
+        bash "$REPO/linux/rosie/train.sbatch" &
+fi
+
 echo "run $RUNS/$RUN  code ${COMMIT:-unknown}"
-echo "node $(hostname)  cpus ${SLURM_CPUS_PER_TASK:-?}  envs $NUM_ENVS  gpus ${CUDA_VISIBLE_DEVICES:-none}  scratch $SCRATCH"
+echo "node $(hostname)  cpus ${SLURM_CPUS_PER_TASK:-?}  envs $NUM_ENVS  nodes $NODES  gpus ${CUDA_VISIBLE_DEVICES:-none}  scratch $SCRATCH"
 # In the background, so this script can pass a stop signal on to training and wait while it
 # saves; if the script just died, Slurm would kill training with it.
 singularity exec --cleanenv "${NV[@]}" \
     --bind "$BINDS" --pwd /repo "$SIF" \
     env PYTHONPATH=/repo/src NOITA_GAME_DIR=/game NOITA_WORKDIR=/scratch/envs HOME=/scratch/home NOITA_GPU="$NOITA_GPU" \
     MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
-    NOITA_USER="$WHO" NOITA_GIT="$COMMIT" NOITA_JOB="${SLURM_JOB_ID:-}" \
-    python -m noita_rl.cli train --config "$CONFIG" --num-envs "$NUM_ENVS" \
+    NOITA_USER="$WHO" NOITA_GIT="$COMMIT" NOITA_JOB="${SLURM_JOB_ID:-}" OMP_NUM_THREADS=1 \
+    python -m noita_rl.cli train --config "$CONFIG" --num-envs "$NUM_ENVS" "${ASYNC_ARGS[@]}" \
         ${STEPS:+--steps "$STEPS"} --output "$RUNS/$RUN" $EXTRA &
 TRAINING=$!
 trap 'kill -TERM $TRAINING 2>/dev/null || true' TERM INT
@@ -93,4 +119,5 @@ while true; do  # a signal also ends `wait`, so wait again until training is rea
     wait $TRAINING || STATUS=$?
     kill -0 $TRAINING 2>/dev/null || break
 done
+wait  # the other nodes stop their games and clean up
 exit $STATUS
