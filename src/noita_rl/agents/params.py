@@ -4,7 +4,7 @@ from typing import Any, Self
 
 @dataclass
 class ReinforceParams:
-    learning_rate: float = 1e-3
+    learning_rate: float = 3e-4
     gamma: float = 0.99
     hidden: int = 64
     episodes_per_update: int = 4
