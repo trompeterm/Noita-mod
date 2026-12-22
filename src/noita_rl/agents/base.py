@@ -46,6 +46,7 @@ class Agent(ABC):
         self.seed = seed
         self.steps_done = 0
         self.horizon = 0
+        self.num_envs = 1
 
     @classmethod
     def resolve_config(cls, config: dict[str, Any] | None) -> dict[str, Any]:
