@@ -21,8 +21,8 @@ Aborted jobs (not results): 316320 disk-full at 30 envs; 316323 idle-table train
 | e5-mines-entropy | `7daf38b` / 316382 | `entropy_coef` 0.01 → 0.05 on `49ac489` | mean died `y` vs e2; `length` spread | done; neither column moved as written |
 | e6-mines-starts | `3ed1099` / 316536 | exploring starts from `depth ≥ 2` deaths, `failure_p=0.5`, on e3 PEB | `reason=won` or `depth ≥ 3`; `start=failure` on short `length` | done; neither named column moved |
 | e7-mines-starts-door | `3ed1099` / 316537 | same as e6 with `start_min_depth=1` (Zero-Search mass at the door) | `depth ≥ 3` / `won` vs e6; more `start=failure` at `depth=1` | done; door-failure count held; no win |
-| e8-mines-counts | TBD | Bellemare `1/√n` on `floor(max(0,y)/64)`, `count_coef=0.05`, on e3 PEB | share of episodes with `depth ≥ 3` vs e3 0/48 | queued |
-| e9-mines-gamma | TBD | combat `gamma` 0.995 → 0.999 on e3 PEB | mean died `y` vs e3 355 | queued |
+| e8-mines-counts | `4b7633a` / 316553 | Bellemare `1/√n` on `floor(max(0,y)/64)`, `count_coef=0.05`, on e3 PEB | share of episodes with `depth ≥ 3` vs e3 0/48 | queued |
+| e9-mines-gamma | `4b7633a` / 316554 | combat `gamma` 0.995 → 0.999 on e3 PEB | mean died `y` vs e3 355 | queued |
 
 Keep every diverged run. One seed is a debug run.
 
@@ -107,14 +107,14 @@ Keep every diverged run. One seed is a debug run.
 
 ## 2026-12-22 · e8-mines-counts (train, on e3 PEB)
 
-- **Run.** Worktree `/home/ad.msoe.edu/grayc/git/mentoring/noita-snaps/e8-mines-counts`. 16 envs, 200k, seed 0, `configs/ppo_mines_counts.toml`. SHA TBD.
+- **Run.** Worktree `/home/ad.msoe.edu/grayc/git/mentoring/noita-snaps/e8-mines-counts` at `4b7633a`. 16 envs, 200k, seed 0, `configs/ppo_mines_counts.toml`. Job 316553.
 - **Technique.** Tabular count bonus `β / √(n+1)` (Bellemare et al. 2016 unvisiting; Sutton 2.7 UCB). Situation: Bellemare’s CTS/PixelCNN was for 42×42 Atari pixels. This tree’s packet `y` is already tabular. e3 occupancy reaches y 935 (`depth` 2) and never `depth ≥ 3` (y ≥ 1024). Packet `depth` bins are 512 px, so the remaining 90 px would share one depth key; the table is `floor(max(0, y) / 64)` instead. Sutton: `i_t` is a different MDP (reward hypothesis 3.2); not PBRS.
 - **Hypothesis.** Share of episodes with packet `depth ≥ 3` is above e3’s 0/48. Do not read `return` as success (`i_t` is not in `episodes.csv` `return`).
 - **Varied.** `PpoAgent.count_coef = 0.05` on GAE reward only. Left: RE3, RND, `γ`, entropy, starts, Φ, cap.
 
 ## 2026-12-22 · e9-mines-gamma (train, on e3 PEB)
 
-- **Run.** Worktree `/home/ad.msoe.edu/grayc/git/mentoring/noita-snaps/e9-mines-gamma`. 16 envs, 200k, seed 0, `configs/ppo_mines_gamma.toml`. SHA TBD.
+- **Run.** Worktree `/home/ad.msoe.edu/grayc/git/mentoring/noita-snaps/e9-mines-gamma` at `4b7633a`. 16 envs, 200k, seed 0, `configs/ppo_mines_gamma.toml`. Job 316554.
 - **Technique.** Discount `γ` (Sutton 3.3–3.4; [reward.md](index/reward.md)). Situation: Atari/Procgen PPO often uses 0.99 (~100 steps). This tree’s combat default is 0.995 (~200 agent steps). e3’s deepest deaths are thousands of agent steps from spawn; win is y ≥ 1024. 0.999 is ~1000 agent steps — still shorter than the 8 min clock (7200 agent steps at `action_repeat=4`), longer than 0.995.
 - **Hypothesis.** Mean died `y` is above e3’s 355. Watch `depth ≥ 3` / `won` but do not treat them as the named column (horizon change is not an exploration bonus).
 - **Varied.** `[ppo] gamma = 0.999`. Left: counts, RE3, entropy, starts, Φ, `F = γΦ′ − Φ`.
