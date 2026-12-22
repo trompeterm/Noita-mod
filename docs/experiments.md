@@ -14,11 +14,13 @@ Aborted jobs (not results): 316320 disk-full at 30 envs; 316323 idle-table train
 | --- | --- | --- | --- | --- |
 | 316325 mines-reward-check | play | none (random) | `reason`, `depth` | done |
 | 316337 e1-mines-pbrs | integer Φ | integer-depth PBRS + clawback | died `return` ≤ 0; `depth` ≥ 1 | done |
-| 316355 e1-mines-pbrs-y | `3a7cafb-modified` | `Φ ∝ max(0,y)` | `depth` not all 0; died `return` ≤ 0 | running (old `floor(y/512)` logger) |
-| e2-mines-depth | `49ac489` / 316376 | packet `depth` 0 iff `y<0`; living cost forest only | died `depth` ≥ 1; died `return` ≤ 0; mean died `y` | running |
-| e3-mines-peb | `f724da4` / 316377 | GAE bootstrap on `truncated` (Pardo) | timeout `return` vs died; not more `reason=died` | running |
-| e4-mines-gamma-f | `f2d3289` / 316378 | `F = γΦ′ − Φ` (`mines_gamma`) on `49ac489` | died `return` ≤ 0; mean died `y` | running |
-| e5-mines-entropy | `7daf38b` / 316382 | `entropy_coef` 0.01 → 0.05 on `49ac489` | mean died `y` vs e2; `length` spread | running |
+| 316355 e1-mines-pbrs-y | `3a7cafb-modified` | `Φ ∝ max(0,y)` | `depth` not all 0; died `return` ≤ 0 | done (old `floor(y/512)` logger) |
+| e2-mines-depth | `49ac489` / 316376 | packet `depth` 0 iff `y<0`; living cost forest only | died `depth` ≥ 1; died `return` ≤ 0; mean died `y` | done; held |
+| e3-mines-peb | `f724da4` / 316377 | GAE bootstrap on `truncated` (Pardo) | timeout `return` vs died; not more `reason=died` | done; timeout `return` held; deepest y |
+| e4-mines-gamma-f | `f2d3289` / 316378 | `F = γΦ′ − Φ` (`mines_gamma`) on `49ac489` | died `return` ≤ 0; mean died `y` | done; `return` held; occupancy **did not** |
+| e5-mines-entropy | `7daf38b` / 316382 | `entropy_coef` 0.01 → 0.05 on `49ac489` | mean died `y` vs e2; `length` spread | done; neither column moved as written |
+| e6-mines-starts | *(e6 SHA)* | exploring starts from `depth ≥ 2` deaths, `failure_p=0.5`, on e3 PEB | `reason=won` or `depth ≥ 3`; `start=failure` on short `length` | launching |
+| e7-mines-starts-door | *(e7 SHA)* | same as e6 with `start_min_depth=1` (Zero-Search mass at the door) | `depth ≥ 3` / `won` vs e6; more `start=failure` at `depth=1` | launching |
 
 Keep every diverged run. One seed is a debug run.
 
@@ -44,51 +46,66 @@ Keep every diverged run. One seed is a debug run.
 
 ## 2026-12-22 · 316355 · e1-mines-pbrs-y (train)
 
-- **Run.** `output/runs/20261222-000741-e1-mines-pbrs-y-316355`. Same PPO and budget as 316337. Keep 316337. `code 3a7cafb-modified`. Still running (~173k / 24 episodes at the row below).
+- **Run.** `output/runs/20261222-000741-e1-mines-pbrs-y-316355`. Same PPO and budget as 316337. Keep 316337. `code 3a7cafb-modified`. Finished 198928 steps / 27 episodes.
 - **Technique.** Potential-based shaping (Ng, Harada, Russell 1999). Textbook Φ of a state coordinate. Situation matches 316337’s occupancy (y up to 436, never 512): `F` must be nonzero on that range. Sutton: shaping is a transform of `R` (ch. 3); two-sided `F = Φ(s′) − Φ(s)` with death `Φ=0` telescopes (net shaping 0 from forest spawn).
 - **Hypothesis.** `episodes.csv` `depth` is not all 0 (316337: 19/19 depth 0). Died `return` stays ≤ 0.
 - **Varied.** `Φ = mines_depth_scale × max(0, y) / 512` in `NoitaRules.agent_reward`. Left: living cost, 8 min cap, `γ`, GAE truncation, RND, failure restarts, PPO knobs, `win_depth`.
-- **Log.** 24 episodes, all `depth` 0 under `floor(y/512)`. `reason`: 17 `died`, 7 `timeout`. Died `return` all ≤ 0 (mean ≈ −3.7). Died `y` 121–441 (gold). One timeout at `y=-6.5` return −6.48; other timeouts `y` 63–379, returns ≈ −5.2…−6.0 (matches forest-style `per_step` taxed for the full 480 s even underground). Best y 441. No `won`.
-- **Claim.** Died-return **held**. `depth` **did not move** because the column lumps forest and the mines entrance. They *are* in the mines (`y`, gold). Do not treat all-zero `depth` as “never entered.” Timeout return is still worse than death (Pardo not applied; living cost on depth 0 = whole map).
+- **Log.** 27 episodes, all `depth` 0 under `floor(y/512)`. `reason`: 17 `died`, 10 `timeout`. Died `return` all ≤ 0 (mean −3.70). Died `y` mean 238, max 441 (gold). Timeout `return` mean −5.69; 4/10 timeouts `y<0`. No `won`.
+- **Claim.** Died-return **held**. `depth` **did not move** because the column lumps forest and the mines entrance. They *are* in the mines (`y`, gold). Timeout return is still worse than death (Pardo not applied; living cost on integer depth 0 = whole map).
 
 ## 2026-12-22 · e2-mines-depth (train)
 
 - **Technique.** Markov observation (Sutton 3; [state.md](index/state.md)): packet `depth` must distinguish forest from the mines. Reward hypothesis (3.2; [reward.md](index/reward.md)): `per_step` on integer depth 0 taxes the entrance (gold, deaths at y 121–441) the same as the sky. Logger writes `packet.depth` and prints `y`; `compare` reports `mean_y` / `max_y`. Situation: 316355 occupancy is already underground.
 - **Hypothesis.** Majority of `reason=died` have `depth ≥ 1`. Died `return` stays ≤ 0. Mean died `y` is not below 316355 (~230) — living cost no longer pays for leaving the mines. Timeout `return` on episodes with `y ≥ 0` is closer to 0 than 316355’s ≈ −5.5 (no underground tax).
 - **Varied.** Packet `depth` = 0 if y < 0 else `1 + floor(y/512)`; living cost only if y < 0; logger copies `packet.depth`. Win still `floor(y/512) ≥ mines_win_depth`. Left: RND, NGU, RE3, failure restarts, GAE truncation bootstrap, `γ` in `F`, PPO, cap.
-- **Log.** `reason`, `return`, `length`, `depth`, `y`. `depth ≥ 2` is the old y ≥ 512 line.
-- **Claim.** After the run. One seed.
+- **Log.** 42 episodes. Died 30 / timeout 12. Died `depth ≥ 1`: 28/30. Died `return` all ≤ 0 (mean −2.10). Died `y` mean 270 (316355: 238), max 713. Timeout `return` mean −1.83 (316355: −5.69). `depth ≥ 2`: 3 episodes. No `won`.
+- **Claim.** All three **held** (one seed). Logger/encoding now matches occupancy. Forest tax off underground. Next bottleneck named in advance was `depth ≥ 2` / y ≥ 512 — it moved (max y 713). Win is still `floor(y/512) ≥ 2` (y ≥ 1024, packet `depth ≥ 3`).
 
 ## 2026-12-22 · e3-mines-peb (train, after e2 SHA)
 
 - **Technique.** Partial-episode bootstrapping (Pardo, Tavakoli, Levdik, Kormushev, ICML 2018). Situation: Hopper-style time-unlimited task with a clock to recycle envs; 316337/316355 timeouts are a large fraction of episodes and `_gae` treats them as death. Mines win is not “finish before T”; `mines_max_steps` is a recycle cap. Sutton: episodic vs continuing (3.3); a timeout is not a terminal of the original MDP. CleanRL ORs the flags; this change is GAE only.
 - **Hypothesis.** Mean timeout `return` rises relative to 316355 (less “ending is good”). `reason=died` share does not jump (PEB must not become a death bonus). Died `return` stays ≤ 0.
 - **Varied.** `_gae` bootstraps `V(s′)` on `truncated`, zeros only on `terminated`; λ-recursion still cuts at both. Left: Φ, depth encoding, entropy, RND, starts.
-- **Log.** `reason`, `return`, `length`, `depth`, `y`.
-- **Claim.** After the run. Built on e2’s encoding so `depth` is readable.
+- **Log.** 48 episodes. Died 36 / timeout 12 (died share 75% vs e2 71%). Timeout `return` mean −0.76 (316355 −5.69, e2 −1.83). Died `return` mean −1.38; one died `return` +0.17 (gold 63 at y 193, not a Φ death farm). Died `y` mean 355, max **935**. `depth ≥ 2`: 8 episodes (6 died, 2 timeout). No `won`.
+- **Claim.** Timeout-return **held**. Died-share “no jump” **held** (75% vs 71%). Died `return` ≤ 0 **did not** (1/36). Deepest occupancy of the night; still short of y ≥ 1024. One seed.
 
 ## 2026-12-22 · e4-mines-gamma-f (train, after e2 SHA)
 
 - **Technique.** Potential-based shaping (Ng 1999): `F = γΦ(s′) − Φ(s)`. Grzes 2017: `Φ(s_N)=0` at the stop state (already the death clawback). Situation: e2’s live `F` is `Φ′ − Φ`. Combat `gamma = 0.995`. Sutton: shaping is a transform of `R`.
 - **Hypothesis.** Died `return` stays ≤ 0 (γ discount of Φ′ is a smaller step bonus, not a death farm). Mean died `y` is not below e2.
 - **Varied.** Lua `F = mines_gamma * phi - prev` with `mines_gamma = 0.995`. Left: GAE, entropy, counts, cap.
-- **Log.** `reason`, `return`, `y`, `depth`.
-- **Claim.** After the run.
+- **Log.** 20 episodes. Died 7 / timeout 13. Died `return` all ≤ 0 (mean **−14.2**). Died `y` mean 248 (e2 270). 11/13 timeouts `y<0` (mean timeout y −208). `depth ≥ 1` only 45% of episodes. Max y 538. No `won`.
+- **Claim.** Died `return` ≤ 0 **held**. Mean died `y` not below e2 **did not**. `F = γΦ′ − Φ` leaks `−(1−γ)Φ` while sitting at depth, a living cost for being underground; timeouts fled to the forest. Do not stack this on e3.
 
 ## 2026-12-22 · e5-mines-entropy (train, after e2 SHA)
 
 - **Technique.** Entropy bonus on the PPO objective (Mnih A3C; Cobbe et al. 2019 Procgen; Andrychowicz 2020 MuJoCo). Situation split: Cobbe measured extra entropy helping *generalization* on a small level set, not sparse-reward depth. Andrychowicz found **no** gain on MuJoCo. This tree is one vanilla mines map, on-policy PPO, `entropy_coef = 0.01` today. Sutton: entropy in the objective is a different \(J\) than expected return (compare SAC).
 - **Hypothesis.** Mean died `y` does **not** exceed e2 (entropy is not directed down). `length` spread (std of died `length`) is higher than e2.
 - **Varied.** `entropy_coef` 0.05 in `configs/ppo_mines.toml`. Left: Φ, GAE, RND, starts.
-- **Log.** `reason`, `return`, `length`, `y`, `depth`.
-- **Claim.** After the run.
+- **Log.** 28 episodes. Died 12 / timeout 16. Died `y` mean 295 (e2 270). Died `length` std 916 (e2 979). All 16 timeouts `y<0`. `depth ≥ 1` 36% of episodes. Max y 573. No `won`.
+- **Claim.** “Died `y` does not exceed e2” **did not** (295 > 270). “`length` spread higher” **did not** (916 < 979). Timeouts are sky occupancy, same as e4’s forest collapse. Cobbe’s entropy fact was Procgen generalization, not mines depth.
+
+## 2026-12-22 · e6-mines-starts (train, on e3 PEB)
+
+- **Technique.** Exploring starts / failure restarts (Sutton 5.3; Zero-Search STS2; AlphaDefect ~50% combat restarts). Situation: e3 dies at y ~900 after reaching `depth ≥ 2`, then the next episode is a new process at forest spawn, so GPI rarely sees the last 90 px. Skills already snapshot on death; mines was ignoring the snap and killing the process. Same-biome teleport is closer to AlphaDefect than Go-Explore (no guaranteed return-to-cell across seeds). Sutton: changing the start distribution changes `μ(s)`.
+- **Hypothesis.** Some episode has `reason=won` or packet `depth ≥ 3` (y ≥ 1024). Episodes with `start=failure` are shorter than `start=live` (practice from the bottleneck). Died `return` stays ≤ 0 except gold (e3’s +0.17 pattern).
+- **Varied.** `MinesStarts` `failure_p=0.5`, `start_min_depth=2`; keep process and teleport on those snaps. Left: counts, RND, γ-F, entropy, cap, Φ.
+- **Log.** `reason`, `return`, `length`, `depth`, `y`, `start`.
+- **Claim.** After the run. One seed.
+
+## 2026-12-22 · e7-mines-starts-door (train, on e3 PEB)
+
+- **Technique.** Zero-Search allocation: restarts in proportion to where runs are lost. e3 lost most episodes at `depth=1` (y ~200–440). Same restore machinery as e6; the one variable is `start_min_depth=1`.
+- **Hypothesis.** More `start=failure` rows at `depth=1` than e6. `depth ≥ 3` / `won` is not higher than e6 (door practice is not the 1024 px bottleneck). Died `return` ≤ 0 except gold.
+- **Varied.** `start_min_depth=1`. Left: `failure_p`, PEB, Φ, counts.
+- **Log.** `reason`, `depth`, `start`, `length`, `y`.
+- **Claim.** After the run. One seed.
 
 ## Backlog (one variable each)
 
 | If the next bottleneck is | Technique (index) | Column to move |
 | --- | --- | --- |
-| Still dying at y ~200–440, never y ≥ 512 | Tabular `1/√n` on a `y` bin (Bellemare 2016; packet is not pixels). Or RE3 k-NN on `sensor_vector` (Seo 2021, A2C MiniGrid). Or RND (Burda 2018; dual value heads; pixel/Montezuma mismatch) | `depth ≥ 2` (y ≥ 512). Do not read `return` as success |
+| e6 still dies at y ~900, never y ≥ 1024 | Tabular `1/√n` on a `y` bin (Bellemare 2016; packet is not pixels). Or RE3 k-NN on `sensor_vector` (Seo 2021, A2C MiniGrid) | share of episodes with `depth ≥ 3`. Do not read `return` as success |
 | Occupancy collapses to the door *within* an episode | NGU episodic k-NN (Badia 2020); life-long RND goes to 0 on a small set | `depth ≥ 2` on long `length` |
-| Never practices from the door | Failure-state / exploring starts (Sutton 5.3; Zero-Search, AlphaDefect) | `depth ≥ 2` on **short** `length` |
 | Forest tax already off and `y` still stuck | Keep Φ; do not add a death bonus (316281) | died `return` must stay ≤ 0 |
 | Overfit one biome seed | Procgen pool size (Cobbe); this world is one vanilla map per process reset | held-out evaluate, not train `return` |

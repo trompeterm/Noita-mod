@@ -205,6 +205,28 @@ class Curriculum:
         )
 
 
+@dataclass
+class MinesStarts:
+    failure_p: float = 0.5
+    min_depth: int = 2
+    snapshots: list[_Snapshot] = field(default_factory=list)
+
+    def observe(self, reason: str, depth: int, snap_text: str | None) -> None:
+        if reason != "died" or snap_text is None or depth < self.min_depth:
+            return
+        self.snapshots.append(_Snapshot(blueprint="", snap_text=snap_text))
+        self.snapshots = self.snapshots[-20:]
+
+    def sample(self, rng: "random.Random") -> str | None:
+        if rng.random() >= self.failure_p:
+            return None
+        for snap in self.snapshots:
+            if snap.uses < SNAPSHOT_REUSE:
+                snap.uses += 1
+                return snap.snap_text
+        return None
+
+
 def curriculum_named(name: str) -> Curriculum | None:
     if name == "skills":
         return Curriculum()

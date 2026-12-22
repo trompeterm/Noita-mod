@@ -187,7 +187,13 @@ function NoitaRun.start_room(from_snapshot)
         if not E.mines_spawn then
             E.mines_spawn = {x = x, y = y}
         end
-        EntitySetTransform(E.player, E.mines_spawn.x, E.mines_spawn.y)
+        if from_snapshot and snap_player then
+            EntitySetTransform(E.player, snap_player.x, snap_player.y)
+            local damage = NoitaRl.component("DamageModelComponent")
+            if damage then ComponentSetValue2(damage, "hp", math.max(0.05, snap_player.hp)) end
+        else
+            EntitySetTransform(E.player, E.mines_spawn.x, E.mines_spawn.y)
+        end
         local character = NoitaRl.component("CharacterDataComponent")
         if character then ComponentSetValue2(character, "mVelocity", 0, 0) end
     elseif from_snapshot then

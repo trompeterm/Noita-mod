@@ -11,6 +11,8 @@ class HeadlessEnvParams:
     room: int = 1
     overlay: bool = False
     gpu: str = ""
+    failure_p: float = 0.0
+    start_min_depth: int = 2
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:

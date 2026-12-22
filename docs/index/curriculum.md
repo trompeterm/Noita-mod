@@ -2,7 +2,7 @@
 
 Sutton: exploring starts (ch. 5.3) and the on-policy state distribution (ch. 9) determine what GPI sees. A policy that is optimal on a small set of start states need not be optimal on the test distribution.
 
-**Here.** Default train `world = mines`. Skills caves are dump/verify probes. `episodes.csv` logs `reason`, `return`, `length`. Inverse-visit / frontier sampling and failure snapshots exist on the skills course path.
+**Here.** Default train `world = mines`. Skills caves are dump/verify probes. `episodes.csv` logs `reason`, `return`, `length`. Inverse-visit / frontier sampling and failure snapshots exist on the skills course path. Mines: `MinesStarts` (`failure_p`, `start_min_depth`) stores death snapshots at packet `depth ≥ start_min_depth` and, on a hit, skips the process kill so Lua teleports in the same biome. Live starts still kill the process (fresh forest spawn). `episodes.csv` `start` is `live` or `failure`.
 
 ## Level-pool size and overfitting
 

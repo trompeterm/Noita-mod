@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import gymnasium as gym
 import numpy as np
 
-from noita_rl.catalog.curriculum import Assignment, Curriculum, Outcome
+from noita_rl.catalog.curriculum import Assignment, Curriculum, MinesStarts, Outcome
 from noita_rl.combat import SHOP_HEAD_INDEX, combat_action_space
 from noita_rl.episode import CourseProgress, episode_info, step_from_packets
 from noita_rl.game.headless import HeadlessGame
@@ -25,6 +25,7 @@ class CourseEnv(gym.Env):
         game: "Game",
         *,
         curriculum: Curriculum | None = None,
+        mines_starts: MinesStarts | None = None,
         room: int = 1,
         action_repeat: int = 4,
         rng_seed: int = 0,
@@ -35,6 +36,8 @@ class CourseEnv(gym.Env):
             raise ValueError(msg)
         self.game = game
         self.curriculum = curriculum
+        self.mines_starts = mines_starts
+        self._start = "live"
         self._rng = random.Random(rng_seed)
         self.action_repeat = action_repeat
         self._progress = CourseProgress(room=room)
@@ -80,16 +83,23 @@ class CourseEnv(gym.Env):
         room = (options or {}).get("room", self._progress.room)
         self._validate_room(room)
         self._needs_reset = True
+        snap_text = None
+        self._start = "live"
         if self.curriculum is not None:
             self._assignment = self.curriculum.sample(self._rng)
+            self._start = self._assignment.start.value
             packet = self.game.reset(self._assignment)
         else:
             self._assignment = None
-            packet = self.game.reset(room=room)
+            if self.mines_starts is not None:
+                snap_text = self.mines_starts.sample(self._rng)
+                self._start = "failure" if snap_text else "live"
+            packet = self.game.reset(room=room, snap_text=snap_text)
         self._packet = packet
         self._progress.room = room
         self._needs_reset = False
         extra = _assignment_info(self._assignment, packet)
+        extra["start"] = self._start
         return sensor_vector(packet), episode_info(packet, self._progress, extra=extra)
 
     def _read_snap(self) -> str | None:
@@ -98,10 +108,14 @@ class CourseEnv(gym.Env):
         return None
 
     def _observe_terminal(self, packet: AgentPacket) -> None:
-        if self.curriculum is None or self._assignment is None or not packet.terminal:
+        if not packet.terminal:
             return
         reason = packet.reason.name.lower()
         snap = self._read_snap() if packet.reason == Reason.DIED else None
+        if self.mines_starts is not None:
+            self.mines_starts.observe(reason, packet.depth, snap)
+        if self.curriculum is None or self._assignment is None:
+            return
         self.curriculum.observe(
             Outcome(
                 skill=self._assignment.skill,
@@ -120,6 +134,7 @@ class CourseEnv(gym.Env):
     ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         self._needs_reset = True
         extra = _assignment_info(self._assignment, previous)
+        extra["start"] = self._start
         info = episode_info(previous, self._progress, extra=extra)
         info.update(reason=reason, is_success=False, course_complete=False)
         return sensor_vector(previous), 0.0, False, True, info
@@ -154,6 +169,7 @@ class CourseEnv(gym.Env):
         self._needs_reset = result.needs_reset
         if self._assignment is not None:
             result.info.update(_assignment_info(self._assignment, packet))
+        result.info["start"] = self._start
         if result.needs_reset:
             self._observe_terminal(packet)
         return result.obs, result.reward, result.terminated, result.truncated, result.info

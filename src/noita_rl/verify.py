@@ -21,7 +21,7 @@ from noita_rl.catalog.cave import (
     build_workshop_drill,
     steel_ratio,
 )
-from noita_rl.catalog.curriculum import Curriculum, MixKind, Outcome, StartKind
+from noita_rl.catalog.curriculum import Curriculum, MinesStarts, MixKind, Outcome, StartKind
 from noita_rl.catalog.load import load_course
 from noita_rl.catalog.nre3 import decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
@@ -442,6 +442,19 @@ def test_catalog() -> None:
     check("catalog.roundtrip", cond=decode(encode(big)).spawn == big.spawn)
 
 
+def test_mines_starts() -> None:
+    mines = MinesStarts(failure_p=1.0, min_depth=2)
+    mines.observe("died", 1, "player:1,2,3")
+    mines.observe("timeout", 3, "player:1,2,3")
+    mines.observe("died", 2, "player:10,700,0.1")
+    check("mines_starts.depth_gate", cond=len(mines.snapshots) == 1)
+    taken = {mines.sample(random.Random(i)) for i in range(8)}
+    check("mines_starts.sample", cond="player:10,700,0.1" in taken)
+    skip = MinesStarts(failure_p=0.0, min_depth=2)
+    skip.observe("died", 2, "player:10,700,0.1")
+    check("mines_starts.live", cond=skip.sample(random.Random(0)) is None)
+
+
 def test_gym_space_contains() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         env = CourseEnv(SimGame(Path(tmp)), action_repeat=1)
@@ -585,6 +598,7 @@ def main() -> int:
     test_fixture()
     test_load_course_and_config()
     test_catalog()
+    test_mines_starts()
     test_sensor_and_spaces()
     test_manufactured_episodes()
     test_reason_stats()
