@@ -106,6 +106,7 @@ end
 local function heal(frames)
     local damage = component("DamageModelComponent")
     if damage then
+        ComponentSetValue2(damage, "max_hp", 4)
         ComponentSetValue2(damage, "hp", 4)
         ComponentSetValue2(damage, "invincibility_frames", frames)
     end

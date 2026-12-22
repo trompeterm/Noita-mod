@@ -170,7 +170,7 @@ function NoitaRun.start_room(from_snapshot)
     if snap_loadout then
         local hp, gold = string.match(snap_loadout, "hp=([%d%.%-]+),gold=(%d+)")
         noita_rl_apply_loadout(E.player, {player = {
-            hp = hp and tonumber(hp) or 4,
+            hp = mines and 4 or (hp and tonumber(hp) or 4),
             gold = gold and tonumber(gold) or 0,
             inventory = {
                 {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
@@ -189,8 +189,6 @@ function NoitaRun.start_room(from_snapshot)
         end
         if from_snapshot and snap_player then
             EntitySetTransform(E.player, snap_player.x, snap_player.y)
-            local damage = NoitaRl.component("DamageModelComponent")
-            if damage then ComponentSetValue2(damage, "hp", math.max(0.05, snap_player.hp)) end
         else
             EntitySetTransform(E.player, E.mines_spawn.x, E.mines_spawn.y)
         end
