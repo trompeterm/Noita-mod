@@ -9,22 +9,12 @@ function NoitaRules.room_result(room, ox, oy)
     local damage = NoitaRl.component("DamageModelComponent")
     local x, y = EntityGetTransform(E.player)
 
-    if damage and ComponentGetValue2(damage, "hp") <= 0.04 then return false, "died", 2 end
     local world = ModSettingGet("noita_rl.world") or "skills"
+    if world == "mines" and (GameHasFlagRun("ending_game_completed") or M.in_the_work(BiomeMapGetName(x, y))) then
+        return true, "the work", 5
+    end
+    if damage and ComponentGetValue2(damage, "hp") <= 0.04 then return false, "died", 2 end
     if world == "mines" then
-        local name = BiomeMapGetName(x, y) or ""
-        local hp = damage and ComponentGetValue2(damage, "hp") or 0
-        if M.in_holy_mountain(name) and hp > 0.1 then
-            local row = math.floor(y / 512)
-            if run.holy_row ~= row then
-                run.holy_row = row
-                run.holy_count = (run.holy_count or 0) + 1
-            end
-            local need = tonumber(ModSettingGet("noita_rl.mines_win_holy")) or 1
-            if run.holy_count >= need then
-                return true, "holy mountain " .. run.holy_count, 5
-            end
-        end
         if steps >= M.mines_max_steps then
             return false, "timed out after " .. seconds, 4
         end

@@ -2,7 +2,7 @@
 
 Sutton: exploring starts (ch. 5.3) and the on-policy state distribution (ch. 9) determine what GPI sees. A policy that is optimal on a small set of start states need not be optimal on the test distribution.
 
-**Here.** Default train `world = mines`. Skills caves are dump/verify probes. `episodes.csv` logs `reason`, `return`, `length`. Inverse-visit / frontier sampling and failure snapshots exist on the skills course path. Mines live reset starts a new process (fresh biome, forest spawn). Mines `won` is holy mountain (`mines_win_holy` distinct rows), not `floor(y/512) ≥ 2`.
+**Here.** Default train `world = mines`. Skills caves are dump/verify probes. `episodes.csv` logs `reason`, `return`, `length`. Inverse-visit / frontier sampling and failure snapshots exist on the skills course path. Mines live reset starts a new process (fresh biome, forest spawn). Mines `won` is The Work (`ending_game_completed` / `$biome_boss_victoryroom`). Holy mountain is a biome on the path (`biome_id`), not a terminal.
 
 ## Level-pool size and overfitting
 

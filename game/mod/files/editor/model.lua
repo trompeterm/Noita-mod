@@ -218,9 +218,9 @@ function M.biome_id(name)
     return 0
 end
 
-function M.in_holy_mountain(name)
+function M.in_the_work(name)
     if type(name) ~= "string" then return false end
-    return string.find(string.lower(name), "holymountain", 1, true) ~= nil
+    return string.find(string.lower(name), "boss_victoryroom", 1, true) ~= nil
 end
 
 function M.outside(room, ox, oy, x, y)

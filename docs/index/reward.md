@@ -40,7 +40,7 @@ Not PBRS (can create cycles or a new optimum):
 
 **Sutton.** Shaping is not in the book as a named theorem. It is a transformation of \(R\), which is part of the environment (ch. 3). PBRS is the known condition under which \(v_*\) of the original problem is recovered (up to Φ).
 
-**Here.** Mines depth: `Φ = mines_depth_scale × max(0, y) / 512`, `F = Φ(s′) − Φ(s)` (not `γΦ(s′) − Φ(s)`; Ng’s `γ` is missing). Death `Φ = 0` (clawback). `per_step` only for `y < 0` (forest). Packet `depth` is 0 above ground and `1 + floor(y / 512)` in the mines. Mines `won` is holy mountain (`BiomeMapGetName` / `mines_win_holy`), not `floor(y/512) ≥ 2`. Skills `reach_goal` uses `goal_progress_scale * Δdistance`. Amounts stay in Lua.
+**Here.** Mines depth: `Φ = mines_depth_scale × max(0, y) / 512`, `F = Φ(s′) − Φ(s)` (not `γΦ(s′) − Φ(s)`; Ng’s `γ` is missing). Death `Φ = 0` (clawback). `per_step` only for `y < 0` (forest). Packet `depth` is 0 above ground and `1 + floor(y / 512)` in the mines. Mines `won` is The Work (`ending_game_completed` or `$biome_boss_victoryroom`), not holy mountain and not `floor(y/512) ≥ 2`. Skills `reach_goal` uses `goal_progress_scale * Δdistance`. Amounts stay in Lua.
 
 Episodic PBRS: Grzes 2017, [AAMAS](https://aamas.csc.liv.ac.uk/Proceedings/aamas2017/pdfs/p565.pdf) — in finite-horizon / episodic MDPs, `Φ` at the state where a trajectory stops must be 0 or policy ranking can change. The mines death clawback is that boundary term. The live `F` still omits `γ`.
 

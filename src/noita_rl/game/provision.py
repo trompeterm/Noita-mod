@@ -85,7 +85,6 @@ def provision(
         "noita_rl._version": 2.0,
         "noita_rl.mode": "agent",
         "noita_rl.world": "skills",
-        "noita_rl.mines_win_holy": 1.0,
         "noita_rl.play_course": str(_SLOT),
         "noita_rl.agent_overlay": overlay,
     }

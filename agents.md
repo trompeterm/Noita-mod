@@ -84,7 +84,7 @@ from `NoitaRun.start_room` with the hp, gold, and wand spell id written at that 
 | 2 | died | Player `DamageModelComponent` hp is at or below the cutoff in `room_result`. Checked first. |
 | 3 | left_room | `EditorModel.outside` is true for the player. |
 | 4 | timeout | Steps reach `EditorModel.max_steps` (or `mines_max_steps` in mines) and the objective is not `survive`. |
-| 5 | won | Mines: `BiomeMapGetName` is holy mountain (`$biome_holymountain`) this episode at least `noita_rl.mines_win_holy` distinct `floor(y/512)` rows (default 1 = first mountain). |
+| 5 | won | Mines: `GameHasFlagRun("ending_game_completed")` or `BiomeMapGetName` is The Work (`$biome_boss_victoryroom`). |
 
 `NoitaRules.agent_reward` in `rules.lua` adds, from `EditorModel.rewards` in `model.lua` for that
 objective: the per-step term, an hp drop, a gold increase, an alive-count drop
@@ -93,7 +93,7 @@ in `EditorModel.goal_distance`, scaled by `EditorModel.goal_progress_scale`.
 
 ## Mines
 
-`noita_rl.world = mines` keeps the vanilla biome map (`init.lua` does not replace biomes or freeze the world seed). The editor room is not stamped and the player is not teleported onto it. `left_room` is not used. Win is entering a holy mountain (`EditorModel.in_holy_mountain` on `BiomeMapGetName`) `mines_win_holy` times this episode, counted by distinct `floor(y/512)` rows so later mountains can raise the bar. Packet `biome_id` is the first match in `EditorModel.biome_keys`. Packet and `episodes.csv` `depth` is 0 for `y < 0` (forest) and `1 + floor(y / 512)` underground, so mines entry is `depth ≥ 1`. Shaping is potential-based: `Φ = mines_depth_scale × max(0, y) / 512`, `F = Φ(s′) − Φ(s)`, death sets `Φ = 0` (clawback of last `Φ`). Living cost is forest only (`y < 0`). The time cap stays in `EditorModel.mines_max_steps` and `mines_rewards` in `model.lua`. Live episode reset starts a new Noita process (fresh biome, forest spawn). `NoitaRl.heal` restores `max_hp` and `hp` to 4. The headless instance copies `game/mod` onto each env; the container SIF is not rebuilt for Lua.
+`noita_rl.world = mines` keeps the vanilla biome map (`init.lua` does not replace biomes or freeze the world seed). The editor room is not stamped and the player is not teleported onto it. `left_room` is not used. Win is The Work: `GameHasFlagRun("ending_game_completed")` or `EditorModel.in_the_work` on `BiomeMapGetName` (`$biome_boss_victoryroom`). Holy mountains are states on the path, not terminals. Packet `biome_id` is the first match in `EditorModel.biome_keys`. Packet and `episodes.csv` `depth` is 0 for `y < 0` (forest) and `1 + floor(y / 512)` underground, so mines entry is `depth ≥ 1`. Shaping is potential-based: `Φ = mines_depth_scale × max(0, y) / 512`, `F = Φ(s′) − Φ(s)`, death sets `Φ = 0` (clawback of last `Φ`). Living cost is forest only (`y < 0`). The time cap stays in `EditorModel.mines_max_steps` and `mines_rewards` in `model.lua`. Live episode reset starts a new Noita process (fresh biome, forest spawn). `NoitaRl.heal` restores `max_hp` and `hp` to 4. The headless instance copies `game/mod` onto each env; the container SIF is not rebuilt for Lua.
 
 While a result is on screen, `noita_editor_pre_update` releases the controls.
 `NoitaAgent.HOLD_FRAMES` is how long that hold lasts.
