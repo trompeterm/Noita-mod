@@ -25,14 +25,19 @@ Do not restack: death bonus (316281), γ-F (e4), entropy 0.05 (e5), MinesStarts 
 | Job | Variable | Column | Claim |
 | --- | --- | --- | --- |
 | 316563 e14 `66ac687` | first 40 min clock on The Work SHA | max `length`; max `y` | running; compare new jobs to this |
+| **316571 e15** `8f0c42c` | `gamma` 0.999 on the 40 min clock | mean died `y`; max `y` vs e14 | queued/running |
+| **316572 e16** `8f0c42c` | `action_repeat` 2 | max `y`; share `depth ≥ 2` vs e14 | queued |
+| **316573 e17** `8f0c42c` | `SEED=1` of the main stack | max `y` vs e14 seed 0 | queued |
+
+SHA **`8f0c42c`**. Watch e14 plus e15–e17. Come back when e14 saves latest, or sooner for `biome_id` 4.
 
 ## Next (one variable off the main stack)
 
 | Run | Technique | Situation | Sutton | Variable | Leave | Hypothesis |
 | --- | --- | --- | --- | --- | --- | --- |
-| e15 | Discount (Sutton 3.3) | e13 was γ=0.999 on an **8 min** clock; horizon ~1000 agent steps could not use the new episode length | discount / episodic vs continuing | `gamma` 0.999 (`ppo_mines_gamma.toml`) | RE3, counts, occupancy | mean died `y` and max `y` vs e14 |
-| e16 | Frame skip (Mnih 2015; Machado 2018); degenerate option of length k | Atari k=4; mines shafts and barrels can need a shorter hold than 4 frames | options (ch. 17) | `action_repeat` 2 (`ppo_mines_repeat.toml`) | entropy, γ, occupancy | max `y`; share `depth ≥ 2` vs e14 |
-| e17 | Second seed (Henderson 2018) | e14 is seed 0 of this MDP | on-policy occupancy variance, not a new technique | `SEED=1`, same toml as main | any other knob | max `y` in the same band as e14 — if it is not, e14 is not the stack |
+| e15 316571 | Discount (Sutton 3.3) | e13 was γ=0.999 on an **8 min** clock; horizon ~1000 agent steps could not use the new episode length | discount / episodic vs continuing | `gamma` 0.999 (`ppo_mines_gamma.toml`) | RE3, counts, occupancy | mean died `y` and max `y` vs e14 |
+| e16 316572 | Frame skip (Mnih 2015; Machado 2018); degenerate option of length k | Atari k=4; mines shafts and barrels can need a shorter hold than 4 frames | options (ch. 17) | `action_repeat` 2 (`ppo_mines_repeat.toml`) | entropy, γ, occupancy | max `y`; share `depth ≥ 2` vs e14 |
+| e17 316573 | Second seed (Henderson 2018) | e14 is seed 0 of this MDP | on-policy occupancy variance, not a new technique | `SEED=1`, same toml as main | any other knob | max `y` in the same band as e14 — if it is not, e14 is not the stack |
 
 Log for every job: `episodes.csv` columns `reason`, `return`, `length`, plus `y` / `biome_id` / `depth`. `reason=won` is not expected until The Work. One seed is a debug run; a claim that the stack reaches the mountain needs ≥3 seeds.
 
