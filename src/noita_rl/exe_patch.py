@@ -31,10 +31,18 @@ PATCHES = {
     # (envs.pin_to_core) that spinning takes time from the threads it waits for.
     "inline": [("80 7f 25 00 74 20 8b 45 0c 8b 48 10", "80 7f 25 00 90 90 8b 45 0c 8b 48 10")],
     # 0x723650: GridWorld::RenderTiles: colour the visible cells for the picture: return at once.
+    # Two kinds of particles look for obstacles in the list of visible cells it fills: let them look
+    # in the world instead. (Burning cells also drew random numbers here, now they don't.)
     "notiles": [
-        ("55 8b ec 6a ff 68 18 42 e4 00", "c2 04 00 6a ff 68 18 42 e4 00"),
-        # 0x71258b: a few particles look for obstacles in the list of visible cells that RenderTiles
-        # fills: let them look in the world (0x71259a), as all the others do.
+        # The rest of the function is unused now: the material at screen position eax, ecx.
+        ("55 8b ec 6a ff 68 18 42 e4 00 64 a1 00 00 00 00 50 83 ec 78 a1 00 20 15 01 33 c5 89 45 ec 53 56 "
+         "57 50 8d 45 f4 64 a3 00 00 00 00 89 4d",
+         "c2 04 00 03 44 24 60 03 8c 24 90 00 00 00 51 50 8b 4f 20 8b 01 ff 50 0c 89 c1 e8 61 8c 17 00 8b "
+         "08 31 c0 85 c9 74 05 8b 01 ff 50 08 c3"),
+        # 0x7138db: specks that drift until they touch something: use that.
+        ("0f af ca 03 c8 8b 44 24 24 8b 40 18 8b 04 88 85 c0",
+         "e8 73 fd 00 00 eb 08 24 24 8b 40 18 8b 04 88 85 c0"),
+        # 0x71258b: particles that stay on the screen: go on where all the others look (0x71259a).
         ("8b 0f 0f af ca 03 c8 8b 47 18 8b 04 88 eb 2a", "03 45 e8 03 55 e4 eb 07 47 18 8b 04 88 eb 2a"),
     ],
     # 0x864060: sum up a block of 4x4 cells for the enemies' path finding, 16 cells x 6 flags one by
