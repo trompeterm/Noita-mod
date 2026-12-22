@@ -19,8 +19,8 @@ Aborted jobs (not results): 316320 disk-full at 30 envs; 316323 idle-table train
 | e3-mines-peb | `f724da4` / 316377 | GAE bootstrap on `truncated` (Pardo) | timeout `return` vs died; not more `reason=died` | done; timeout `return` held; deepest y |
 | e4-mines-gamma-f | `f2d3289` / 316378 | `F = γΦ′ − Φ` (`mines_gamma`) on `49ac489` | died `return` ≤ 0; mean died `y` | done; `return` held; occupancy **did not** |
 | e5-mines-entropy | `7daf38b` / 316382 | `entropy_coef` 0.01 → 0.05 on `49ac489` | mean died `y` vs e2; `length` spread | done; neither column moved as written |
-| e6-mines-starts | *(e6 SHA)* | exploring starts from `depth ≥ 2` deaths, `failure_p=0.5`, on e3 PEB | `reason=won` or `depth ≥ 3`; `start=failure` on short `length` | launching |
-| e7-mines-starts-door | *(e7 SHA)* | same as e6 with `start_min_depth=1` (Zero-Search mass at the door) | `depth ≥ 3` / `won` vs e6; more `start=failure` at `depth=1` | launching |
+| e6-mines-starts | `6b4919d` / 316524 | exploring starts from `depth ≥ 2` deaths, `failure_p=0.5`, on e3 PEB | `reason=won` or `depth ≥ 3`; `start=failure` on short `length` | running |
+| e7-mines-starts-door | `6b4919d` / 316525 | same as e6 with `start_min_depth=1` (Zero-Search mass at the door) | `depth ≥ 3` / `won` vs e6; more `start=failure` at `depth=1` | running |
 
 Keep every diverged run. One seed is a debug run.
 
@@ -85,16 +85,18 @@ Keep every diverged run. One seed is a debug run.
 - **Log.** 28 episodes. Died 12 / timeout 16. Died `y` mean 295 (e2 270). Died `length` std 916 (e2 979). All 16 timeouts `y<0`. `depth ≥ 1` 36% of episodes. Max y 573. No `won`.
 - **Claim.** “Died `y` does not exceed e2” **did not** (295 > 270). “`length` spread higher” **did not** (916 < 979). Timeouts are sky occupancy, same as e4’s forest collapse. Cobbe’s entropy fact was Procgen generalization, not mines depth.
 
-## 2026-12-22 · e6-mines-starts (train, on e3 PEB)
+## 2026-12-22 · 316524 · e6-mines-starts (train, on e3 PEB)
 
+- **Run.** Worktree `/home/ad.msoe.edu/grayc/git/mentoring/noita-snaps/e6-mines-starts` at `6b4919d`. 16 envs, 200k, seed 0, `configs/ppo_mines_starts.toml`.
 - **Technique.** Exploring starts / failure restarts (Sutton 5.3; Zero-Search STS2; AlphaDefect ~50% combat restarts). Situation: e3 dies at y ~900 after reaching `depth ≥ 2`, then the next episode is a new process at forest spawn, so GPI rarely sees the last 90 px. Skills already snapshot on death; mines was ignoring the snap and killing the process. Same-biome teleport is closer to AlphaDefect than Go-Explore (no guaranteed return-to-cell across seeds). Sutton: changing the start distribution changes `μ(s)`.
 - **Hypothesis.** Some episode has `reason=won` or packet `depth ≥ 3` (y ≥ 1024). Episodes with `start=failure` are shorter than `start=live` (practice from the bottleneck). Died `return` stays ≤ 0 except gold (e3’s +0.17 pattern).
 - **Varied.** `MinesStarts` `failure_p=0.5`, `start_min_depth=2`; keep process and teleport on those snaps. Left: counts, RND, γ-F, entropy, cap, Φ.
 - **Log.** `reason`, `return`, `length`, `depth`, `y`, `start`.
 - **Claim.** After the run. One seed.
 
-## 2026-12-22 · e7-mines-starts-door (train, on e3 PEB)
+## 2026-12-22 · 316525 · e7-mines-starts-door (train, on e3 PEB)
 
+- **Run.** Worktree `/home/ad.msoe.edu/grayc/git/mentoring/noita-snaps/e7-mines-starts-door` at `6b4919d`. 16 envs, 200k, seed 0, `configs/ppo_mines_starts_door.toml`.
 - **Technique.** Zero-Search allocation: restarts in proportion to where runs are lost. e3 lost most episodes at `depth=1` (y ~200–440). Same restore machinery as e6; the one variable is `start_min_depth=1`.
 - **Hypothesis.** More `start=failure` rows at `depth=1` than e6. `depth ≥ 3` / `won` is not higher than e6 (door practice is not the 1024 px bottleneck). Died `return` ≤ 0 except gold.
 - **Varied.** `start_min_depth=1`. Left: `failure_p`, PEB, Φ, counts.
