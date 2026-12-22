@@ -67,6 +67,9 @@ PATCHES = {
     ],
     # 0x44a410: square root of a float, by way of a double and a DLL: one instruction, same result.
     "sqrt": [("55 8b ec 83 e4 f8 f3 0f 5a c0 e8 3b", "f3 0f 51 c0 c3 f8 f3 0f 5a c0 e8 3b")],
+    # 0x47a852: "if FMOD didn't start, release it and play without sound": always. Noita's own
+    # path for a PC without audio, so nothing piles up; the mixer thread took 10% of a core.
+    "nosound": [("84 c0 0f 84 15 ff ff ff 68 da 00 00 00", "84 c0 90 e9 15 ff ff ff 68 da 00 00 00")],
 }
 
 
