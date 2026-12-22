@@ -156,9 +156,9 @@ from waiting for real time. Each game gets its own patched copy of `noita.exe`
 (`src/noita_rl/exe_patch.py`); the install isn't changed, and an unknown Noita version is
 refused. Every frame still simulates 1/60 s with Noita's own physics.
 
-It also makes Noita do its falling-sand work on the main thread. Normally it hands that work to
-about 30 threads and spins until they finish, which cost more than half of the CPU time when
-a game has one core.
+The patches also turn off sound, Noita's built-in profiler and the colouring of the visible
+cells, and do the falling-sand and light work on the main thread, which otherwise spins until
+about 30 other threads finish it. One game on one core runs at about 1,000 frames/s (it was 150).
 
 ```bash
 CONFIG=configs/ppo_movement.toml NUM_ENVS=32 EXTRA='--set env_params.fast=true' \
@@ -166,8 +166,10 @@ CONFIG=configs/ppo_movement.toml NUM_ENVS=32 EXTRA='--set env_params.fast=true' 
 ```
 
 A scripted player finished all ten movement rooms with the same frame counts and returns as in
-the normal game (`linux/frame_cost.py` repeats that check). Not tested yet: fights and the real
-game (`noita-world`). Don't use it to record video.
+the normal game (`linux/frame_cost.py` repeats that check); in the six rooms without liquid
+every sensor value was identical too. Not tested yet: fights and the real game (`noita-world`).
+Burning cells use Noita's random numbers in another order than in the normal game, so with fire
+on the screen the same seed plays out differently. Don't use it to record video.
 
 ### One run on several nodes
 
@@ -194,12 +196,11 @@ Steps/s on the movement course (Dec 2026, about 3,600 steps per update):
 | | Games | Steps/s |
 |---|---|---|
 | GPU rendering, 4 T4s | 32 | 278 |
-| Fast mode, `ASYNC=1` | 35 | 900 |
-| Fast mode, `ASYNC=1` | 70 | 870 |
-| Fast mode, 4 nodes | 140 | 2,400 |
+| Fast mode, `ASYNC=1` | 35 | 3,400 |
+| Fast mode, 4 nodes | 140 | 6,300 |
 
-The games stand still during an update (0.7 s), which is more than a third of the time on 4
-nodes, so more nodes help less and less.
+The games stand still during an update (0.3 s), which is a quarter of the time on one node and
+almost half on 4 nodes, so more nodes help less and less.
 
 ### Rendering on GPUs (the normal game)
 
