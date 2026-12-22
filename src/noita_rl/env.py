@@ -272,7 +272,8 @@ class HeadlessNoitaEnv(NoitaRLEnv):
                                      render_threads=render_threads, overlay=overlay, gpu=gpu,
                                      patches=tuple(PATCHES) if fast else ())
         self.instance = instance
-        self.step_timeout_s = step_timeout_s
+        # A fast game answers in milliseconds: don't wait a minute for one that crashed.
+        self.step_timeout_s = min(step_timeout_s, 10.0) if fast else step_timeout_s
         self.launch_timeout_s = launch_timeout_s
         self.max_restarts = max_restarts
         self.restarts = 0
