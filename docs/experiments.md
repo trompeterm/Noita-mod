@@ -29,8 +29,10 @@ Do not restack: death bonus (316281), γ-F (e4), entropy 0.05 (e5), MinesStarts 
 | **316571 e15** `8f0c42c` | `gamma` 0.999 on the 40 min clock | mean died `y`; max `y` vs e14 | did not; died mean y 311 vs e14 297, max y **706**; one died `return` +1.06 (gold 114) — proxy, not mountain |
 | **316572 e16** `8f0c42c` | `action_repeat` 2 | max `y`; share `depth ≥ 2` vs e14 | max y **866** beat e14 (one death); depth ≥ 2 3/20 vs 7/60; saved at **620k** not 1e6; last lives `biome_id` 0 |
 | **316573 e17** `8f0c42c` | `SEED=1` of the main stack | max `y` vs e14 seed 0 | **did not**; max y 416, **23/23 biome_id 0**, 4 forest timeouts at return −28.8 — e14 is not the stack |
+| **316676** `9ca081b` | main stack, `count_coef` 0 | max `y`; `depth ≥ 2`; `biome_id` | 13 died / 14 timeout; max y **260**; **0 × depth ≥ 2**; 27 × `biome_id` 0; second-half y worse (260 → 171) |
+| **316680 e18** `acb4c2f-modified` | kitchen sink vs 316676 | max `y`; share `depth ≥ 2`; `kl_stop` | max y **held** (468 vs 260, one timeout); `depth ≥ 2` **did not** (0/24); `kl_stop` not every update (200/488, late 0); 8 died / 16 timeout; **0 × biome_id 4**. Do not restack the kitchen sink as a unit |
 
-SHA **`8f0c42c`**. One seed is a debug run. Nobody reached holy mountain. Do not restack e15 γ. e16’s 866 is one episode. e17 says seed 0 occupancy is luck.
+SHA **`8f0c42c`**. One seed is a debug run. Nobody reached holy mountain. Do not restack e15 γ. e16’s 866 is one episode. e17 says seed 0 occupancy is luck. e18’s 468 is one 40 min sit (`return` +1.07, hp 4, gold 0) — Φ at the door, not the mountain. e14’s 722 / 7 × depth ≥ 2 still deeper than this SHA.
 
 ## Next (one variable off the main stack)
 
@@ -39,6 +41,7 @@ SHA **`8f0c42c`**. One seed is a debug run. Nobody reached holy mountain. Do not
 | e15 316571 | Discount (Sutton 3.3) | e13 was γ=0.999 on an **8 min** clock; horizon ~1000 agent steps could not use the new episode length | discount / episodic vs continuing | `gamma` 0.999 (`ppo_mines_gamma.toml`) | RE3, counts, occupancy | mean died `y` and max `y` vs e14 |
 | e16 316572 | Frame skip (Mnih 2015; Machado 2018); degenerate option of length k | Atari k=4; mines shafts and barrels can need a shorter hold than 4 frames | options (ch. 17) | `action_repeat` 2 (`ppo_mines_repeat.toml`) | entropy, γ, occupancy | max `y`; share `depth ≥ 2` vs e14 |
 | e17 316573 | Second seed (Henderson 2018) | e14 is seed 0 of this MDP | on-policy occupancy variance, not a new technique | `SEED=1`, same toml as main | any other knob | max `y` in the same band as e14 — if it is not, e14 is not the stack |
+| **e18 316680** `acb4c2f-modified` | Markov `y` in obs (Sutton 3); Huang & Ontañón 2020 mask; AR fire\|aim ([action.md](index/action.md)); Bellemare `1/√n` on `y/64`; epoch-mean KL; GAE `next_info` | 316676/316674: critic fits, `kl_stop` often 1, occupancy stuck at depth 0–1 | Markov obs; on-policy GPI; counts change `R` | kitchen sink (not one knob): `x/512` `y/512` `shop_legal` in `sensor_vector`; shop mask; aim after fire; `count_coef` 0.05; KL epoch-mean; bootstrap `next_info` | Lua Φ amounts, γ, entropy, `action_repeat`, The Work terminal | vs 316676: max `y` held (468 vs 260); `depth ≥ 2` did not (0/24); `kl_stop` not every update; `reason` died/timeout |
 
 Log for every job: `episodes.csv` columns `reason`, `return`, `length`, plus `y` / `biome_id` / `depth`. `reason=won` is not expected until The Work. One seed is a debug run; a claim that the stack reaches the mountain needs ≥3 seeds.
 

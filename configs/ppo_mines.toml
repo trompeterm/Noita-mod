@@ -26,3 +26,4 @@ num_steps = 128
 minibatch_size = 256
 max_grad_norm = 0.5
 skill_critic = false
+count_coef = 0.05

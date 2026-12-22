@@ -94,11 +94,7 @@ class HeadlessGame:
         self._last_assignment = assignment
         for _ in range(3):
             try:
-                if (
-                    self._instance.world == "mines"
-                    and self.channel is not None
-                    and self._alive()
-                ):
+                if self._instance.world == "mines" and self.channel is not None and self._alive():
                     self._connect(restart=True, count_crash=False)
                 channel = self._ensure_channel()
                 before = channel.read(channel.seq, self.step_timeout_s, alive=self._alive)[1]

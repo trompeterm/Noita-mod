@@ -82,8 +82,17 @@ def _play(env_id: int, factory: "Callable[[], gym.Env]", connection: "Connection
                 return
             next_obs, reward, terminated, truncated, result = env.step(action)
             del info["telemetry"]
+            next_info = {key: value for key, value in result.items() if key != "telemetry"}
             played = Transition(
-                obs, action, float(reward), next_obs, terminated, truncated, info, env_id
+                obs,
+                action,
+                float(reward),
+                next_obs,
+                terminated,
+                truncated,
+                info,
+                env_id,
+                next_info,
             )
             obs, info = env.reset() if played.done else (next_obs, result)
             turn = Turn(env_id, obs, played, result)

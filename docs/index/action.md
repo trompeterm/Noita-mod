@@ -58,7 +58,7 @@ Source: [Revisiting Action Factorization for Complex Action Spaces](https://arxi
 
 **Sutton.** The action in the PG theorem is the issued tuple. Factoring is a parameterization of \(\pi(a|s)\). Autoregressive \(\pi(a_1|s)\pi(a_2|s,a_1)\) is still a policy over the joint.
 
-**Here.** Independent heads. Fire is not conditioned on aim in the graph; some post-sample zeroing of aim when fire is off exists in `act()`.
+**Here.** Independent heads except aim is sampled after fire and inactive when fire is off. Post-sample zeroing of aim when fire is off remains in `act()`.
 
 ## Invalid-action masking
 
@@ -68,7 +68,7 @@ Source: Huang & Ontañón 2020, [arXiv:2006.14171](https://arxiv.org/abs/2006.14
 
 **Works when.** Legal action set is state-dependent and large (RTS, card games, workshop-only atoms). Masking at sample *and* at log-prob time must match, or PPO’s ratio is wrong.
 
-**Here.** `head_mask_for_obs` / workshop vs combat. Shop head off in combat and vice versa.
+**Here.** Workshop vs combat heads. Shop logits masked from packet `shop_legal` at sample and log-prob. Shop head off in combat and vice versa.
 
 ## Continuous vs discrete
 

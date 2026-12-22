@@ -20,6 +20,7 @@ from noita_rl.combat import (
     MOVE_RIGHT,
     SHOP_HEAD_INDEX,
     in_workshop_obs,
+    shop_legal_obs,
 )
 from noita_rl.spaces import (
     ENEMY_SLOTS,
@@ -38,10 +39,12 @@ _RMS_EPS = 1e-8
 _OBS_CLIP = 10.0
 _AIM_BIN_INDEX = 2
 _AIM_RADIUS_INDEX = 3
+_FIRE_INDEX = 4
 _SKILL_INDEX = {skill.value: index for index, skill in enumerate(SKILLS)}
 _MAX_DIFFICULTY = 3.0
-_TARGET_KL_MULT = 1.5
 _COUNT_BIN = 64.0
+_LOGIT_MASK = -1e9
+_HEAD_ORDER = (0, 1, 4, 5, 6, 7, 2, 3)
 
 
 class _Rms:
@@ -83,6 +86,7 @@ class _Batch:
     skills: torch.Tensor
     old_log: torch.Tensor
     old_val: torch.Tensor
+    legal: torch.Tensor
 
 
 def mlp(sizes: list[int]) -> nn.Sequential:
@@ -183,10 +187,17 @@ class PpoAgent(Agent):
             self._rms.update(obs)
         return self.torch.as_tensor(self._rms.normalize(obs), dtype=self.torch.float32)
 
+    def _mask_shop(
+        self, logit: torch.Tensor, workshop: torch.Tensor, legal: torch.Tensor
+    ) -> torch.Tensor:
+        blocked = torch.logical_and(workshop.unsqueeze(-1), torch.logical_not(legal))
+        return logit.masked_fill(blocked, _LOGIT_MASK)
+
     def _sample_heads(
         self,
         logits: list[torch.Tensor],
         workshop: torch.Tensor,
+        legal: torch.Tensor,
         *,
         explore: bool,
     ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -195,18 +206,28 @@ class PpoAgent(Agent):
         actions = torch.zeros(batch, len(ACTION_HEAD_SIZES), dtype=torch.int64)
         log_prob = torch.zeros(batch)
         combat = torch.logical_not(workshop)
-        for index, logit in enumerate(logits):
-            dist = torch.distributions.Categorical(logits=logit)
+        fire_on = torch.zeros(batch, dtype=torch.bool)
+        for index in _HEAD_ORDER:
+            head = logits[index]
+            if index == SHOP_HEAD_INDEX:
+                head = self._mask_shop(head, workshop, legal)
+            dist = torch.distributions.Categorical(logits=head)
             if explore:
-                probs = torch.softmax(logit, dim=-1)
+                probs = torch.softmax(head, dim=-1)
                 choice = torch.multinomial(probs, 1, generator=self.generator).squeeze(-1)
             else:
-                choice = torch.argmax(logit, dim=-1)
-            active = combat if index < SHOP_HEAD_INDEX else workshop
+                choice = torch.argmax(head, dim=-1)
+            if index < SHOP_HEAD_INDEX:
+                active = combat
+                if index in (_AIM_BIN_INDEX, _AIM_RADIUS_INDEX):
+                    active = torch.logical_and(combat, fire_on)
+            else:
+                active = workshop
             actions[:, index] = torch.where(active, choice, torch.zeros_like(choice))
             lp = dist.log_prob(choice)
             log_prob = log_prob + torch.where(active, lp, torch.zeros_like(lp))
-        fire_on = torch.logical_and(combat, actions[:, 4] == FIRE_ON)
+            if index == _FIRE_INDEX:
+                fire_on = torch.logical_and(combat, actions[:, _FIRE_INDEX] == FIRE_ON)
         actions[:, _AIM_BIN_INDEX] = torch.where(
             fire_on, actions[:, _AIM_BIN_INDEX], torch.zeros_like(actions[:, _AIM_BIN_INDEX])
         )
@@ -218,11 +239,12 @@ class PpoAgent(Agent):
     def act(self, obs: np.ndarray, *, explore: bool = True) -> np.ndarray:
         squeezed = obs.ndim == 1
         batch = obs[None, :] if squeezed else obs
-        workshop = torch.as_tensor([in_workshop_obs(row) for row in batch])
+        workshop = torch.as_tensor(in_workshop_obs(batch), dtype=torch.bool)
+        legal = torch.as_tensor(shop_legal_obs(batch), dtype=torch.bool)
         with self.torch.no_grad():
             hidden = self.encoder(self._normalize(batch, update=explore))
             logits = self._head_logits(hidden)
-            actions, _ = self._sample_heads(logits, workshop, explore=explore)
+            actions, _ = self._sample_heads(logits, workshop, legal, explore=explore)
         out = actions.numpy()
         return out[0] if squeezed else out
 
@@ -288,13 +310,15 @@ class PpoAgent(Agent):
         hidden: torch.Tensor,
         act: torch.Tensor,
         workshops: torch.Tensor,
+        legal: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         logits = self._head_logits(hidden)
         log_probs = torch.zeros(act.shape[0])
         entropies = torch.zeros(act.shape[0])
-        fire_on = act[:, 4] == 1
+        fire_on = act[:, _FIRE_INDEX] == FIRE_ON
         for index, logit in enumerate(logits):
-            dist = torch.distributions.Categorical(logits=logit)
+            head = self._mask_shop(logit, workshops, legal) if index == SHOP_HEAD_INDEX else logit
+            dist = torch.distributions.Categorical(logits=head)
             lp = dist.log_prob(act[:, index])
             ent = dist.entropy()
             if index < SHOP_HEAD_INDEX:
@@ -319,9 +343,10 @@ class PpoAgent(Agent):
         with torch.no_grad():
             values = self._values(obs, extra, ws, skills)
             last = steps[-1]
-            bootstrap = 0.0 if last.terminated else self._value_at(last.next_obs, last.info)
+            boot_info = last.next_info or last.info
+            bootstrap = 0.0 if last.terminated else self._value_at(last.next_obs, boot_info)
             trunc_boot = {
-                t: self._value_at(step.next_obs, step.info)
+                t: self._value_at(step.next_obs, step.next_info or step.info)
                 for t, step in enumerate(steps)
                 if step.truncated
             }
@@ -382,8 +407,9 @@ class PpoAgent(Agent):
         ws = torch.as_tensor(workshops)
         extra_t = torch.as_tensor(extras, dtype=torch.float32)
         skills = self._skill_ids(infos)
+        legal = torch.as_tensor(shop_legal_obs(raw), dtype=torch.bool)
         with torch.no_grad():
-            old_log, _ = self._log_probs(self.encoder(obs), act, ws)
+            old_log, _ = self._log_probs(self.encoder(obs), act, ws, legal)
             old_val = self._values(obs, extra_t, ws, skills)
         return _Batch(
             obs=obs,
@@ -395,6 +421,7 @@ class PpoAgent(Agent):
             skills=skills,
             old_log=old_log,
             old_val=old_val,
+            legal=legal,
         )
 
     def _set_lr(self) -> float:
@@ -421,7 +448,9 @@ class PpoAgent(Agent):
         for start in range(0, len(batch.ret), minibatch):
             mb = order[start : start + minibatch]
             hidden = self.encoder(batch.obs[mb])
-            log_probs, entropies = self._log_probs(hidden, batch.act[mb], batch.ws[mb])
+            log_probs, entropies = self._log_probs(
+                hidden, batch.act[mb], batch.ws[mb], batch.legal[mb]
+            )
             values = self._values(batch.obs[mb], batch.extra[mb], batch.ws[mb], batch.skills[mb])
             logratio = log_probs - batch.old_log[mb]
             ratio = torch.exp(logratio)
@@ -444,9 +473,9 @@ class PpoAgent(Agent):
             clipfracs.append(float(((ratio - 1.0).abs() > clip).float().mean().item()))
             approx_kl = float(((ratio - 1.0) - logratio).mean().item())
             approx_kls.append(approx_kl)
-            if approx_kl > _TARGET_KL_MULT * float(self.config["target_kl"]):
-                return last_policy, last_value, last_entropy, clipfracs, approx_kls, True
-        return last_policy, last_value, last_entropy, clipfracs, approx_kls, False
+        mean_kl = sum(approx_kls) / max(len(approx_kls), 1)
+        halt = mean_kl > float(self.config["target_kl"])
+        return last_policy, last_value, last_entropy, clipfracs, approx_kls, halt
 
     def update(self) -> dict[str, float]:
         lr = self._set_lr()

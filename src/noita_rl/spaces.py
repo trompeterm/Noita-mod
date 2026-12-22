@@ -335,12 +335,14 @@ def packet_legend() -> dict[str, object]:
     }
 
 
-BODY_SIZE = 12
+BODY_SIZE = 14
 STAIN_SIZE = 4
 MATERIAL_SIZE = MATERIAL_PATCH * MATERIAL_PATCH
-META_SIZE = 5
+META_SIZE = 6
+CHUNK_PX = 512.0
 IN_WORKSHOP_INDEX = BODY_SIZE + STAIN_SIZE + MATERIAL_SIZE
 DEPTH_INDEX = IN_WORKSHOP_INDEX + 1
+SHOP_LEGAL_INDEX = IN_WORKSHOP_INDEX + 5
 PREFIX_SIZE = IN_WORKSHOP_INDEX + META_SIZE + QUICK_SLOTS + WAND_SPELLS
 ENEMY_START = PREFIX_SIZE
 GOLD_START = ENEMY_START + 4 * ENEMY_SLOTS
@@ -355,6 +357,8 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
     values = [
         packet.vx / 200,
         packet.vy / 200,
+        packet.x / CHUNK_PX,
+        packet.y / CHUNK_PX,
         packet.hp / max(packet.max_hp, 0.01),
         float(packet.on_ground),
         packet.mana / max(packet.mana_max, 1),
@@ -376,6 +380,7 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
         packet.biome_id / 256.0,
         packet.echo_aim_bin / 24.0,
         packet.echo_aim_r / 2.0,
+        float(packet.shop_legal),
     ]
     for kind in packet.quick_kinds[:QUICK_SLOTS]:
         values.append(kind / float(HeldKind.OTHER))

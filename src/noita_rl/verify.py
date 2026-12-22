@@ -28,6 +28,7 @@ from noita_rl.catalog.nre3 import decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
+    FIRE_ON,
     MOVE_RIGHT,
     MOVEMENT_ACTIONS,
     SHOP_HEAD_INDEX,
@@ -55,8 +56,10 @@ from noita_rl.game.step import StepCommand
 from noita_rl.settings import Settings
 from noita_rl.spaces import (
     BUTTONS,
+    CHUNK_PX,
     PACKET_BYTES,
     SENSOR_VECTOR_SIZE,
+    SHOP_LEGAL_INDEX,
     AgentPacket,
     Objective,
     Reason,
@@ -141,6 +144,15 @@ def test_sensor_and_spaces() -> None:
     vec = sensor_vector(packet)
     check("sensor.dim", vec.shape == (SENSOR_VECTOR_SIZE,))
     check("sensor.finite", bool(np.all(np.isfinite(vec))))
+    check(
+        "sensor.chunk_xy",
+        abs(float(vec[2] - packet.x / CHUNK_PX)) < _REWARD_EPS
+        and abs(float(vec[3] - packet.y / CHUNK_PX)) < _REWARD_EPS,
+    )
+    check(
+        "sensor.shop_legal",
+        abs(float(vec[SHOP_LEGAL_INDEX] - packet.shop_legal)) < _REWARD_EPS,
+    )
     combat = replace(
         packet_from_fixture(),
         objective=Objective.KILL_ALL,
@@ -513,6 +525,11 @@ def test_ppo_update() -> None:
     _, ret_live = agent._gae([Transition(**shared, terminated=False, truncated=False)])
     check("ppo.peb.term_is_r", abs(ret_term[0] - 1.0) < _REWARD_EPS)
     check("ppo.peb.trunc_is_live", abs(ret_trunc[0] - ret_live[0]) < _GAE_EPS)
+    deep = {**info, "depth": 40}
+    _, ret_next = agent._gae(
+        [Transition(**shared, terminated=False, truncated=True, next_info=deep)]
+    )
+    check("ppo.peb.next_info", abs(ret_next[0] - ret_trunc[0]) > _GAE_EPS)
     counted = agent_class("ppo")(
         env.observation_space,
         env.action_space,
@@ -587,6 +604,17 @@ def test_ppo_batch() -> None:
     check("ppo.batch_legal", all(env.action_space.contains(row) for row in actions))
     check("ppo.batch_shop", not shop[:, :SHOP_HEAD_INDEX].any())
     check("ppo.batch_combat", not combat[:, SHOP_HEAD_INDEX].any())
+    fire_off = combat[:, 4] != FIRE_ON
+    check("ppo.aim_fire_off", not fire_off.any() or not combat[fire_off][:, 2:4].any())
+    masked = np.stack(
+        [sensor_vector(replace(packet_from_fixture(), in_workshop=True, shop_legal=1))]
+        * _BATCH_ROWS
+    )
+    shop_masked = agent.act_batch(masked)
+    check(
+        "ppo.shop_mask",
+        not np.isin(shop_masked[:, SHOP_HEAD_INDEX], [1, 2, 3, 4, 5, 6, 7]).any(),
+    )
     env.close()
 
 

@@ -36,7 +36,7 @@ A claim names the technique, the situation it was measured in, and the column of
 | Seam | Fact |
 | --- | --- |
 | Packet | `AgentPacket` v5, `src/noita_rl/spaces.py` / `game/mod/files/agent/agent.lua` |
-| Obs | `sensor_vector`: body, wand/spells, entity slots, ray distances + materials, depth, mines 5×5 live occupancy |
+| Obs | `sensor_vector`: body including `x/512` `y/512`, wand/spells, entity slots, ray distances + materials, depth, `shop_legal`, mines 5×5 live occupancy |
 | Actions | `MultiDiscrete` combat heads + workshop atoms, `action_repeat = 4` |
 | Timing | File lockstep: `FileChannel` ↔ `NoitaAgent.exchange`. `GamePool` runs games that do not wait for each other. Fast mode skips draw / real-time waits. |
 | Learner | `PpoAgent`: clipped PPO, GAE(λ), combat encoder, optional skill-conditioned critic |

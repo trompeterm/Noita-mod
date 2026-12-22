@@ -32,7 +32,7 @@ Source: Sutton 2.7; Bellemare et al. 2016 unvisiting (CTS, [arXiv:1606.01868](ht
 
 **Works when.** Tabular or a hash/CTS that makes “visit” meaningful. Bellemare et al. 2016 ([arXiv:1606.01868](https://arxiv.org/abs/1606.01868)): CTS pseudo-counts on 42×42 Atari, bonus `β / √(N̂+ε)`, Montezuma. Ostrovski et al. 2017 ([arXiv:1703.01310](https://arxiv.org/abs/1703.01310)): PixelCNN density instead of CTS. A packet coordinate (`y`, `depth`) is already tabular — the CTS/PixelCNN apparatus was for pixels. RND replaced density models for high-dim obs; it is not required for a 1-D `y` bin.
 
-**Here.** `PpoAgent.count_coef` default 0. When set, `observe` adds `count_coef / √(n+1)` on `floor(max(0, y) / 64)` and increments a life-long table shared across vector envs. GAE sees `e_t + i_t`; `episodes.csv` `return` stays Lua `e_t`.
+**Here.** `PpoAgent.count_coef` default 0; `configs/ppo_mines.toml` sets `0.05`. When set, `observe` adds `count_coef / √(n+1)` on `floor(max(0, y) / 64)` and increments a life-long table shared across vector envs. GAE sees `e_t + i_t`; `episodes.csv` `return` stays Lua `e_t`.
 
 ## Intrinsic rewards (change \(R\))
 
