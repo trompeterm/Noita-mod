@@ -45,6 +45,7 @@ ignore = ["D", "DOC", "COM812", "ISC001", "CPY001", "T20"]
 "src/noita_rl/verify.py" = ["S311"]
 "src/noita_rl/catalog/cave.py" = ["PLR0913", "PLR0917"]
 "src/noita_rl/cli/*.py" = ["TC003"]
+"scripts/watch_swarm.py" = ["INP001", "PLR2004", "S101", "S603", "SIM115"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
