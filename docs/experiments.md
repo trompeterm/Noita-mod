@@ -18,20 +18,23 @@ Aborted (not results): 316320 disk-full; 316323 idle-table cancelled; 316328 old
 | 316553 e8 `4b7633a` | Bellemare `1/√n` on `y/64` | share `depth ≥ 3` | cancelled |
 | 316554 e9 `4b7633a` | `gamma` 0.999 | mean died `y` vs e3 355 | cancelled |
 | 316556 e10 `7942b78` | `won` = first holy mountain | `reason=won`; `biome_id` not all 0 | running (HM1 terminal; cannot be the campaign optimum) |
-| **316560 e11** `e0f477e` | `won` = The Work (`ending_game_completed` / `$biome_boss_victoryroom`); mountains stay on the path | `biome_id` 4 (holymountain) with `reason` not `won`; later `biome_id` 5+; `reason=won` only at The Work | queued |
+| **316560 e11** `e0f477e` | `won` = The Work (`ending_game_completed` / `$biome_boss_victoryroom`); mountains stay on the path | `biome_id` 4 (holymountain) with `reason` not `won`; later `biome_id` 5+; `reason=won` only at The Work | running dh-node4 |
+| **316561 e12** `77bf89d` | mines 5×5 `RaytraceSurfaces` occupancy (air/rock/liquid); skills tiles unchanged | max died `y` vs e11; `biome_id` 4 without `won` | queued |
+| **316562 e13** `e0f477e` | `gamma` 0.999 (`ppo_mines_gamma.toml`) | mean died `y` vs e11; timeout `length` | queued |
+| **316563 e14** `66ac687` | `mines_max_steps` 40 min; `STEPS=1e6` so one env can use the clock | max `length`; max `y`; timeout share vs e11 | queued |
 
-Keep every diverged run. Watch **316560**: `biome_id==4` without `won` is the mountain-as-state check. `reason=won` this afternoon is not expected (200k / 8 min cannot finish Noita). e10 (316556) stays as the HM1 baseline. No death bonus (316281). No counts, γ-F, entropy 0.05, or starts restack.
+Keep every diverged run. Watch **316560** for mountain-as-state. e12–e14 are one-variable forks of `e0f477e` (The Work won). `reason=won` this afternoon is not expected. No death bonus (316281). No counts, γ-F, entropy 0.05, or starts restack.
 
 ## Campaign (one variable per run)
 
 Vanilla path: Mines → HM → Coal Pits → HM → Snowy Depths → HM → Hiisi Base → HM → Jungle → HM → Vault → HM → Temple of the Art → Laboratory (`boss_arena`, Sampo, Kolmisilmä) → The Work (`boss_victoryroom`). Φ = y/512 already points down that chain if the episode is not cut at HM1. γ=0.995 horizon is ~13 s of game time; the 8 min cap with PEB is the practical objective until a later clock/γ run.
 
-| Next | Technique | Variable | Leave |
+| Run | Technique | Variable | Leave |
 | --- | --- | --- | --- |
-| e11 (this) | Reward hypothesis / chess-captures (Sutton 3.2); PBRS y still on | terminal = The Work | timeout, γ, occupancy, entropy, starts |
-| e12 | Egocentric tiles (Mario WRAM); discrete cell class | mines 5×5 from `RaytraceSurfaces` (editor `room.tiles` are unstamped in mines; `CellFactory_GetType(x,y)` is not a world read) | FFI `ChunkMap` until unsafe Lua is on |
-| e13 | Discount (Sutton 3.3) | `gamma` 0.999 so credit can span a mountain | restack γ-F |
-| e14 | Timeout vs truncation (Pardo) | `mines_max_steps` long enough that a competent policy can reach The Work; raise `steps` with it | treating timeout as death |
+| e11 316560 | Reward hypothesis / chess-captures (Sutton 3.2); PBRS y still on | terminal = The Work | timeout, γ, occupancy, entropy, starts |
+| e12 316561 | Egocentric tiles (Mario WRAM); discrete cell class | mines 5×5 from `RaytraceSurfaces` | FFI `ChunkMap` |
+| e13 316562 | Discount (Sutton 3.3) | `gamma` 0.999 | restack γ-F |
+| e14 316563 | Timeout vs truncation (Pardo) | `mines_max_steps` 40 min + `STEPS=1e6` | treating timeout as death |
 | later | Options (Sutton 17); HiSTEVE workshop split | HM shop as an option, not a terminal | skills-table idle |
 | later | Exploring starts (Sutton 5.3) only after a restore that is not the e6 sidecar | failure snapshots *in* later biomes | MinesStarts as written |
 
