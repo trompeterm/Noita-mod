@@ -39,7 +39,7 @@ def _enforce_positive(  # noqa: PLR0913
         _positive("hidden", hidden)
 
 
-def build_settings(  # noqa: PLR0913
+def build_settings(  # noqa: C901, PLR0913
     *,
     config: Path | None = None,
     agent: str | None = None,
@@ -50,6 +50,7 @@ def build_settings(  # noqa: PLR0913
     course: str | None = None,
     action_repeat: int | None = None,
     render_threads: int | None = None,
+    fast: bool | None = None,
     learning_rate: float | None = None,
     gamma: float | None = None,
     hidden: int | None = None,
@@ -72,6 +73,8 @@ def build_settings(  # noqa: PLR0913
         settings.headless.action_repeat = action_repeat
     if render_threads is not None:
         settings.headless.render_threads = render_threads
+    if fast is not None:
+        settings.headless.fast = fast
     settings.apply_agent_overrides(
         learning_rate=learning_rate,
         gamma=gamma,
@@ -103,6 +106,7 @@ def train(  # noqa: PLR0913
     course: str | None = None,
     action_repeat: int | None = None,
     render_threads: int | None = None,
+    fast: bool | None = None,
     learning_rate: float | None = None,
     gamma: float | None = None,
     hidden: int | None = None,
@@ -120,6 +124,7 @@ def train(  # noqa: PLR0913
         course=course,
         action_repeat=action_repeat,
         render_threads=render_threads,
+        fast=fast,
         learning_rate=learning_rate,
         gamma=gamma,
         hidden=hidden,

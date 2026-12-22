@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+from noita_rl.game.exe_patch import PATCHES, patch_exe
 from noita_rl.game.provision import provision
 
 MOD_SOURCE = Path(__file__).resolve().parents[3] / "game" / "mod"
@@ -35,6 +36,7 @@ class NoitaInstance:
         mod_source: Path = MOD_SOURCE,
         prefix_template: Path | None = None,
         gpu: str = "",
+        fast: bool = False,
         log: "Callable[[str], None]" = print,
     ) -> None:
         self.game_dir = Path(game_dir)
@@ -45,6 +47,7 @@ class NoitaInstance:
         self.overlay = overlay
         self.world = world
         self.gpu = gpu
+        self.fast = fast
         self.mod_source = Path(mod_source)
         self.shared = self.workdir.parent / "noita_rl_shared"
         self.prefix_template = Path(prefix_template or self.shared / "wine_prefix_template")
@@ -117,6 +120,10 @@ class NoitaInstance:
         for entry in self.game_dir.iterdir():
             if entry.name not in SKIP:
                 (self.game / entry.name).symlink_to(entry)
+        if self.fast:
+            exe = self.game / "noita.exe"
+            exe.unlink()
+            exe.write_bytes(patch_exe((self.game_dir / "noita.exe").read_bytes(), PATCHES))
         mod = self.game / "mods" / "noita_rl"
         shutil.copytree(self.mod_source, mod)
         xml = (mod / "mod.xml").read_text(encoding="utf-8")

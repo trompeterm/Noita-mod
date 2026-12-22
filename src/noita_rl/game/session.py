@@ -52,10 +52,11 @@ def open_headless(
         render_threads=params.render_threads,
         overlay=params.overlay,
         world=params.world,
-        gpu=gpu_device(resolve_gpu(params), index),
+        gpu="" if params.fast else gpu_device(resolve_gpu(params), index),
+        fast=params.fast,
     )
     return CourseEnv(
-        HeadlessGame(instance),
+        HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0),
         curriculum=curriculum,
         room=params.room,
         action_repeat=params.action_repeat,
