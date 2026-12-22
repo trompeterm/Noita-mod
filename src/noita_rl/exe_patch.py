@@ -37,6 +37,20 @@ PATCHES = {
         # fills: let them look in the world (0x71259a), as all the others do.
         ("8b 0f 0f af ca 03 c8 8b 47 18 8b 04 88 eb 2a", "03 45 e8 03 55 e4 eb 07 47 18 8b 04 88 eb 2a"),
     ],
+    # 0x864060: sum up a block of 4x4 cells for the enemies' path finding, 16 cells x 6 flags one by
+    # one: count each flag in all 16 cells at once. Same results (SSE2 and popcnt).
+    "fastgrid": [("55 8b ec 83 ec 10 89 4d f0 8b c2 89 45 f4 53 56 8b 30 8b de 57 8b fe c1 eb 18 c1 ee 08 c1 ef 10 "
+                  "8b d6 83 e2 01 8b c7 83 e0 01 8a 8a 50 0b fe 00 02 88 50 0b fe 00 8b c3 83 e0 01 02 88 50 0b fe "
+                  "00 8b 45 f4 8b 10 8b c2 83 e0 01 02 88 50 0b fe 00 8b c7 88 4d fc 83 e0 02 8b ce 83 e1 02 8a 89 "
+                  "50 0b fe 00 02 88 50 0b fe 00 8b c3 83 e0 02 02 88 50 0b fe 00 8b c2 83 e0 02 02 88 50 0b fe 00 "
+                  "8b c7 88 4d fd 83 e0 04 8b ce 83 e1 04 8a 89 50 0b fe 00 02 88 50 0b fe 00 8b c3 83 e0 04 02 88 "
+                  "50 0b fe 00 8b c2 83 e0 04 02 88 50 0b fe 00 8b c7 88 4d fe 83",
+                  "53 66 0f 6e 02 66 0f 6e 8a 00 02 00 00 66 0f 62 c1 66 0f 6e 8a 00 04 00 00 66 0f 6e 92 00 06 00 "
+                  "00 66 0f 62 ca 66 0f 6c c1 66 0f 71 f0 02 66 0f d7 c0 f3 0f b8 d8 31 d2 83 fb 0b f5 11 d2 66 0f "
+                  "fc c0 66 0f d7 c0 f3 0f b8 c0 85 c0 74 05 ba 02 00 00 00 83 f8 0f f5 11 d2 66 0f fc c0 66 0f d7 "
+                  "c0 f3 0f b8 c0 83 f8 03 f5 11 d2 66 0f fc c0 66 0f d7 c0 f3 0f b8 c0 83 f8 03 f5 11 d2 66 0f fc "
+                  "c0 66 0f d7 c0 f3 0f b8 c0 83 f8 03 f5 11 d2 66 0f fc c0 66 0f d7 c0 f3 0f b8 c0 83 f8 03 f5 11 "
+                  "d2 88 51 0f 0f b7 41 0c 6b c0 1d 29 c1 88 99 00 00 08 00 5b c3")],
     # 0x6f1f0c: hand the light and fog update to a thread, then (0x6f2185) spin until it is done:
     # do it here instead, like "inline".
     "light": [
