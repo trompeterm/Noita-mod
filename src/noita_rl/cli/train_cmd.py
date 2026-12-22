@@ -1,13 +1,15 @@
 import os
 import signal
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Never
 
 from noita_rl.agents import agent_class, load_agent
 from noita_rl.cli.paths import RUNS_DIR, under_output
-from noita_rl.game.session import open_headless, open_headless_vec, resolve_headless_paths
+from noita_rl.game.session import open_headless, resolve_headless_paths
 from noita_rl.settings import Settings
+from noita_rl.training.games import GamePool
 from noita_rl.training.trainer import Trainer
 
 
@@ -141,15 +143,15 @@ def train(  # noqa: PLR0913
         os.environ.get("NOITA_GAME_DIR"),
         os.environ.get("NOITA_WORKDIR"),
     )
-    if settings.num_envs > 1:
-        gym_env = open_headless_vec(game_dir, workdir, settings.headless, settings.num_envs)
-    else:
-        gym_env = open_headless(game_dir, workdir, settings.headless)
-    obs_space = getattr(gym_env, "single_observation_space", gym_env.observation_space)
-    act_space = getattr(gym_env, "single_action_space", gym_env.action_space)
+    games = GamePool(
+        [
+            partial(open_headless, game_dir, workdir, settings.headless, index=index)
+            for index in range(settings.num_envs)
+        ]
+    )
     try:
         if resume:
-            policy = load_agent(resume, obs_space, act_space)
+            policy = load_agent(resume, games.observation_space, games.action_space)
             if policy.name != settings.agent:
                 print(
                     f"Resuming a {policy.name} agent (the checkpoint decides the algorithm).",
@@ -157,13 +159,13 @@ def train(  # noqa: PLR0913
                 )
         else:
             policy = agent_class(settings.agent)(
-                obs_space,
-                act_space,
+                games.observation_space,
+                games.action_space,
                 settings.agent_params(),
                 settings.seed,
             )
     except BaseException:
-        gym_env.close()
+        games.close()
         raise
 
     def stop(_signum: int, _frame: object) -> Never:
@@ -174,7 +176,7 @@ def train(  # noqa: PLR0913
     run_tags = {"run_name": settings.name} if settings.name else None
     trainer = Trainer(
         policy,
-        gym_env,
+        games,
         out_dir,
         steps=settings.steps,
         checkpoint_every=settings.checkpoint_every,
@@ -184,11 +186,7 @@ def train(  # noqa: PLR0913
     record = settings.to_record(
         agent_config=policy.config, resumed_from=str(resume) if resume else None
     )
-    if settings.num_envs > 1:
-        space = gym_env.get_attr("action_space")[0]
-    else:
-        space = gym_env.unwrapped.action_space
-    record["actions"] = space.nvec.tolist()
+    record["actions"] = games.action_space.nvec.tolist()
     trainer.logger.write_config(record)
     envs = f"{settings.num_envs} parallel headless games" if settings.num_envs > 1 else "headless"
     print(
