@@ -14,6 +14,9 @@ from noita_rl.combat import (
     FIRE_OFF,
     GAMMA_COMBAT,
     GAMMA_WORKSHOP,
+    MOVE_IDLE,
+    MOVE_LEFT,
+    MOVE_RIGHT,
     SHOP_HEAD_INDEX,
     head_mask_for_obs,
     in_workshop_obs,
@@ -204,11 +207,15 @@ class ReinforceAgent(Agent):
         self.optimizer.zero_grad()
         loss.backward()
         self.optimizer.step()
+        move = act[:, 0]
         return {
             "policy_loss": policy_loss.item(),
             "value_loss": value_loss.item(),
             "entropy": entropies.mean().item(),
             "batch_steps": float(len(ret)),
+            "action/move_idle": float((move == MOVE_IDLE).float().mean()),
+            "action/move_left": float((move == MOVE_LEFT).float().mean()),
+            "action/move_right": float((move == MOVE_RIGHT).float().mean()),
         }
 
     def save_weights(self, directory: Path) -> None:

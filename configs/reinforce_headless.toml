@@ -1,11 +1,11 @@
 agent = "reinforce"
-num_envs = 4
-steps = 200000
+num_envs = 8
+steps = 80000
 seed = 0
 checkpoint_every = 10000
 
 [headless]
-course = "skills"
+course = "flat"
 action_repeat = 4
 render_threads = 2
 gpu = "auto"

@@ -4,7 +4,7 @@ from typing import Any, Self
 
 @dataclass
 class HeadlessEnvParams:
-    course: str | list[str] = "skills"
+    course: str | list[str] = "flat"
     world: str = "skills"
     action_repeat: int = 4
     render_threads: int = 2

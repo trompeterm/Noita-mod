@@ -25,6 +25,7 @@ from noita_rl.catalog.nre3 import decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
+    MOVE_RIGHT,
     MOVEMENT_ACTIONS,
     combat_from_buttons,
     combat_to_wire,
@@ -75,7 +76,7 @@ _GAP_SKILL_WINS = 1
 _COURSE_PAIR_LEN = 2
 _CHANNEL_PARTS_MIN = 4
 _PACKET_FIXTURE_X = 24.0
-_TRAIN_NUM_ENVS = 4
+_TRAIN_NUM_ENVS = 8
 _REINFORCE_EPISODES = 5
 
 
@@ -240,7 +241,7 @@ def test_course_env_loop() -> None:
         ended = False
         steps = 0
         right = idle_combat_action()
-        right[0] = 2
+        right[0] = MOVE_RIGHT
         for _ in range(_SIM_LOOP_STEPS):
             obs, _reward, term, trunc, info = env.step(right)
             steps += 1
@@ -317,7 +318,7 @@ def test_load_course_and_config() -> None:
     repo = Path(__file__).resolve().parents[2]
     cfg = Settings.from_toml(repo / "configs" / "reinforce_headless.toml")
     check("config.num_envs", cfg.num_envs == _TRAIN_NUM_ENVS)
-    check("config.course", cfg.headless.course == "skills")
+    check("config.course", cfg.headless.course == "flat")
 
 
 def test_catalog() -> None:

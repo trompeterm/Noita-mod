@@ -12,6 +12,7 @@ from noita_rl.catalog.load import load_course
 from noita_rl.combat import (
     COMBAT_BUTTON_SWEEPS,
     FIRE_ON,
+    MOVE_LEFT,
     MOVE_RIGHT,
     combat_from_buttons,
     combat_to_wire,
@@ -371,7 +372,7 @@ def _headless_capture(env: "CourseEnv") -> tuple[int, int, int]:
     return game.capture
 
 
-def _run_dump(  # noqa: C901, PLR0912
+def _run_dump(  # noqa: C901, PLR0912, PLR0915
     env: "CourseEnv",
     *,
     course: str,
@@ -460,7 +461,9 @@ def _run_dump(  # noqa: C901, PLR0912
     x_before = info["telemetry"].x
     motion_ended = False
     for _ in range(_MOTION_RIGHT_STEPS):
-        obs, reward, term, trunc, info = env.step(combat_from_buttons(("right",)))
+        action = idle_combat_action()
+        action[0] = MOVE_RIGHT
+        obs, reward, term, trunc, info = env.step(action)
         packet = info["telemetry"]
         motion_checks: list[str] = []
         shape = tuple(int(s) for s in obs.shape)
@@ -619,14 +622,16 @@ def run_reward_probes(
     *,
     course: str = "flat",
 ) -> tuple[list[ProbeTrace], list[ProbeFinding], list[str]]:
+    left = idle_combat_action()
+    left[0] = MOVE_LEFT
+    right = idle_combat_action()
+    right[0] = MOVE_RIGHT
     traces = {
         "idle_short": _run_probe_trace(env, "idle_short", idle_combat_action(), PROBE_SHORT_STEPS),
         "idle_long": _run_probe_trace(env, "idle_long", idle_combat_action(), PROBE_LONG_STEPS),
-        "right_short": _run_probe_trace(
-            env, "right_short", combat_from_buttons(("right",)), PROBE_SHORT_STEPS
-        ),
-        "left": _run_probe_trace(env, "left", combat_from_buttons(("left",)), PROBE_LEFT_CAP),
-        "right": _run_probe_trace(env, "right", combat_from_buttons(("right",)), PROBE_RIGHT_CAP),
+        "right_short": _run_probe_trace(env, "right_short", right, PROBE_SHORT_STEPS),
+        "left": _run_probe_trace(env, "left", left, PROBE_LEFT_CAP),
+        "right": _run_probe_trace(env, "right", right, PROBE_RIGHT_CAP),
     }
     return list(traces.values()), probe_findings(traces, course=course), probe_run_checks(traces)
 
