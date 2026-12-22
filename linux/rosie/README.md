@@ -148,7 +148,25 @@ job; the script's `#SBATCH` lines are only defaults. Follow a job with
 (it still saves). Afterwards `sacct -j <jobid> -o JobID,State,Elapsed,MaxRSS,TotalCPU`
 shows what it actually used.
 
-### Rendering on GPUs (recommended)
+### Fast mode (experimental, no GPU)
+
+The agent never uses the picture, so `env_params.fast=true` skips drawing and stops the games
+from waiting for real time. Each game gets its own patched copy of `noita.exe`
+(`src/noita_rl/exe_patch.py`); the install isn't changed, and an unknown Noita version is
+refused. Every frame still simulates 1/60 s with Noita's own physics.
+
+```bash
+CONFIG=configs/ppo_movement.toml NUM_ENVS=32 EXTRA='--set env_params.fast=true' \
+    sbatch --cpus-per-task=64 --mem=96G linux/rosie/train.sbatch
+```
+
+Measured in Dec 2026 on the movement course: 32 games trained at about 440 steps/s, against
+278 with GPU rendering. 48 and 64 games were no faster. A scripted player finished all ten
+rooms with the same frame counts and returns as in the normal game (`linux/frame_cost.py`
+repeats that check). Not tested yet: fights, the real game (`noita-world`) and long runs.
+Don't use it to record video.
+
+### Rendering on GPUs (the normal game)
 
 Every `batch` node has 4 Tesla T4s. With `GPU=1` the games render on them instead of the
 CPU, and each one runs at Noita's full 60 frames/s instead of 16-25:
@@ -277,8 +295,9 @@ watch the agent in the real game.
 | Result | 75% success at the end | 100% success; time to goal ~22 s → ~5 s | both rooms learned |
 
 So plan for about **1.5-2 cores and 2 GB per game**, plus a few cores for PPO:
-`--cpus-per-task` ≈ 2 × `NUM_ENVS` + 4, `--mem` ≈ 2 GB × `NUM_ENVS` + 8 GB. Noita never
-runs faster than 60 frames/s, so more games, not faster ones, is the way to scale.
+`--cpus-per-task` ≈ 2 × `NUM_ENVS` + 4, `--mem` ≈ 2 GB × `NUM_ENVS` + 8 GB. Without
+[fast mode](#fast-mode-experimental-no-gpu) Noita never runs faster than 60 frames/s, so more
+games, not faster ones, is the way to scale.
 
 **GPU vs CPU rendering** (`linux/fps.py`: game frames/s with random actions on one whole
 `batch` node, 72 threads, 4 T4s; 60 = real time):

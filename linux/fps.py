@@ -33,7 +33,7 @@ def worker(index: int, args, results, counting_now) -> None:
     if gpu and args.spread_gpus > 1:  # egl -> egl0, egl1, ... round-robin over the GPUs
         gpu = f"egl{index % args.spread_gpus}"
     env = make_env("noita-headless", {"index": index, "course": "flat,step", "gpu": gpu,
-                                      "render_threads": args.render_threads})
+                                      "render_threads": args.render_threads, "fast": args.fast})
     rng = np.random.default_rng(index)
     try:
         env.reset()
@@ -64,6 +64,7 @@ def main() -> None:
     parser.add_argument("--gpu", default="", help='VirtualGL device, e.g. "egl" (default: software OpenGL)')
     parser.add_argument("--spread-gpus", type=int, default=1, help="Spread games over this many GPUs (egl0..)")
     parser.add_argument("--render-threads", type=int, default=2, help="llvmpipe threads (software only)")
+    parser.add_argument("--fast", action="store_true", help="No drawing, no waiting (env_params.fast)")
     args = parser.parse_args()
     results = mp.Manager().dict()
     counting_now = mp.Value("i", 0)
@@ -83,6 +84,7 @@ def main() -> None:
         p.join()
     rates = [results[i] for i in sorted(results)]
     mode = f"GPU {args.gpu}" + (f" x{args.spread_gpus}" if args.spread_gpus > 1 else "") if args.gpu else "software"
+    mode += " fast" if args.fast else ""
     print(f"{mode}: {len(rates)}/{args.games} games, per game " + " ".join(f"{r:.1f}" for r in rates)
           + f" | mean {sum(rates) / max(len(rates), 1):.1f} fps, total {sum(rates):.0f} fps"
           + (f", {cores:.1f} of {os.cpu_count()} cores busy" if cores is not None else ""), flush=True)

@@ -101,13 +101,14 @@ def gpu_device(gpu: str, index: int) -> str:
 @register_env("noita-headless")
 def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[str] = "flat,step",
                     action_repeat: int = 4, index: int = 0, room: int = 1, render_threads: int = 2,
-                    overlay: bool = False, gpu: str = "", order: str = "course") -> gym.Env:
+                    overlay: bool = False, gpu: str = "", order: str = "course", fast: bool = False) -> gym.Env:
     """Linux: launch and own a headless Noita (Wine + Xvfb), stepped in lockstep.
 
     game_dir: the Noita install (read-only is fine). workdir: scratch space; this env uses
     workdir/env<index>. course: a course JSON from `noita-rl export-course`, built-in
     room names ("flat,step"), or a list of NRE2 blueprints. gpu (default $NOITA_GPU): ""
     for software OpenGL, "auto" to spread envs over the job's GPUs, or a VirtualGL device.
+    fast: same physics, but never draw and never wait for real time (exe_patch.py); needs no GPU.
     """
     import os
 
@@ -123,7 +124,7 @@ def _noita_headless(game_dir: str = "", workdir: str = "", course: str | list[st
     return env_module.HeadlessNoitaEnv(
         game_dir=game_dir, workdir=Path(workdir) / f"env{index}", rooms=course_rooms(course),
         room=room, action_repeat=action_repeat, render_threads=render_threads, overlay=overlay,
-        order=order, order_seed=index,
+        order=order, order_seed=index, fast=fast,
         gpu=gpu_device(gpu or os.environ.get("NOITA_GPU", ""), index))
 
 

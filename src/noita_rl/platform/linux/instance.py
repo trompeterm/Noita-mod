@@ -31,6 +31,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from noita_rl.exe_patch import patch_exe
 from noita_rl.provision import Room, provision
 
 MOD_SOURCE = Path(__file__).resolve().parents[4] / "mod"
@@ -43,7 +44,7 @@ class NoitaInstance:
                  width: int = 1280, height: int = 720, internal_size: tuple[int, int] | None = None,
                  render_threads: int = 2, overlay: bool = False, mod_source: Path = MOD_SOURCE,
                  prefix_template: Path | None = None, gpu: str = "", settings: dict | None = None,
-                 log=print) -> None:
+                 patches: Sequence[str] = (), log=print) -> None:
         self.game_dir = Path(game_dir)
         self.workdir = Path(workdir)
         self.rooms = list(rooms)
@@ -52,6 +53,7 @@ class NoitaInstance:
         self.overlay = overlay
         self.settings = dict(settings or {})  # extra mod settings, written at every (re)start
         self.gpu = gpu  # "" = software OpenGL; else a VirtualGL device: "egl", "egl1", "/dev/dri/card1"
+        self.patches = tuple(patches)  # exe_patch.PATCHES to apply to this instance's noita.exe
         self.mod_source = Path(mod_source)
         # Shared by the instances in one workdir parent: a Wine prefix template and a staged copy
         # of the mod. A directory of our own: Wine refuses a prefix whose parent isn't ours.
@@ -122,6 +124,10 @@ class NoitaInstance:
         for entry in self.game_dir.iterdir():
             if entry.name not in SKIP:
                 (self.game / entry.name).symlink_to(entry)
+        if self.patches:  # a patched copy in place of the link; the install is never written
+            exe = self.game / "noita.exe"
+            exe.unlink()
+            exe.write_bytes(patch_exe((self.game_dir / "noita.exe").read_bytes(), self.patches))
         mod = self.game / "mods" / "noita_rl"
         shutil.copytree(self._staged_mod(), mod)
         # The file channel needs io and ffi, which only unrestricted mods get. Only this
