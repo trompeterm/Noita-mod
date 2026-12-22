@@ -2,7 +2,7 @@ import multiprocessing
 import selectors
 import signal
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from noita_rl.agents.base import Transition
 
@@ -21,10 +21,12 @@ class Turn:
     env_id: int
     obs: "np.ndarray"
     played: Transition | None = None
+    result: dict[str, Any] | None = None
 
 
 class GamePool:
     def __init__(self, factories: "Sequence[Callable[[], gym.Env]]") -> None:
+        self.num_envs = len(factories)
         probe = factories[0]()
         self.observation_space = probe.observation_space
         self.action_space = probe.action_space
@@ -71,19 +73,19 @@ def _play(env_id: int, factory: "Callable[[], gym.Env]", connection: "Connection
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     env = factory()
     try:
-        obs, _ = env.reset()
+        obs, info = env.reset()
         turn = Turn(env_id, obs)
         while True:
             connection.send(turn)
             action = connection.recv()
             if action is None:
                 return
-            next_obs, reward, terminated, truncated, info = env.step(action)
+            next_obs, reward, terminated, truncated, result = env.step(action)
             del info["telemetry"]
             played = Transition(
                 obs, action, float(reward), next_obs, terminated, truncated, info, env_id
             )
-            obs = env.reset()[0] if played.done else next_obs
-            turn = Turn(env_id, obs, played)
+            obs, info = env.reset() if played.done else (next_obs, result)
+            turn = Turn(env_id, obs, played, result)
     finally:
         env.close()

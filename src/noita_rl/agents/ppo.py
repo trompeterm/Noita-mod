@@ -239,10 +239,8 @@ class PpoAgent(Agent):
         self._rollout.setdefault(transition.env_id, []).append(transition)
 
     def ready_to_update(self) -> bool:
-        if not self._rollout:
-            return False
-        need = int(self.config["num_steps"])
-        return all(len(steps) >= need for steps in self._rollout.values())
+        need = int(self.config["num_steps"]) * self.num_envs
+        return sum(len(steps) for steps in self._rollout.values()) >= need
 
     def _extra_tuple(self, info: dict[str, Any]) -> tuple[float, float]:
         depth = float(info.get("depth", 0)) / 64.0
@@ -351,12 +349,8 @@ class PpoAgent(Agent):
         return advantages, returns
 
     def _take_windows(self) -> list[list[Transition]]:
-        need = int(self.config["num_steps"])
-        windows = []
-        for env_id in sorted(self._rollout):
-            steps = self._rollout[env_id]
-            windows.append(steps[:need])
-            self._rollout[env_id] = steps[need:]
+        windows = [self._rollout[env_id] for env_id in sorted(self._rollout)]
+        self._rollout = {}
         return windows
 
     def _flatten(self, windows: list[list[Transition]]) -> _Batch:

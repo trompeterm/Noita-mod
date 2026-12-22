@@ -31,6 +31,8 @@ class Trainer:
         self.logger = RunLogger(self.output, quiet=quiet, tags=run_tags)
         self.step = agent.steps_done
         self._next_checkpoint = self.step + checkpoint_every
+        agent.horizon = self.step + steps
+        agent.num_envs = games.num_envs
 
     def record_episode(self, info: dict, episode_return: float, length: int) -> None:
         self.logger.episode(info, episode_return, length, self.step)
@@ -40,7 +42,6 @@ class Trainer:
 
     def maybe_checkpoint(self, step: int) -> None:
         if step >= self._next_checkpoint:
-            self.agent.steps_done = step
             self.agent.save(self.output / "checkpoints" / f"step_{step:09d}")
             self._next_checkpoint = step + self.checkpoint_every
 
@@ -69,17 +70,22 @@ class Trainer:
         end = self.step + self.steps
         while self.step < end:
             turns = games.ready()
-            for played in (turn.played for turn in turns if turn.played):
+            for turn in turns:
+                played = turn.played
+                if played is None:
+                    continue
                 agent.observe(played)
                 self.step += 1
+                self.logger.trace(self.step, played.env_id, turn.result, action=played.action)
                 episode_returns[played.env_id] += played.reward
                 episode_lengths[played.env_id] += 1
                 if played.done:
                     self.record_episode(
-                        played.info,
+                        turn.result,
                         episode_returns.pop(played.env_id),
                         episode_lengths.pop(played.env_id),
                     )
+            agent.steps_done = self.step
             if agent.ready_to_update():
                 metrics = agent.update()
                 if metrics:
