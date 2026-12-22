@@ -18,9 +18,9 @@ Aborted (not results): 316320 disk-full; 316323 idle-table cancelled; 316328 old
 | 316553 e8 `4b7633a` | Bellemare `1/√n` on `y/64` | share `depth ≥ 3` | cancelled |
 | 316554 e9 `4b7633a` | `gamma` 0.999 | mean died `y` vs e3 355 | cancelled |
 | 316556 e10 `7942b78` | `won` = first holy mountain | `reason=won`; `biome_id` not all 0 | running (HM1 terminal; cannot be the campaign optimum) |
-| **e11** | `won` = The Work (`ending_game_completed` / `$biome_boss_victoryroom`); mountains stay on the path | `biome_id` 4 (holymountain) with `reason` not `won`; later `biome_id` 5+; `reason=won` only at The Work | |
+| **316560 e11** `e0f477e` | `won` = The Work (`ending_game_completed` / `$biome_boss_victoryroom`); mountains stay on the path | `biome_id` 4 (holymountain) with `reason` not `won`; later `biome_id` 5+; `reason=won` only at The Work | queued |
 
-Keep every diverged run. Watch **e11**: `biome_id==4` without `won` is the mountain-as-state check. `reason=won` this afternoon is not expected (200k / 8 min cannot finish Noita). No death bonus (316281). No counts, γ-F, entropy 0.05, or starts restack.
+Keep every diverged run. Watch **316560**: `biome_id==4` without `won` is the mountain-as-state check. `reason=won` this afternoon is not expected (200k / 8 min cannot finish Noita). e10 (316556) stays as the HM1 baseline. No death bonus (316281). No counts, γ-F, entropy 0.05, or starts restack.
 
 ## Campaign (one variable per run)
 
