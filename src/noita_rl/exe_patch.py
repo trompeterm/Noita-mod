@@ -43,6 +43,8 @@ PATCHES = {
         ("8b 0d c0 51 20 01 50 e8 88 a2 15 00 c7 45 fc ff ff ff ff", "8b 4d dc e8 9c 3f 05 00 90 90 90 90 c7 45 fc ff ff ff ff"),
         ("50 e8 5b 76 19 00 8b 35 04 74 f0 00", "50 e8 5b 76 19 00 eb 27 04 74 f0 00"),
     ],
+    # 0x44a410: square root of a float, by way of a double and a DLL: one instruction, same result.
+    "sqrt": [("55 8b ec 83 e4 f8 f3 0f 5a c0 e8 3b", "f3 0f 51 c0 c3 f8 f3 0f 5a c0 e8 3b")],
 }
 
 
