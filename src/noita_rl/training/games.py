@@ -79,6 +79,7 @@ def _play(env_id: int, factory: "Callable[[], gym.Env]", connection: "Connection
             if action is None:
                 return
             next_obs, reward, terminated, truncated, info = env.step(action)
+            del info["telemetry"]
             played = Transition(
                 obs, action, float(reward), next_obs, terminated, truncated, info, env_id
             )
