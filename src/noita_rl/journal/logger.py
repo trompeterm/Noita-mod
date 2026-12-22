@@ -199,14 +199,14 @@ class RunLogger:
             "depth": info.get("depth", ""),
             "biome_id": info.get("biome_id", ""),
             "held_slot": info.get("held_slot", ""),
-            "held_kind": "",
+            "held_kind": info.get("held_kind", ""),
             "in_workshop": info.get("in_workshop", ""),
             "completed_courses": info.get("completed_courses", ""),
-            "x": "",
-            "y": "",
-            "hp": "",
-            "gold": "",
-            "stains": "",
+            "x": round(float(info["x"]), 2) if "x" in info else "",
+            "y": round(float(info["y"]), 2) if "y" in info else "",
+            "hp": round(float(info["hp"]), 3) if "hp" in info else "",
+            "gold": info.get("gold", ""),
+            "stains": _stain_names(int(info["stains"])) if "stains" in info else "",
         }
         packet = info.get("telemetry")
         if isinstance(packet, AgentPacket):
