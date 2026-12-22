@@ -156,6 +156,10 @@ from waiting for real time. Each game gets its own patched copy of `noita.exe`
 (`src/noita_rl/exe_patch.py`); the install isn't changed, and an unknown Noita version is
 refused. Every frame still simulates 1/60 s with Noita's own physics.
 
+It also makes Noita do its falling-sand work on the main thread. Normally it hands that work to
+about 30 threads and spins until they finish, which cost more than half of the CPU time when
+a game has one core.
+
 ```bash
 CONFIG=configs/ppo_movement.toml NUM_ENVS=32 EXTRA='--set env_params.fast=true' \
     sbatch --cpus-per-task=64 --mem=96G linux/rosie/train.sbatch
@@ -190,13 +194,12 @@ Steps/s on the movement course (Dec 2026, about 3,600 steps per update):
 | | Games | Steps/s |
 |---|---|---|
 | GPU rendering, 4 T4s | 32 | 278 |
-| Fast mode | 32 | 440 |
-| Fast mode, `ASYNC=1` | 35 | 590 |
-| Fast mode, 2 nodes | 64 | 1,000 |
-| Fast mode, 4 nodes | 140 | 1,760 |
+| Fast mode, `ASYNC=1` | 35 | 900 |
+| Fast mode, `ASYNC=1` | 70 | 870 |
+| Fast mode, 4 nodes | 140 | 2,400 |
 
-The games stand still during an update (0.7 s), which is a quarter of the time on 4 nodes, so
-more nodes help less and less.
+The games stand still during an update (0.7 s), which is more than a third of the time on 4
+nodes, so more nodes help less and less.
 
 ### Rendering on GPUs (the normal game)
 
