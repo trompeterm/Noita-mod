@@ -10,21 +10,34 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-# name: (bytes around the patch, which must occur exactly once; what replaces them)
+# name: [(bytes around the patch, which must occur exactly once; what replaces them), ...]
 PATCHES = {
     # 0xddb9cd: "if the frame took less than 1/60 s, wait": never wait.
-    "nowait": ("66 0f 2f d0 76 67 8b 07", "66 0f 2f d0 eb 67 8b 07"),
+    "nowait": [("66 0f 2f d0 76 67 8b 07", "66 0f 2f d0 eb 67 8b 07")],
     # 0xdd9450: the only call of SDL_GL_SwapWindow: return at once.
-    "noswap": ("ff b1 98 00 00 00 ff 15 40 75 f0 00 59 c3", "c3 b1 98 00 00 00 ff 15 40 75 f0 00 59 c3"),
-    # 0xddbe2a: application->Draw(graphics): drop its argument instead of calling it.
-    "nodraw": ("ff 77 18 8b c8 8b 10 ff 52 10 8b 4f 18", "ff 77 18 8b c8 8b 10 83 c4 04 8b 4f 18"),
+    "noswap": [("ff b1 98 00 00 00 ff 15 40 75 f0 00 59 c3", "c3 b1 98 00 00 00 ff 15 40 75 f0 00 59 c3")],
+    # 0xddbe2a: application->Draw(graphics): only empty the three lists of things to draw, as
+    # Noita does when it draws (0x8279ed). Left alone they grow by 11 KB per frame, and the
+    # 32-bit game runs out of memory after about 46,000 frames.
+    "nodraw": [
+        ("ff 77 18 8b c8 8b 10 ff 52 10 8b 4f 18", "ff 77 18 8b c8 e8 f3 af 12 00 8b 4f 18"),
+        # In the unused end of the code section (0xf06e20): for each list, end = begin.
+        ("8b e5 5d c3 b9 84 43 20 01 e9 53 5e ef ff 00 00" + " 00" * 33,
+         "8b e5 5d c3 b9 84 43 20 01 e9 53 5e ef ff 00 00 a1 44 85 20 01 a3 48 85 20 01 "
+         "a1 50 85 20 01 a3 54 85 20 01 a1 5c 85 20 01 a3 60 85 20 01 c2 04 00"),
+    ],
+    # 0x84c255: give a task to the thread pool, unless its group says to run it at once: always
+    # run it at once. The main thread only spins until such tasks are done, and on a single core
+    # (envs.pin_to_core) that spinning takes time from the threads it waits for.
+    "inline": [("80 7f 25 00 74 20 8b 45 0c 8b 48 10", "80 7f 25 00 90 90 8b 45 0c 8b 48 10")],
 }
 
 
 def patch_exe(exe: bytes, names: Iterable[str]) -> bytes:
     for name in names:
-        old, new = (bytes.fromhex(text) for text in PATCHES[name])
-        if exe.count(old) != 1:
-            raise ValueError(f"Can't apply the {name!r} patch: this noita.exe is a different version")
-        exe = exe.replace(old, new)
+        for texts in PATCHES[name]:
+            old, new = map(bytes.fromhex, texts)
+            if exe.count(old) != 1:
+                raise ValueError(f"Can't apply the {name!r} patch: this noita.exe is a different version")
+            exe = exe.replace(old, new)
     return exe
