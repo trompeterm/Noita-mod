@@ -52,7 +52,7 @@ image. The game always renders, because Noita can't run without rendering; it ju
 renders to a virtual display.
 
 ```
-Slurm job (one node)
+Slurm job (one node; for more, see "One run on several nodes")
 └─ singularity exec noita-headless.sif
    └─ python -m noita_rl.cli train --num-envs N        PPO / A2C / DQN (Stable-Baselines3)
       └─ SubprocVecEnv: one worker process per env
@@ -135,6 +135,7 @@ NUM_ENVS=30 sbatch --cpus-per-task=64 --mem=80G --time=2-00:00:00 linux/rosie/tr
 | `NUM_ENVS` | 14 | games (parallel environments) |
 | `STEPS` | from the config | total agent steps to train |
 | `CONFIG` | `configs/ppo_headless.toml` | experiment config, relative to the repo |
+| `ASYNC` | 0 | 1: games don't wait for each other ([several nodes](#one-run-on-several-nodes)) |
 | `EXTRA` | | more `noita-rl train` arguments, e.g. `--set agent_params.learning_rate=1e-4` |
 | `NAME` | `rosie` | goes in the run's name: `<time>-<NAME>-<job>` |
 | `REPO` | the folder you submit from | the clone whose code trains |
@@ -160,11 +161,42 @@ CONFIG=configs/ppo_movement.toml NUM_ENVS=32 EXTRA='--set env_params.fast=true' 
     sbatch --cpus-per-task=64 --mem=96G linux/rosie/train.sbatch
 ```
 
-Measured in Dec 2026 on the movement course: 32 games trained at about 440 steps/s, against
-278 with GPU rendering. 48 and 64 games were no faster. A scripted player finished all ten
-rooms with the same frame counts and returns as in the normal game (`linux/frame_cost.py`
-repeats that check). Not tested yet: fights, the real game (`noita-world`) and long runs.
-Don't use it to record video.
+A scripted player finished all ten movement rooms with the same frame counts and returns as in
+the normal game (`linux/frame_cost.py` repeats that check). Not tested yet: fights and the real
+game (`noita-world`). Don't use it to record video.
+
+### One run on several nodes
+
+Normally all games step together, so each step takes as long as the slowest game. With `ASYNC=1`
+each game plays on by itself with its own copy of the policy, and only stops while PPO updates
+(`src/noita_rl/training/games.py`; `ppo` and `a2c`). A frozen game no longer holds up the
+others. That also lets one run use several nodes, which turns it on by itself:
+
+```bash
+CONFIG=configs/ppo_movement.toml NUM_ENVS=140 \
+    EXTRA='--set env_params.fast=true --set agent_params.n_steps=26' \
+    sbatch --nodes=4 --cpus-per-task=72 --mem=130G linux/rosie/train.sbatch
+```
+
+- `NUM_ENVS` is the total, shared equally by the nodes. In fast mode use one physical core (2
+  CPUs) per game, plus one for the trainer: 35 games on a whole node.
+- PPO updates after `n_steps` x `NUM_ENVS` steps. Lower `n_steps` when you add games, to keep
+  that product (and so the learning) about the same.
+- Whole nodes are shared with everyone on Rosie: check `sinfo -p batch` first, and use one node
+  when it's busy. You can run 4 jobs at a time.
+
+Steps/s on the movement course (Dec 2026, about 3,600 steps per update):
+
+| | Games | Steps/s |
+|---|---|---|
+| GPU rendering, 4 T4s | 32 | 278 |
+| Fast mode | 32 | 440 |
+| Fast mode, `ASYNC=1` | 35 | 590 |
+| Fast mode, 2 nodes | 64 | 1,000 |
+| Fast mode, 4 nodes | 140 | 1,760 |
+
+The games stand still during an update (0.7 s), which is a quarter of the time on 4 nodes, so
+more nodes help less and less.
 
 ### Rendering on GPUs (the normal game)
 
