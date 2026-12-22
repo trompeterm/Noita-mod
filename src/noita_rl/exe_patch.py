@@ -30,6 +30,13 @@ PATCHES = {
     # run it at once. The main thread only spins until such tasks are done, and on a single core
     # (envs.pin_to_core) that spinning takes time from the threads it waits for.
     "inline": [("80 7f 25 00 74 20 8b 45 0c 8b 48 10", "80 7f 25 00 90 90 8b 45 0c 8b 48 10")],
+    # 0x723650: GridWorld::RenderTiles: colour the visible cells for the picture: return at once.
+    "notiles": [
+        ("55 8b ec 6a ff 68 18 42 e4 00", "c2 04 00 6a ff 68 18 42 e4 00"),
+        # 0x71258b: a few particles look for obstacles in the list of visible cells that RenderTiles
+        # fills: let them look in the world (0x71259a), as all the others do.
+        ("8b 0f 0f af ca 03 c8 8b 47 18 8b 04 88 eb 2a", "03 45 e8 03 55 e4 eb 07 47 18 8b 04 88 eb 2a"),
+    ],
 }
 
 
