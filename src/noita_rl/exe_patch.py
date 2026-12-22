@@ -46,6 +46,8 @@ PATCHES = {
     # controls itself, and nobody sits at this window.
     "noevents": [("8d 45 c4 50 ff 15 60 75 f0 00 83 c4 04 85 c0 0f 84 27 04 00 00",
                   "e9 37 04 00 00 15 60 75 f0 00 83 c4 04 85 c0 0f 84 27 04 00 00")],
+    # 0x9a4210: WorldLightAndFogUpdateJob, the light and fog of war on the screen: skip it.
+    "nolight": [("8b 49 04 e9 98 1c da ff", "c3 49 04 e9 98 1c da ff")],
 }
 
 
