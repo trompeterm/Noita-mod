@@ -17,6 +17,6 @@ Aborted (not results): 316320 disk-full; 316323 idle-table cancelled; 316328 old
 | 316537 e7 `3ed1099` | same, `start_min_depth=1` | `depth ≥ 3` / `won`; more door failures | door count held; no win; max y 913 |
 | 316553 e8 `4b7633a` | Bellemare `1/√n` on `y/64` | share `depth ≥ 3` | cancelled |
 | 316554 e9 `4b7633a` | `gamma` 0.999 | mean died `y` vs e3 355 | cancelled |
-| **e10-holy** | `won` = holy mountain (`BiomeMapGetName`, `mines_win_holy=1`); packet `biome_id` | `reason=won`; `biome_id` not all 0 | queued |
+| **316556 e10** `7942b78` | `won` = holy mountain (`BiomeMapGetName`, `mines_win_holy=1`); packet `biome_id` | `reason=won`; `biome_id` not all 0 | running |
 
-Keep every diverged run. Watch e10: `reason=won` (first mountain). `biome_id` not all 0 is the API sanity. Raise `mines_win_holy` for later mountains. No death bonus (316281). No counts, γ-F, entropy 0.05, or starts restack.
+Keep every diverged run. Watch **316556**: `reason=won` (first mountain). `biome_id` not all 0 is the API sanity. Raise `mines_win_holy` for later mountains. No death bonus (316281). No counts, γ-F, entropy 0.05, or starts restack.
