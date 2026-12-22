@@ -19,8 +19,10 @@ Aborted jobs (not results): 316320 disk-full at 30 envs; 316323 idle-table train
 | e3-mines-peb | `f724da4` / 316377 | GAE bootstrap on `truncated` (Pardo) | timeout `return` vs died; not more `reason=died` | done; timeout `return` held; deepest y |
 | e4-mines-gamma-f | `f2d3289` / 316378 | `F = γΦ′ − Φ` (`mines_gamma`) on `49ac489` | died `return` ≤ 0; mean died `y` | done; `return` held; occupancy **did not** |
 | e5-mines-entropy | `7daf38b` / 316382 | `entropy_coef` 0.01 → 0.05 on `49ac489` | mean died `y` vs e2; `length` spread | done; neither column moved as written |
-| e6-mines-starts | `3ed1099` / 316536 | exploring starts from `depth ≥ 2` deaths, `failure_p=0.5`, on e3 PEB | `reason=won` or `depth ≥ 3`; `start=failure` on short `length` | running |
-| e7-mines-starts-door | `3ed1099` / 316537 | same as e6 with `start_min_depth=1` (Zero-Search mass at the door) | `depth ≥ 3` / `won` vs e6; more `start=failure` at `depth=1` | running |
+| e6-mines-starts | `3ed1099` / 316536 | exploring starts from `depth ≥ 2` deaths, `failure_p=0.5`, on e3 PEB | `reason=won` or `depth ≥ 3`; `start=failure` on short `length` | done; neither named column moved |
+| e7-mines-starts-door | `3ed1099` / 316537 | same as e6 with `start_min_depth=1` (Zero-Search mass at the door) | `depth ≥ 3` / `won` vs e6; more `start=failure` at `depth=1` | done; door-failure count held; no win |
+| e8-mines-counts | TBD | Bellemare `1/√n` on `floor(max(0,y)/64)`, `count_coef=0.05`, on e3 PEB | share of episodes with `depth ≥ 3` vs e3 0/48 | queued |
+| e9-mines-gamma | TBD | combat `gamma` 0.995 → 0.999 on e3 PEB | mean died `y` vs e3 355 | queued |
 
 Keep every diverged run. One seed is a debug run.
 
@@ -91,8 +93,8 @@ Keep every diverged run. One seed is a debug run.
 - **Technique.** Exploring starts / failure restarts (Sutton 5.3; Zero-Search STS2; AlphaDefect ~50% combat restarts). Situation: e3 dies at y ~900 after reaching `depth ≥ 2`, then the next episode is a new process at forest spawn, so GPI rarely sees the last 90 px. Skills already snapshot on death; mines was ignoring the snap and killing the process. Same-biome teleport is closer to AlphaDefect than Go-Explore (no guaranteed return-to-cell across seeds). Sutton: changing the start distribution changes `μ(s)`.
 - **Hypothesis.** Some episode has `reason=won` or packet `depth ≥ 3` (y ≥ 1024). Episodes with `start=failure` are shorter than `start=live` (practice from the bottleneck). Died `return` stays ≤ 0 except gold (e3’s +0.17 pattern).
 - **Varied.** `MinesStarts` `failure_p=0.5`, `start_min_depth=2`; keep process and teleport on those snaps. Left: counts, RND, γ-F, entropy, cap, Φ.
-- **Log.** `reason`, `return`, `length`, `depth`, `y`, `start`.
-- **Claim.** After the run. One seed.
+- **Log.** 37 episodes, 199424 steps. Died 25 / timeout 12. `start=failure` **1**. Max y **854** (that one failure, timeout, gold 57). Depth ≥ 2: 4. No `won`, no depth ≥ 3. Died `return` all ≤ 0. Failure length 7201 vs live mean 4236.
+- **Claim.** won / depth ≥ 3 **did not**. Failure shorter than live **did not** (n=1, and it was the clock). Depth ≥ 2 deaths were too rare to feed the start distribution. Late occupancy drifted west of spawn. One seed.
 
 ## 2026-12-22 · 316537 · e7-mines-starts-door (train, on e3 PEB)
 
@@ -100,14 +102,28 @@ Keep every diverged run. One seed is a debug run.
 - **Technique.** Zero-Search allocation: restarts in proportion to where runs are lost. e3 lost most episodes at `depth=1` (y ~200–440). Same restore machinery as e6; the one variable is `start_min_depth=1`.
 - **Hypothesis.** More `start=failure` rows at `depth=1` than e6. `depth ≥ 3` / `won` is not higher than e6 (door practice is not the 1024 px bottleneck). Died `return` ≤ 0 except gold.
 - **Varied.** `start_min_depth=1`. Left: `failure_p`, PEB, Φ, counts.
-- **Log.** `reason`, `depth`, `start`, `length`, `y`.
-- **Claim.** After the run. One seed.
+- **Log.** 45 episodes, 196912 steps. Died 34 / timeout 11. `start=failure` **14** (6 at depth 1 vs e6’s 0). Max y **913** (failure death, gold 73). Depth ≥ 2: 13 (8 failure). No `won`, no depth ≥ 3. Failure mean length 1016 vs live 4706. Died `return` all ≤ 0.
+- **Claim.** More failure at depth 1 than e6 **held**. won / depth ≥ 3 not higher than e6 **held** (both 0). Occupancy still moved: failure mean y 569 vs live 321; deepest three deaths are failure (913, 902, 845), 22 px short of e3. One seed.
+
+## 2026-12-22 · e8-mines-counts (train, on e3 PEB)
+
+- **Run.** Worktree `/home/ad.msoe.edu/grayc/git/mentoring/noita-snaps/e8-mines-counts`. 16 envs, 200k, seed 0, `configs/ppo_mines_counts.toml`. SHA TBD.
+- **Technique.** Tabular count bonus `β / √(n+1)` (Bellemare et al. 2016 unvisiting; Sutton 2.7 UCB). Situation: Bellemare’s CTS/PixelCNN was for 42×42 Atari pixels. This tree’s packet `y` is already tabular. e3 occupancy reaches y 935 (`depth` 2) and never `depth ≥ 3` (y ≥ 1024). Packet `depth` bins are 512 px, so the remaining 90 px would share one depth key; the table is `floor(max(0, y) / 64)` instead. Sutton: `i_t` is a different MDP (reward hypothesis 3.2); not PBRS.
+- **Hypothesis.** Share of episodes with packet `depth ≥ 3` is above e3’s 0/48. Do not read `return` as success (`i_t` is not in `episodes.csv` `return`).
+- **Varied.** `PpoAgent.count_coef = 0.05` on GAE reward only. Left: RE3, RND, `γ`, entropy, starts, Φ, cap.
+
+## 2026-12-22 · e9-mines-gamma (train, on e3 PEB)
+
+- **Run.** Worktree `/home/ad.msoe.edu/grayc/git/mentoring/noita-snaps/e9-mines-gamma`. 16 envs, 200k, seed 0, `configs/ppo_mines_gamma.toml`. SHA TBD.
+- **Technique.** Discount `γ` (Sutton 3.3–3.4; [reward.md](index/reward.md)). Situation: Atari/Procgen PPO often uses 0.99 (~100 steps). This tree’s combat default is 0.995 (~200 agent steps). e3’s deepest deaths are thousands of agent steps from spawn; win is y ≥ 1024. 0.999 is ~1000 agent steps — still shorter than the 8 min clock (7200 agent steps at `action_repeat=4`), longer than 0.995.
+- **Hypothesis.** Mean died `y` is above e3’s 355. Watch `depth ≥ 3` / `won` but do not treat them as the named column (horizon change is not an exploration bonus).
+- **Varied.** `[ppo] gamma = 0.999`. Left: counts, RE3, entropy, starts, Φ, `F = γΦ′ − Φ`.
 
 ## Backlog (one variable each)
 
 | If the next bottleneck is | Technique (index) | Column to move |
 | --- | --- | --- |
-| e6 still dies at y ~900, never y ≥ 1024 | Tabular `1/√n` on a `y` bin (Bellemare 2016; packet is not pixels). Or RE3 k-NN on `sensor_vector` (Seo 2021, A2C MiniGrid) | share of episodes with `depth ≥ 3`. Do not read `return` as success |
-| Occupancy collapses to the door *within* an episode | NGU episodic k-NN (Badia 2020); life-long RND goes to 0 on a small set | `depth ≥ 2` on long `length` |
+| Counts farm a 64 px bin (noisy-TV of `1/√n`) | NGU episodic k-NN (Badia 2020); or RE3 k-NN on `sensor_vector` (Seo 2021, A2C MiniGrid) | `depth ≥ 3` on long `length`; do not read `return` |
+| Occupancy collapses to the door *within* an episode | NGU episodic k-NN; life-long RND goes to 0 on a small set | `depth ≥ 2` on long `length` |
 | Forest tax already off and `y` still stuck | Keep Φ; do not add a death bonus (316281) | died `return` must stay ≤ 0 |
 | Overfit one biome seed | Procgen pool size (Cobbe); this world is one vanilla map per process reset | held-out evaluate, not train `return` |

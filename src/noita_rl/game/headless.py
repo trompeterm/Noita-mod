@@ -88,56 +88,48 @@ class HeadlessGame:
             raise RuntimeError(msg)
         return self.channel
 
-    def _begin_episode(
-        self,
-        assignment: "Assignment | None",
-        room: int,
-        snap_text: str | None,
-    ) -> "AgentPacket":
-        mines = self._instance.params.world == "mines"
-        keep = mines and snap_text is not None
-        if mines and self.channel is not None and self._alive() and not keep:
-            self._connect(restart=True, count_crash=False)
-        channel = self._ensure_channel()
-        before = channel.read(channel.seq, self.step_timeout_s, alive=self._alive)[1]
-        if assignment is not None:
-            channel.write_room(assignment.blueprint)
-            channel.write_snapshot(assignment.snap_text)
-            packet = self._act(StepCommand(repeat=1), RESTART)
-        elif keep:
-            channel.write_snapshot(snap_text)
-            packet = self._act(StepCommand(repeat=1), RESTART)
-        elif 1 <= room <= len(self._instance.rooms):
-            packet = self._act(StepCommand(repeat=1), room)
-        else:
-            msg = f"room {room} out of range for {len(self._instance.rooms)} provisioned room(s)"
-            raise ValueError(msg)
-        for _ in range(20):
-            ready = packet.episode != before.episode and not packet.terminal
-            if assignment is None:
-                ready = ready and packet.room_index == room
-            if ready:
-                return packet
-            packet = self._act(StepCommand(repeat=1))
-        msg = (
-            f"Noita did not start room {room} (last: room {packet.room_index}, ep {packet.episode})"
-        )
-        raise RuntimeError(msg)
-
-    def reset(
-        self,
-        assignment: "Assignment | None" = None,
-        *,
-        room: int = 1,
-        snap_text: str | None = None,
-    ) -> "AgentPacket":
+    def reset(self, assignment: "Assignment | None" = None, *, room: int = 1) -> "AgentPacket":
         self._last_assignment = assignment
         for _ in range(3):
             try:
-                return self._begin_episode(assignment, room, snap_text)
+                if (
+                    self._instance.params.world == "mines"
+                    and self.channel is not None
+                    and self._alive()
+                ):
+                    self._connect(restart=True, count_crash=False)
+                channel = self._ensure_channel()
+                before = channel.read(channel.seq, self.step_timeout_s, alive=self._alive)[1]
+                if assignment is not None:
+                    channel.write_room(assignment.blueprint)
+                    channel.write_snapshot(assignment.snap_text)
+                    packet = self._act(StepCommand(repeat=1), RESTART)
+                elif 1 <= room <= len(self._instance.rooms):
+                    packet = self._act(StepCommand(repeat=1), room)
+                else:
+                    msg = (
+                        f"room {room} out of range for {len(self._instance.rooms)} "
+                        "provisioned room(s)"
+                    )
+                    raise ValueError(msg)
+                for _ in range(20):
+                    ready = packet.episode != before.episode and not packet.terminal
+                    if assignment is None:
+                        ready = ready and packet.room_index == room
+                    if ready:
+                        break
+                    packet = self._act(StepCommand(repeat=1))
+                else:
+                    msg = (
+                        f"Noita did not start room {room} "
+                        f"(last: room {packet.room_index}, ep {packet.episode})"
+                    )
+                    raise RuntimeError(msg)
             except TimeoutError as error:
                 print(f"Noita stopped answering during reset: {error}", flush=True)
                 self._connect(restart=True)
+            else:
+                return packet
         msg = f"Could not reset Noita in {self._instance.workdir}"
         raise RuntimeError(msg)
 

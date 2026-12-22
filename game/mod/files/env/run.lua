@@ -170,7 +170,7 @@ function NoitaRun.start_room(from_snapshot)
     if snap_loadout then
         local hp, gold = string.match(snap_loadout, "hp=([%d%.%-]+),gold=(%d+)")
         noita_rl_apply_loadout(E.player, {player = {
-            hp = mines and 4 or (hp and tonumber(hp) or 4),
+            hp = hp and tonumber(hp) or 4,
             gold = gold and tonumber(gold) or 0,
             inventory = {
                 {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
@@ -187,11 +187,7 @@ function NoitaRun.start_room(from_snapshot)
         if not E.mines_spawn then
             E.mines_spawn = {x = x, y = y}
         end
-        if from_snapshot and snap_player then
-            EntitySetTransform(E.player, snap_player.x, snap_player.y)
-        else
-            EntitySetTransform(E.player, E.mines_spawn.x, E.mines_spawn.y)
-        end
+        EntitySetTransform(E.player, E.mines_spawn.x, E.mines_spawn.y)
         local character = NoitaRl.component("CharacterDataComponent")
         if character then ComponentSetValue2(character, "mVelocity", 0, 0) end
     elseif from_snapshot then
@@ -327,18 +323,13 @@ function NoitaRun.update_agent(gui)
     end
     if E.agent_reload then
         E.agent_reload = false
-        if NoitaRl.world_mines() then
+        local room, err = NoitaRun.load_agent_room()
+        if room then
+            NoitaRun.replace_run_room(room)
             NoitaRun.start_room(E.use_snapshot == true)
             E.use_snapshot = false
         else
-            local room, err = NoitaRun.load_agent_room()
-            if room then
-                NoitaRun.replace_run_room(room)
-                NoitaRun.start_room(E.use_snapshot == true)
-                E.use_snapshot = false
-            else
-                run.note = err or "reload failed"
-            end
+            run.note = err or "reload failed"
         end
     end
     local room = run.rooms[run.index]
@@ -354,13 +345,11 @@ function NoitaRun.update_agent(gui)
             if reason == 2 then NoitaRun.write_snapshot(ox, oy) end
         end
     elseif now - run.done.frame >= A.HOLD_FRAMES then
-        if not (NoitaRl.world_mines() and E.channel) then
-            if run.done.reason == A.REASON.success then
-                run.index, run.attempts = run.index % #run.rooms + 1, 0
-            end
-            NoitaRun.start_room(false)
-            room, run.done = run.rooms[run.index], nil
+        if run.done.reason == A.REASON.success then
+            run.index, run.attempts = run.index % #run.rooms + 1, 0
         end
+        NoitaRun.start_room(false)
+        room, run.done = run.rooms[run.index], nil
     end
 
     local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, spawned = E.spawned, model = M,

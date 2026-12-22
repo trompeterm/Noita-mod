@@ -21,7 +21,7 @@ from noita_rl.catalog.cave import (
     build_workshop_drill,
     steel_ratio,
 )
-from noita_rl.catalog.curriculum import Curriculum, MinesStarts, MixKind, Outcome, StartKind
+from noita_rl.catalog.curriculum import Curriculum, MixKind, Outcome, StartKind
 from noita_rl.catalog.load import load_course
 from noita_rl.catalog.nre3 import decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
@@ -442,19 +442,6 @@ def test_catalog() -> None:
     check("catalog.roundtrip", cond=decode(encode(big)).spawn == big.spawn)
 
 
-def test_mines_starts() -> None:
-    mines = MinesStarts(failure_p=1.0, min_depth=2)
-    mines.observe("died", 1, "player:1,2,3")
-    mines.observe("timeout", 3, "player:1,2,3")
-    mines.observe("died", 2, "player:10,700,0.1")
-    check("mines_starts.depth_gate", cond=len(mines.snapshots) == 1)
-    taken = {mines.sample(random.Random(i)) for i in range(8)}
-    check("mines_starts.sample", cond="player:10,700,0.1" in taken)
-    skip = MinesStarts(failure_p=0.0, min_depth=2)
-    skip.observe("died", 2, "player:10,700,0.1")
-    check("mines_starts.live", cond=skip.sample(random.Random(0)) is None)
-
-
 def test_gym_space_contains() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         env = CourseEnv(SimGame(Path(tmp)), action_repeat=1)
@@ -532,6 +519,52 @@ def test_ppo_update() -> None:
     _, ret_live = agent._gae([Transition(**shared, terminated=False, truncated=False)])
     check("ppo.peb.term_is_r", cond=abs(ret_term[0] - 1.0) < _REWARD_EPS)
     check("ppo.peb.trunc_is_live", cond=abs(ret_trunc[0] - ret_live[0]) < _GAE_EPS)
+    counted = agent_class("ppo")(
+        env.observation_space,
+        env.action_space,
+        {
+            "hidden": 32,
+            "num_steps": _PPO_ROLLOUT,
+            "epochs": 1,
+            "minibatch_size": 4,
+            "count_coef": 1.0,
+        },
+        0,
+    )
+    count_info = {
+        "y": 100.0,
+        "depth": 1,
+        "room": 1,
+        "room_count": 1,
+        "skill": "gap",
+        "difficulty": 0,
+    }
+    count_action = counted.act(obs, explore=False)
+    counted.observe(
+        Transition(
+            obs=obs,
+            action=count_action,
+            reward=0.0,
+            next_obs=obs,
+            terminated=False,
+            truncated=False,
+            info=count_info,
+        )
+    )
+    counted.observe(
+        Transition(
+            obs=obs,
+            action=count_action,
+            reward=0.0,
+            next_obs=obs,
+            terminated=False,
+            truncated=False,
+            info=count_info,
+        )
+    )
+    count_rewards = [step.reward for step in counted._rollout[0]]
+    check("ppo.count.first", cond=abs(count_rewards[0] - 1.0) < _REWARD_EPS)
+    check("ppo.count.second", cond=abs(count_rewards[1] - 0.5**0.5) < _REWARD_EPS)
     env.close()
 
 
@@ -598,7 +631,6 @@ def main() -> int:
     test_fixture()
     test_load_course_and_config()
     test_catalog()
-    test_mines_starts()
     test_sensor_and_spaces()
     test_manufactured_episodes()
     test_reason_stats()

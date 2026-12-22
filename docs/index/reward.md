@@ -61,7 +61,7 @@ Source: Sutton 3.3–3.4, ch. 10 (average reward).
 
 Andrychowicz 2020 used 0.99 on MuJoCo. A per-step living cost plus high \(\gamma\) plus timeout-as-terminal encourages ending the episode, not surviving.
 
-**Here.** Combat `gamma = 0.995`. Workshop uses `GAMMA_WORKSHOP`.
+**Here.** Combat `gamma = 0.995` (`configs/ppo_mines.toml`). Workshop uses `GAMMA_WORKSHOP`. Effective horizon at 0.995 is ~200 agent steps; a win at y ≥ 1024 is farther than that on the e3 occupancy.
 
 ## Terminal vs truncated
 

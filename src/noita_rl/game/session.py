@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from gymnasium.vector import AsyncVectorEnv
 
-from noita_rl.catalog.curriculum import MinesStarts, curriculum_named
+from noita_rl.catalog.curriculum import curriculum_named
 from noita_rl.catalog.load import load_course
 from noita_rl.env import CourseEnv
 from noita_rl.game.headless import HeadlessGame
@@ -45,9 +45,6 @@ def open_headless(
     index: int = 0,
 ) -> CourseEnv:
     curriculum = curriculum_named(params.course) if isinstance(params.course, str) else None
-    mines_starts = None
-    if params.world == "mines" and params.failure_p > 0:
-        mines_starts = MinesStarts(failure_p=params.failure_p, min_depth=params.start_min_depth)
     rooms = load_course(params.course)
     env_params = params
     gpu = gpu_device(resolve_gpu(params), index)
@@ -57,7 +54,6 @@ def open_headless(
     return CourseEnv(
         HeadlessGame(instance),
         curriculum=curriculum,
-        mines_starts=mines_starts,
         room=params.room,
         action_repeat=params.action_repeat,
         rng_seed=index,

@@ -3,7 +3,7 @@ num_envs = 8
 steps = 80000
 seed = 0
 checkpoint_every = 10000
-name = "mines-starts"
+name = "mines-ppo-gamma"
 
 [headless]
 course = "flat"
@@ -11,12 +11,10 @@ world = "mines"
 action_repeat = 4
 render_threads = 2
 gpu = "auto"
-failure_p = 0.5
-start_min_depth = 2
 
 [ppo]
 learning_rate = 3e-4
-gamma = 0.995
+gamma = 0.999
 hidden = 128
 entropy_coef = 0.01
 value_coef = 0.5

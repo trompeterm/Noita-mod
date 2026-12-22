@@ -9,10 +9,7 @@ function NoitaRules.room_result(room, ox, oy)
     local damage = NoitaRl.component("DamageModelComponent")
     local x, y = EntityGetTransform(E.player)
 
-    local i_frames = damage and ComponentGetValue2(damage, "invincibility_frames") or 0
-    if damage and ComponentGetValue2(damage, "hp") <= 0.04 and i_frames <= 0 then
-        return false, "died", 2
-    end
+    if damage and ComponentGetValue2(damage, "hp") <= 0.04 then return false, "died", 2 end
     local world = ModSettingGet("noita_rl.world") or "skills"
     if world == "mines" then
         local win_depth = tonumber(ModSettingGet("noita_rl.mines_win_depth")) or 2

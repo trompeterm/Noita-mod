@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +42,7 @@ _AIM_RADIUS_INDEX = 3
 _SKILL_INDEX = {skill.value: index for index, skill in enumerate(SKILLS)}
 _MAX_DIFFICULTY = 3.0
 _TARGET_KL_MULT = 1.5
+_COUNT_BIN = 64.0
 
 
 class _Rms:
@@ -123,6 +124,12 @@ class CombatEncoder(nn.Module):
         return fused[0] if squeezed else fused
 
 
+def _count_key(info: dict[str, Any]) -> int:
+    packet = info.get("telemetry")
+    y = float(packet.y) if packet is not None else float(info.get("y", 0.0))
+    return int(max(0.0, y) // _COUNT_BIN)
+
+
 @register_agent("ppo")
 class PpoAgent(Agent):
     Params = PpoParams
@@ -166,6 +173,7 @@ class PpoAgent(Agent):
         self.generator = torch.Generator().manual_seed(seed)
         self._np_rng = np.random.RandomState(seed)
         self._rollout: dict[int, list[Transition]] = {}
+        self._visits: dict[int, int] = {}
         self.head_mask = head_mask_for_obs(in_workshop=False)
         self._rms = _Rms(n_obs)
 
@@ -222,6 +230,12 @@ class PpoAgent(Agent):
         return out[0] if squeezed else out
 
     def observe(self, transition: Transition) -> None:
+        coef = float(self.config["count_coef"])
+        if coef > 0:
+            key = _count_key(transition.info)
+            n = self._visits.get(key, 0)
+            transition = replace(transition, reward=transition.reward + coef / (n + 1) ** 0.5)
+            self._visits[key] = n + 1
         self._rollout.setdefault(transition.env_id, []).append(transition)
 
     def ready_to_update(self) -> bool:
