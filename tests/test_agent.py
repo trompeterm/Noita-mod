@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from lupa.lua51 import LuaRuntime
 
 from noita_rl.telemetry.agent_packet import (
     PACKET_BYTES,
@@ -527,3 +528,43 @@ def test_sandboxed_mod_has_no_channel(lua, tmp_path):  # noqa: F811
     assert lua.eval(f"NoitaAgent.open_channel([[{tmp_path}]])") is None  # no ffi
     assert lua.eval("NoitaAgent.open_channel('', function() end)") is None
     assert lua.eval(f"NoitaAgent.open_channel([[{tmp_path}]], function() end)") is not None
+
+
+def test_the_channel_carries_what_the_strip_would_show(tmp_path):
+    """The strip isn't drawn if there is a channel, and packets are only made when they are due:
+    also at a death between two decisions, with lava in sight."""
+    from noita_rl.channel import FileChannel
+    from test_world import SITUATION
+
+    def play(runtime, directory):
+        runtime.execute(BIT)
+        runtime.execute(FFI_MOCK)
+        runtime.execute(AGENT.read_text())
+        runtime.execute(AGENT_MOCKS)
+        runtime.execute(SITUATION)
+        export_two_lessons(runtime)
+        runtime.execute(f'''
+            settings["noita_rl.course_slot_1"] = "lesson_01,lesson_02"
+            settings["noita_rl.mode"] = "agent"
+            settings["noita_rl.channel"] = [[{directory}]]
+        ''')
+        runtime.execute((EDITOR / "editor.lua").read_text())
+        runtime.execute("frame = 100; boot()")
+        channel = FileChannel(directory) if directory else None
+        packets = []
+        for frame, hp in ((101, 4), (102, 4), (103, 3), (104, 3), (105, 3), (106, 2), (107, 0)):
+            if channel and frame in (101, 105, 107):
+                channel.send(0, repeat=4)
+            runtime.execute(f"frame = {frame}; hp = {hp}; px = px + 1; noita_editor_pre_update(); noita_editor_update()")
+            packets.append(channel.read()[1] if channel else strip_packet(runtime))
+        assert not channel or runtime.eval("#strip") == 0
+        return packets
+
+    runtimes = [LuaRuntime(unpack_returned_tuples=True) for _ in range(2)]
+    for runtime in runtimes:
+        runtime.execute((EDITOR / "model.lua").read_text())
+        game.__wrapped__(runtime)
+    strip, channel = play(runtimes[0], ""), play(runtimes[1], tmp_path)
+    assert [p.frame for p in channel] == [101, 101, 101, 101, 105, 105, 107]
+    assert channel[0] == strip[0] and channel[4] == strip[4] and channel[6] == strip[6]
+    assert strip[6].terminal and any(strip[6].danger)

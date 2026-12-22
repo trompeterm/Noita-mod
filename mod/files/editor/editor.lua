@@ -697,17 +697,17 @@ local function update_agent(gui)
     s.reward, s.episode_return, s.overlay = reward, run.episode_return, E.overlay
     s.damage_dealt, s.kills = run.damage_dealt, run.kills
     s.buttons, s.aim_x, s.aim_y = E.buttons or 0, E.aim_x or 0, E.aim_y or 0
-    local bytes = A.pack(s)
-    local top = A.draw_strip(gui, bytes)
+    -- Python reads either the strip (every frame) or the channel (decision frames only).
+    local top = E.channel and A.ORIGIN_Y or A.draw_strip(gui, A.pack(s))
     if E.overlay then
         local wx, wy = EntityGetTransform(E.player)
         A.draw_overlay(gui, s, wx, wy, top, {room = run.ids[run.index],
             objective = M.objectives[room.objective].label, reason = REASON_LABELS[s.reason],
             buttons = held_names(s.buttons)})
     end
-    if E.channel then
+    if E.channel and (A.due(E.channel, now) or run.done and run.done.frame == now) then
         -- Headless training: wait here for Python's next action (NoitaAgent.exchange).
-        local action = A.exchange(E.channel, bytes, now, run.done ~= nil and run.done.frame == now)
+        local action = A.exchange(E.channel, A.pack(s), now)
         if action and action.command >= 0 then
             E.channel_command = action.command > 0 and {room = action.command} or {}
         end

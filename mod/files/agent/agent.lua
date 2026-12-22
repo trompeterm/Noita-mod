@@ -431,7 +431,9 @@ end
 -- (io, ffi) and set the noita_rl.channel setting to a directory. Then the game waits for
 -- Python at every decision frame instead:
 --   mod -> Python  <dir>noita_rl_obs.bin  "NRCH", u32 seq, then the A.pack packet
---   Python -> mod  <dir>noita_rl_act.txt  "seq mask command repeat"
+--   Python -> mod  <dir>noita_rl_act.txt  "seq mask command repeat sum", padded to ACT_BYTES
+-- Both files stay open and are overwritten in place: opening a file takes Wine 0.1 ms or more.
+-- sum (of the four numbers) shows that the line was read whole.
 -- The mod writes an observation tagged with the last action seq it applied, then blocks
 -- until an action with a higher seq arrives. mask holds the action buttons (A.BUTTONS bit
 -- order) until the next decision; command is -1 (none), 0 (restart the current room) or a
@@ -442,6 +444,8 @@ end
 -- they must still be waiting when it is back (Python kills its games if Python dies).
 
 A.OBS_FILE, A.ACT_FILE = "noita_rl_obs.bin", "noita_rl_act.txt"
+A.ACT_BYTES = 48
+A.YIELDS = 1000 -- polls (a few ms) before it sleeps between polls: Python mostly answers sooner
 
 local function ms_sleeper()
     local ok, ffi = pcall(require, "ffi")
@@ -464,38 +468,51 @@ function A.open_channel(dir, sleep)
 end
 
 local function read_action(ch)
-    local file = io.open(ch.act, "rb")
-    if not file then return nil end
-    local line = file:read("*l")
-    file:close()
-    local seq, mask, command, rep = string.match(line or "", "^(%d+) (%d+) (%-?%d+) (%d+)")
-    seq = tonumber(seq)
-    if not seq or seq <= ch.seq then return nil end
+    if not ch.act_file then
+        ch.act_file = io.open(ch.act, "rb")
+        if not ch.act_file then return nil end
+        ch.act_file:setvbuf("no") -- or it would keep returning what it read first
+    end
+    ch.act_file:seek("set")
+    local line = ch.act_file:read(A.ACT_BYTES) or ""
+    if line == ch.act_line then return nil end
+    local seq, mask, command, rep, sum = string.match(line, "^(%d+) (%d+) (%-?%d+) (%d+) (%-?%d+)")
+    if not seq or seq + mask + command + rep ~= tonumber(sum) then return nil end
+    ch.act_line, seq = line, tonumber(seq)
+    if seq <= ch.seq then return nil end
     return {seq = seq, mask = tonumber(mask), command = tonumber(command), rep = math.max(1, tonumber(rep))}
 end
 
 local function write_observation(ch, bytes)
     local seq, header = ch.seq, {78, 82, 67, 72}
     for _ = 1, 4 do table.insert(header, seq % 256); seq = math.floor(seq / 256) end
-    local file = io.open(ch.obs, "wb")
+    ch.obs_file = ch.obs_file or io.open(ch.obs, "wb")
+    local file = ch.obs_file
     if not file then return end
+    file:seek("set")
     file:write(string.char(unpack(header)))
     -- string.char takes a limited number of arguments: write the packet in chunks.
     for i = 1, #bytes, 128 do file:write(string.char(unpack(bytes, i, math.min(i + 127, #bytes)))) end
-    file:close()
+    file:flush() -- one write, which wakes Python
 end
 
--- Call once per frame after the packet is built. Returns the action that arrived (or nil).
--- Its command must be handled next frame; its mask drives the buttons from now on.
-function A.exchange(ch, bytes, frame, ended_now)
-    local due = ch.lost or ch.next_frame == nil or frame >= ch.next_frame or ended_now
-    if not due then return nil end
+-- Whether this frame is a decision frame (or, for a later frame, whether it will be one).
+function A.due(ch, frame) return ch.lost or ch.next_frame == nil or frame >= ch.next_frame end
+
+-- Call on decision frames (A.due) and when an episode ends. Returns the action that arrived
+-- (or nil). Its command must be handled next frame; its mask drives the buttons from now on.
+function A.exchange(ch, bytes, frame)
     write_observation(ch, bytes)
-    local action, waited = read_action(ch), 0
+    local action, yields, waited = read_action(ch), 0, 0
     while not action and not ch.lost do
         if waited >= ch.timeout_ms then ch.lost = true; break end
-        ch.sleep(1)
-        waited = waited + 1
+        if yields < A.YIELDS then
+            ch.sleep(0)
+            yields = yields + 1
+        else
+            ch.sleep(1)
+            waited = waited + 1
+        end
         action = read_action(ch)
     end
     if not action then return nil end
