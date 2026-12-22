@@ -204,6 +204,24 @@ M.mines_max_steps = 8 * 60 * 60
 M.mines_rewards = {
     per_step = -0.0002, pickup_gold = 0.02, enemy_kill = 0.0, damage_taken = -0.2, goal_reached = 5.0,
 }
+M.biome_keys = {
+    "boss_victoryroom", "boss_arena", "coalmine_alt", "holymountain", "excavationsite",
+    "snowcastle", "snowcave", "rainforest", "wandcave", "crypt", "vault", "coalmine",
+}
+
+function M.biome_id(name)
+    if type(name) ~= "string" then return 0 end
+    local lower = string.lower(name)
+    for i, key in ipairs(M.biome_keys) do
+        if string.find(lower, key, 1, true) then return i end
+    end
+    return 0
+end
+
+function M.in_holy_mountain(name)
+    if type(name) ~= "string" then return false end
+    return string.find(string.lower(name), "holymountain", 1, true) ~= nil
+end
 
 function M.outside(room, ox, oy, x, y)
     local w, h = M.room_cells(room)

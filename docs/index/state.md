@@ -2,7 +2,7 @@
 
 Sutton: \(S_t\) must be Markov for \(v_\pi(s)\) to be well-defined as a function of \(s\). Pixels, RAM, rays, and entity lists are different feature maps of the same physics.
 
-**Here.** Structured packet, not RGB. `sensor_vector`: body (hp, gold, velocities, on_ground, mana, workshop, depth, …), padded enemy slots (dx, dy, hp, …), gold slots, two 16-ray fans (distance + material class). Mines `depth` is 0 for `y < 0` and `1 + floor(y / 512)` underground; skills still `floor(y / 512)`. `biome_id` is always 0. Loadout is applied in Lua (`LIGHT_BULLET`). Editor paints 8 material classes on 32×20; the policy does not receive that grid.
+**Here.** Structured packet, not RGB. `sensor_vector`: body (hp, gold, velocities, on_ground, mana, workshop, depth, …), padded enemy slots (dx, dy, hp, …), gold slots, two 16-ray fans (distance + material class). Mines `depth` is 0 for `y < 0` and `1 + floor(y / 512)` underground; skills still `floor(y / 512)`. `biome_id` is the first `EditorModel.biome_keys` match on `BiomeMapGetName` (0 if none). Loadout is applied in Lua (`LIGHT_BULLET`). Editor paints 8 material classes on 32×20; the policy does not receive that grid.
 
 ## Digital / complete-enough state vs pixels
 

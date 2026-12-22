@@ -385,7 +385,7 @@ function A.sense(ctx)
     else
         s.depth = math.max(0, math.floor(wy / 512))
     end
-    s.biome_id = 0
+    s.biome_id = M.biome_id(BiomeMapGetName(wx, wy))
     s.in_workshop = ctx.in_workshop == true
     s.shop_legal = ctx.shop_legal or 0
     s.echo_aim_bin = ctx.echo_aim_bin or 0

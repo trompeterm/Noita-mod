@@ -225,6 +225,7 @@ function NoitaRun.start_room(from_snapshot)
     local x, y = EntityGetTransform(E.player)
     run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
     run.last_phi = M.mines_depth_scale * math.max(0, y) / 512
+    run.holy_count, run.holy_row = 0, nil
     NoitaRl.controls(false)
     NoitaRl.heal(60)
     GameSetCameraFree(false)
