@@ -16,8 +16,9 @@ Aborted jobs (not results): 316320 disk-full at 30 envs; 316323 idle-table train
 | 316337 e1-mines-pbrs | integer Φ | integer-depth PBRS + clawback | died `return` ≤ 0; `depth` ≥ 1 | done |
 | 316355 e1-mines-pbrs-y | `3a7cafb-modified` | `Φ ∝ max(0,y)` | `depth` not all 0; died `return` ≤ 0 | running (old `floor(y/512)` logger) |
 | e2-mines-depth | `49ac489` / 316376 | packet `depth` 0 iff `y<0`; living cost forest only | died `depth` ≥ 1; died `return` ≤ 0; mean died `y` | running |
-| e3-mines-peb | *(commit 2)* | GAE bootstrap on `truncated` (Pardo) | timeout `return` vs died; not more `reason=died` | after this commit |
-| e4-mines-gamma-f | *(commit 3)* | `F = γΦ′ − Φ` (`mines_gamma`) | died `return` ≤ 0; mean died `y` | after e3 |
+| e3-mines-peb | `f724da4` / 316377 | GAE bootstrap on `truncated` (Pardo) | timeout `return` vs died; not more `reason=died` | running |
+| e4-mines-gamma-f | `f2d3289` / 316378 | `F = γΦ′ − Φ` (`mines_gamma`) on `49ac489` | died `return` ≤ 0; mean died `y` | running |
+| e5-mines-entropy | `7daf38b` / 316382 | `entropy_coef` 0.01 → 0.05 on `49ac489` | mean died `y` vs e2; `length` spread | running |
 
 Keep every diverged run. One seed is a debug run.
 
@@ -68,10 +69,18 @@ Keep every diverged run. One seed is a debug run.
 
 ## 2026-12-22 · e4-mines-gamma-f (train, after e2 SHA)
 
-- **Technique.** Potential-based shaping (Ng 1999): `F = γΦ(s′) − Φ(s)`. Grzes 2017: `Φ(s_N)=0` at the stop state (already the death clawback). Situation: this tree already claims PBRS; live `F` is `Φ′ − Φ`. Combat `gamma = 0.995`. Sutton: shaping is a transform of `R`.
+- **Technique.** Potential-based shaping (Ng 1999): `F = γΦ(s′) − Φ(s)`. Grzes 2017: `Φ(s_N)=0` at the stop state (already the death clawback). Situation: e2’s live `F` is `Φ′ − Φ`. Combat `gamma = 0.995`. Sutton: shaping is a transform of `R`.
 - **Hypothesis.** Died `return` stays ≤ 0 (γ discount of Φ′ is a smaller step bonus, not a death farm). Mean died `y` is not below e2.
 - **Varied.** Lua `F = mines_gamma * phi - prev` with `mines_gamma = 0.995`. Left: GAE, entropy, counts, cap.
 - **Log.** `reason`, `return`, `y`, `depth`.
+- **Claim.** After the run.
+
+## 2026-12-22 · e5-mines-entropy (train, after e2 SHA)
+
+- **Technique.** Entropy bonus on the PPO objective (Mnih A3C; Cobbe et al. 2019 Procgen; Andrychowicz 2020 MuJoCo). Situation split: Cobbe measured extra entropy helping *generalization* on a small level set, not sparse-reward depth. Andrychowicz found **no** gain on MuJoCo. This tree is one vanilla mines map, on-policy PPO, `entropy_coef = 0.01` today. Sutton: entropy in the objective is a different \(J\) than expected return (compare SAC).
+- **Hypothesis.** Mean died `y` does **not** exceed e2 (entropy is not directed down). `length` spread (std of died `length`) is higher than e2.
+- **Varied.** `entropy_coef` 0.05 in `configs/ppo_mines.toml`. Left: Φ, GAE, RND, starts.
+- **Log.** `reason`, `return`, `length`, `y`, `depth`.
 - **Claim.** After the run.
 
 ## Backlog (one variable each)
