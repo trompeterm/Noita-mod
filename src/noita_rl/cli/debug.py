@@ -265,7 +265,8 @@ def headless(
         game_dir,
         workdir,
         load_course(course),
-        HeadlessEnvParams(course=course, overlay=True, render_threads=render_threads),
+        render_threads=render_threads,
+        overlay=True,
     )
     instance.start()
     print(

@@ -29,7 +29,6 @@ class NoitaInstance:
         *,
         width: int = 1280,
         height: int = 720,
-        internal_size: tuple[int, int] | None = None,
         render_threads: int = 2,
         overlay: bool = False,
         world: str = "skills",
@@ -42,7 +41,7 @@ class NoitaInstance:
         self.game_dir = Path(game_dir)
         self.workdir = Path(workdir)
         self.rooms = list(rooms)
-        self.width, self.height, self.internal_size = width, height, internal_size
+        self.width, self.height = width, height
         self.render_threads = render_threads
         self.overlay = overlay
         self.world = world
@@ -138,9 +137,6 @@ class NoitaInstance:
             self.game,
             self.rooms,
             overlay=self.overlay,
-            width=self.width,
-            height=self.height,
-            internal_size=self.internal_size,
             sandbox=False,
             extra={"noita_rl.channel": ".", "noita_rl.world": self.world},
         )
