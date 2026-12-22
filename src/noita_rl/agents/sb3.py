@@ -97,9 +97,11 @@ class SB3Agent(Agent):
         """SB3's on-policy loop, with the experience coming from a GamePool."""
         from stable_baselines3.common.logger import configure
 
+        from noita_rl.agents import fast_ppo
         from noita_rl.training.games import fill_buffer, policy_blob
 
         model = self.model
+        plain_ppo = self.algorithm == "PPO" and model.clip_range_vf is None and model.target_kl is None
         logger = configure(str(trainer.output / "sb3"), ["csv"])
         model.set_logger(logger)
         begun, first = time.monotonic(), model.num_timesteps
@@ -111,7 +113,7 @@ class SB3Agent(Agent):
                 model.num_timesteps += fill_buffer(model, games)
                 for info, episode_return, length in (e for chunks in games for c in chunks for e in c["episodes"]):
                     trainer.record_episode(info, episode_return, length, model.num_timesteps)
-                model.train()
+                fast_ppo.train(model) if plain_ppo else model.train()
                 logger.record("time/collect_s", collected - started)
                 logger.record("time/update_s", time.monotonic() - collected)
                 logger.record("time/games", len(games))

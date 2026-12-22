@@ -16,9 +16,9 @@ Messages are pickled, so the key (NOITA_GAMES_KEY) must stay private to the job.
 
 from __future__ import annotations
 
-import io
 import multiprocessing as mp
 import os
+import pickle
 import secrets
 import signal
 import threading
@@ -207,58 +207,54 @@ def _connect(address: tuple[str, int], key: str, patience_s: float = 300.0):
 
 
 def _play(connection, index: int, name: str, params: dict, seed: int, slot: int) -> None:
-    import torch
-    from stable_baselines3.common.policies import ActorCriticPolicy
-    from stable_baselines3.common.vec_env import DummyVecEnv
-
+    from noita_rl.agents.mlp import forward, log_softmax
     from noita_rl.envs import env_params, make_env, pin_to_core
 
-    torch.set_num_threads(1)
-    torch.manual_seed(seed * 100_003 + index)
+    rng = np.random.default_rng((seed, index))
     if params.get("fast"):
         pin_to_core(slot)
-    # DummyVecEnv starts the next episode by itself and keeps the last observation of the old one.
-    env = DummyVecEnv([lambda: make_env(name, env_params(name, params, index))])
+    env = make_env(name, env_params(name, params, index))
     try:
-        inner = env.envs[0].unwrapped
+        inner = env.unwrapped
         connection.send(("ready", {
             "observation_space": env.observation_space, "action_space": env.action_space,
             "attributes": {"action_buttons": getattr(inner, "action_buttons", ()),
                            "realtime": getattr(inner, "realtime", False)}}))
-        obs, start, policy = None, np.ones(1, dtype=bool), None
+        obs, start = None, True
         episode_return, length = 0.0, 0
         while True:
             _, version, blob = connection.recv()
-            data = torch.load(io.BytesIO(blob), weights_only=False)
-            if policy is None:
-                policy = ActorCriticPolicy.load(io.BytesIO(blob), device="cpu")
-            policy.load_state_dict(data["state_dict"])
-            policy.set_training_mode(False)
+            policy = pickle.loads(blob)
             if obs is None:
-                obs = env.reset()
+                obs = env.reset()[0]
             rows, episodes, stopping = [], [], False
             while not stopping:
-                with torch.no_grad():
-                    action, value, log_prob = policy(policy.obs_to_tensor(obs)[0])
-                next_obs, rewards, dones, infos = env.step(action.numpy())
-                reward, info = float(rewards[0]), infos[0]
+                logits = forward(policy["actor"], obs[None])[-1]
+                action = sample(logits[0], rng)
+                next_obs, reward, terminated, truncated, info = env.step(action)
                 episode_return, length = episode_return + reward, length + 1
-                if dones[0]:
+                done = terminated or truncated
+                if done:
                     plain = {k: v for k, v in info.items() if isinstance(v, (bool, int, float, str))}
                     episodes.append((plain, episode_return, length))
                     episode_return, length = 0.0, 0
-                    if info.get("TimeLimit.truncated"):  # it could have gone on: as SB3 does
-                        reward += data["gamma"] * _value(policy, info["terminal_observation"][None])
-                rows.append((obs[0], action.item(), reward, start[0], value.item(), log_prob.item()))
-                obs, start = next_obs, dones
+                    if truncated and not terminated:  # it could have gone on: as SB3 does
+                        reward += policy["gamma"] * _value(policy, next_obs)
+                    next_obs = env.reset()[0]
+                rows.append((obs, logits[0], action, reward, start))
+                obs, start = next_obs, done
                 if connection.poll():
                     connection.recv()  # "stop" is all that can come now
                     stopping = True
                 if stopping or len(rows) == CHUNK:
                     columns = [np.asarray(column, dtype=np.float32) for column in zip(*rows)]
-                    chunk = dict(zip(("obs", "actions", "rewards", "starts", "values", "log_probs"), columns))
-                    # What the game is worth from here on, if this turns out to be the last chunk.
-                    chunk["next_value"] = 0.0 if dones[0] else _value(policy, obs)
+                    chunk = dict(zip(("obs", "logits", "actions", "rewards", "starts"), columns))
+                    chosen = chunk["actions"].astype(int)
+                    chunk["log_probs"] = log_softmax(chunk.pop("logits"))[np.arange(len(rows)), chosen]
+                    # The values of these steps, and what the game is worth from here on, if this
+                    # turns out to be the last chunk.
+                    values = forward(policy["critic"], np.concatenate([chunk["obs"], obs[None]]))[-1][:, 0]
+                    chunk["values"], chunk["next_value"] = values[:-1], 0.0 if done else float(values[-1])
                     chunk["episodes"] = episodes
                     connection.send(("end" if stopping else "steps", version, chunk))
                     rows, episodes = [], []
@@ -266,20 +262,24 @@ def _play(connection, index: int, name: str, params: dict, seed: int, slot: int)
         env.close()
 
 
-def _value(policy, obs: np.ndarray) -> float:
-    import torch
+def sample(logits: np.ndarray, rng) -> int:
+    """An action with the probabilities softmax(logits)."""
+    logits = logits.astype(np.float64)
+    cumulative = np.exp(logits - logits.max()).cumsum()
+    return int(np.searchsorted(cumulative, rng.random() * cumulative[-1], side="right"))
 
-    with torch.no_grad():
-        return policy.predict_values(policy.obs_to_tensor(obs)[0]).item()
+
+def _value(policy: dict, obs: np.ndarray) -> float:
+    from noita_rl.agents.mlp import forward
+
+    return float(forward(policy["critic"], obs[None])[-1][0, 0])
 
 
 def policy_blob(policy, gamma: float) -> bytes:
-    import torch
+    from noita_rl.agents.mlp import actor_critic
 
-    buffer = io.BytesIO()
-    torch.save({"state_dict": policy.state_dict(), "data": policy._get_constructor_parameters(),
-                "gamma": gamma}, buffer)
-    return buffer.getvalue()
+    actor, critic = actor_critic(policy)
+    return pickle.dumps({"actor": actor, "critic": critic, "gamma": gamma})
 
 
 def fill_buffer(model, games: list[list[dict]]) -> int:
