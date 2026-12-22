@@ -42,6 +42,10 @@ PATCHES = {
     # 0x45cd50: the end of a timed section for Noita's own profiler: don't record it. There are
     # hundreds per frame, and in Wine finding out the current thread asks wineserver twice.
     "noprofiler": [("55 8b ec 83 e4 f8 6a ff 68 18 2f e0 00", "c3 8b ec 83 e4 f8 6a ff 68 18 2f e0 00")],
+    # 0xddbfb5: ask SDL for window and input events every frame: skip it. The mod writes the
+    # controls itself, and nobody sits at this window.
+    "noevents": [("8d 45 c4 50 ff 15 60 75 f0 00 83 c4 04 85 c0 0f 84 27 04 00 00",
+                  "e9 37 04 00 00 15 60 75 f0 00 83 c4 04 85 c0 0f 84 27 04 00 00")],
 }
 
 
