@@ -212,7 +212,27 @@ function A.stain_flags(player)
     return flags
 end
 
+local function world_patch(wx, wy)
+    local out, half, span = {}, math.floor(A.PATCH / 2), 16
+    for dy = -half, half do
+        for dx = -half, half do
+            local x, y = wx + dx * span, wy + dy * span
+            local solid = RaytraceSurfaces(x, y - 4, x, y + 4)
+            if solid then
+                out[#out + 1] = 2
+            else
+                local liquid = RaytraceSurfacesAndLiquiform(x, y - 4, x, y + 4)
+                out[#out + 1] = liquid and 5 or 1
+            end
+        end
+    end
+    return out
+end
+
 function A.material_patch(room, ox, oy, wx, wy, M)
+    if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
+        return world_patch(wx, wy)
+    end
     local cx = math.floor((wx - ox) / M.cell)
     local cy = math.floor((wy - oy) / M.cell)
     local out, half = {}, math.floor(A.PATCH / 2)

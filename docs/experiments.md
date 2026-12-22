@@ -10,26 +10,27 @@ This is the log. Fork new jobs from **this** SHA, not from e3 / e10 / e12.
 | --- | --- |
 | Terminal | The Work (`ending_game_completed` / `$biome_boss_victoryroom`) |
 | Holy mountain | a state (`biome_id` 4), not `won` |
-| Φ | `mines_depth_scale × max(0,y)/512`; `F = Φ′ − Φ`; death `Φ = 0` |
-| Living cost | forest only (`y < 0`) |
+| Φ | `mines_depth_scale × y/512` (signed); `F = Φ′ − Φ`; death keeps `Φ` |
+| Forest | same potential (y < 0 is below the door); `per_step` 0 |
+| Geometry | mines 5×5 live `RaytraceSurfaces` occupancy |
 | Clock | `mines_max_steps` 40 min, PEB on timeout |
 | Train | `NUM_ENVS=16` `STEPS=1e6` `configs/ppo_mines.toml` |
 | Learner | PPO clip + GAE, `gamma` 0.995, `entropy_coef` 0.01, `action_repeat` 4 |
 
-Folded from **e11** `e0f477e` (The Work; max y **984**, 0 × id 4) and **e14** `66ac687` (40 min clock; still running as 316563). e14 is the first measurement of this MDP; leave it.
+Folded from **e11** `e0f477e` (The Work; max y **984**, 0 × id 4) and **e14** `66ac687` (40 min clock). e14 finished: 13 timeouts at 2400 s, max y **722**, 0 × id 4 — the clock worked; they did not pass e11’s 984 or the mountain.
 
-Do not restack: death bonus (316281), γ-F (e4), entropy 0.05 (e5), MinesStarts (e6/e7), occupancy 5×5 (e12), HM-as-won (e10).
+Do not restack: death bonus (316281), γ-F (e4), entropy 0.05 (e5), MinesStarts (e6/e7), HM-as-won (e10). Live occupancy is back on this stack with signed Φ and no clawback — not e12’s 8 min / clawback MDP.
 
-## Live
+## Live (all saved latest, 0 × `biome_id` 4)
 
 | Job | Variable | Column | Claim |
 | --- | --- | --- | --- |
-| 316563 e14 `66ac687` | first 40 min clock on The Work SHA | max `length`; max `y` | running; compare new jobs to this |
-| **316571 e15** `8f0c42c` | `gamma` 0.999 on the 40 min clock | mean died `y`; max `y` vs e14 | queued/running |
-| **316572 e16** `8f0c42c` | `action_repeat` 2 | max `y`; share `depth ≥ 2` vs e14 | queued |
-| **316573 e17** `8f0c42c` | `SEED=1` of the main stack | max `y` vs e14 seed 0 | queued |
+| 316563 e14 `66ac687` | first 40 min clock on The Work SHA | max `length`; max `y` | length held (13 × 2400 s timeout); max y **722** did not beat e11 984; 47 died / 13 timeout; 7 × depth ≥ 2 |
+| **316571 e15** `8f0c42c` | `gamma` 0.999 on the 40 min clock | mean died `y`; max `y` vs e14 | did not; died mean y 311 vs e14 297, max y **706**; one died `return` +1.06 (gold 114) — proxy, not mountain |
+| **316572 e16** `8f0c42c` | `action_repeat` 2 | max `y`; share `depth ≥ 2` vs e14 | max y **866** beat e14 (one death); depth ≥ 2 3/20 vs 7/60; saved at **620k** not 1e6; last lives `biome_id` 0 |
+| **316573 e17** `8f0c42c` | `SEED=1` of the main stack | max `y` vs e14 seed 0 | **did not**; max y 416, **23/23 biome_id 0**, 4 forest timeouts at return −28.8 — e14 is not the stack |
 
-SHA **`8f0c42c`**. Watch e14 plus e15–e17. Come back when e14 saves latest, or sooner for `biome_id` 4.
+SHA **`8f0c42c`**. One seed is a debug run. Nobody reached holy mountain. Do not restack e15 γ. e16’s 866 is one episode. e17 says seed 0 occupancy is luck.
 
 ## Next (one variable off the main stack)
 

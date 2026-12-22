@@ -50,13 +50,9 @@ function NoitaRules.agent_reward(run, room, success)
     if world == "mines" then
         rewards = M.mines_rewards
         local _, y = EntityGetTransform(E.player)
-        local phi = M.mines_depth_scale * math.max(0, y) / 512
+        local phi = M.mines_phi(y)
         local prev = run.last_phi or 0
-        reward = 0
-        if y < 0 then
-            reward = rewards.per_step
-        end
-        reward = reward + (phi - prev)
+        reward = (phi - prev) + rewards.per_step
         run.last_phi = phi
     else
         rewards = M.rewards[M.objectives[room.objective].id]
@@ -78,9 +74,6 @@ function NoitaRules.agent_reward(run, room, success)
         reward = reward + rewards.damage_taken * (run.last_hp - hp)
     end
     run.last_hp = hp
-    if world == "mines" and hp <= 0.04 then
-        reward = reward - (run.last_phi or 0)
-    end
     local wallet = NoitaRl.component("WalletComponent")
     local gold = wallet and ComponentGetValue2(wallet, "money") or 0
     if gold > run.last_gold then reward = reward + rewards.pickup_gold * (gold - run.last_gold) end

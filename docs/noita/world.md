@@ -44,7 +44,7 @@ Shaping Φ uses `max(0, y) / 512` ([agents.md](../../agents.md) § Mines). That 
 | `in_workshop` | yes (holy mountain shop) |
 | Held wand spell ids (hashed) | yes |
 | Cave topology beyond 160 px | no |
-| Live 5×5 world materials | **no** on this branch: `material_patch` reads editor `room.tiles`, which are **not stamped** in mines |
+| Live 5×5 world materials | mines: `RaytraceSurfaces` air/rock/liquid at 16 px. Skills: editor `room.tiles`. No FFI `ChunkMap` |
 | ChunkMap material ids | no (Lua has no cheap cell read; `CellFactory_GetType` takes a **name**, not `(x,y)`) |
 | Which holy mountain (1st vs 7th) | not a field; infer from `y` / `biome_id` sequence |
 | Perk list, shop prices, collapse curse | no |
