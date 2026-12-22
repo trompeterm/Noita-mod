@@ -304,10 +304,17 @@ def fill_buffer(model, games: list[list[dict]]) -> int:
                       ("values", "values"), ("log_probs", "log_probs")):
         getattr(buffer, name)[:] = rows[key][:used].reshape(getattr(buffer, name).shape)
     buffer.pos, buffer.full = used, True
-    import torch
-
+    # RolloutBuffer.compute_returns_and_advantage, without NumPy's overhead at every single step.
+    values = rows["values"][:used].astype(float)
     cut = used < total
-    buffer.compute_returns_and_advantage(torch.tensor([rows["values"][used] if cut else 0.0]),
-                                         np.array([rows["starts"][used] if cut else 1.0]))
+    following = np.append(values[1:], rows["values"][used] if cut else 0.0)
+    goes_on = 1.0 - np.append(rows["starts"][1:used], rows["starts"][used] if cut else 1.0)
+    deltas = rows["rewards"][:used] + model.gamma * following * goes_on - values
+    advantages, advantage = [], 0.0
+    for delta, decay in zip(deltas[::-1].tolist(), (model.gamma * model.gae_lambda * goes_on)[::-1].tolist()):
+        advantage = delta + decay * advantage
+        advantages.append(advantage)
+    buffer.advantages[:, 0] = advantages[::-1]
+    buffer.returns[:] = buffer.advantages + buffer.values
     model.rollout_buffer = buffer
     return used
