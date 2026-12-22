@@ -174,7 +174,7 @@ def noita_is_running() -> bool:
         return False
     try:
         tasklist = shutil.which("tasklist") or "tasklist"
-        out = subprocess.run(  # noqa: S603
+        out = subprocess.run(
             [tasklist, "/FI", "IMAGENAME eq noita.exe", "/NH"],
             capture_output=True,
             text=True,

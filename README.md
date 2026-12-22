@@ -6,6 +6,7 @@ Docs map: [docs/README.md](docs/README.md). Cluster: [docs/rosie.md](docs/rosie.
 
 ```bash
 cd ~/noita/Noita-mod
+mkdir -p output/jobs
 NUM_ENVS=2 STEPS=2000 sbatch --cpus-per-task=8 --mem=16G rosie
 sbatch rosie
 sbatch rosie dump
@@ -21,6 +22,6 @@ uv run noita-rl evaluate output/runs/<run>/latest
 uv run noita-rl record output/runs/<run>/latest --video --workdir …
 ```
 
-Saved weights: `latest/` and `checkpoints/step_*` under each run. Cluster evaluate and MP4 rollouts: [docs/rosie.md](docs/rosie.md) § Checkpoints, evaluate, video.
+Saved weights: `latest/` and `checkpoints/step_*` under each run (`config.json` `kind`). Slurm logs: `output/jobs/<jobid>.out`. Cluster evaluate and MP4 rollouts: [docs/rosie.md](docs/rosie.md) § Checkpoints, evaluate, video.
 
 Config: [configs/reinforce_headless.toml](configs/reinforce_headless.toml) (`course = skills`). ~1.5–2 cores and 2 GB per game.

@@ -5,7 +5,7 @@ from enum import IntEnum
 import gymnasium as gym
 import numpy as np
 
-from noita_rl.spaces import BUTTONS
+from noita_rl.spaces import BUTTONS, IN_WORKSHOP_INDEX
 
 
 def _button_mask(buttons: list[str]) -> int:
@@ -46,11 +46,6 @@ FIRE_OFF, FIRE_ON = 0, 1
 ALT_NONE, ALT_KICK, ALT_INTERACT, ALT_SPRAY, ALT_THROW = 0, 1, 2, 3, 4
 WAND_KEEP = 0
 
-_BASE_SENSOR = 12
-_STAIN_SENSOR = 4
-_MATERIAL_SENSOR = 25
-_IN_WORKSHOP_SENSOR_INDEX = _BASE_SENSOR + _STAIN_SENSOR + _MATERIAL_SENSOR
-_DEPTH_SENSOR_INDEX = _IN_WORKSHOP_SENSOR_INDEX + 1
 _WORKSHOP_SENSOR_ON = 0.5
 
 
@@ -84,7 +79,7 @@ def combat_action_space() -> gym.spaces.MultiDiscrete:
 
 
 def in_workshop_obs(obs: np.ndarray) -> bool:
-    return float(obs[_IN_WORKSHOP_SENSOR_INDEX]) > _WORKSHOP_SENSOR_ON
+    return float(obs[IN_WORKSHOP_INDEX]) > _WORKSHOP_SENSOR_ON
 
 
 def workshop_action_space() -> gym.spaces.Discrete:

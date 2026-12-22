@@ -7,7 +7,7 @@
 #SBATCH --mem=48G
 #SBATCH --gres=gpu:1
 #SBATCH --time=12:00:00
-#SBATCH --output=output/noita-rl-%j.out
+#SBATCH --output=output/jobs/%j.out
 #SBATCH --signal=B:TERM@120
 set -euo pipefail
 
@@ -136,7 +136,7 @@ _rosie_job() {
     echo "Submit from your repo clone (or set REPO); missing $REPO/src/noita_rl/cli/__init__.py"
     exit 1
   }
-  mkdir -p "$REPO/output"
+  mkdir -p "$REPO/output/jobs"
   WHO=${USER%%@*}
   RUNS=$NOITA_SHARED/runs/$WHO
   RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-${SLURM_JOB_ID:-local}
@@ -186,9 +186,11 @@ _rosie_job() {
   [ -n "$GAME" ] && GAME_ENV=(NOITA_GAME_DIR=/game)
   PYDEPS=/scratch/home/.local/lib/python3.12/site-packages
   OUT_ARGS=()
-  if [ "${1:-}" = train ]; then
-    OUT_ARGS=(--output "$RUNS/$RUN")
-  fi
+  case "${1:-}" in
+    train|play|dump-obs|dump-obs-all|verify|evaluate|record)
+      OUT_ARGS=(--output "$RUNS/$RUN")
+      ;;
+  esac
   singularity exec --cleanenv "${NV[@]}" \
     --bind "$BINDS" --pwd /repo "$SIF" \
     env PIP_CACHE_DIR=/scratch/pip-cache HOME=/scratch/home \
@@ -208,6 +210,9 @@ _rosie_job() {
     wait $TRAINING || STATUS=$?
     kill -0 $TRAINING 2>/dev/null || break
   done
+  if [ -n "${SLURM_JOB_ID:-}" ] && [ -d "$RUNS/$RUN" ]; then
+    ln -sfn "$REPO/output/jobs/${SLURM_JOB_ID}.out" "$RUNS/$RUN/job.out"
+  fi
   exit $STATUS
 }
 
@@ -320,7 +325,8 @@ train)
 dump)
   rosie_default_gpu
   NAME=${NAME:-dump-obs}
-  _rosie_job dump-obs --course "${COURSE:-flat}" --room "${ROOM:-1}" ${EXTRA:-}
+  _rosie_job dump-obs --course "${COURSE:-flat}" --room "${ROOM:-1}" \
+    --world "${WORLD:-skills}" ${EXTRA:-}
   ;;
 
 dump-all)
@@ -350,9 +356,22 @@ evaluate)
 record)
   rosie_default_gpu
   NAME=${NAME:-record}
-  : "${CHECKPOINT:?set CHECKPOINT to a run checkpoint directory (e.g. latest)}"
-  _rosie_job record "$CHECKPOINT" ${COURSE:+--course "$COURSE"} ${ROOM:+--room "$ROOM"} \
-    ${STEPS:+--steps "$STEPS"} ${EXTRA:-}
+  if [ -n "${CHECKPOINT:-}" ]; then
+    _rosie_job record "$CHECKPOINT" ${COURSE:+--course "$COURSE"} ${ROOM:+--room "$ROOM"} \
+      ${WORLD:+--world "$WORLD"} ${STEPS:+--steps "$STEPS"} ${EXTRA:-}
+  else
+    _rosie_job record --agent "${AGENT:-random}" --world "${WORLD:-skills}" \
+      ${COURSE:+--course "$COURSE"} ${ROOM:+--room "$ROOM"} \
+      ${STEPS:+--steps "$STEPS"} ${EXTRA:-}
+  fi
+  ;;
+
+play)
+  rosie_default_gpu
+  NAME=${NAME:-play}
+  _rosie_job play ${CHECKPOINT:+"$CHECKPOINT"} --world "${WORLD:-mines}" \
+    --agent "${AGENT:-prior}" --video ${EPISODES:+--episodes "$EPISODES"} \
+    ${STEPS:+--steps "$STEPS"} ${SEED:+--seed "$SEED"} ${EXTRA:-}
   ;;
 
 build-image)
@@ -360,13 +379,16 @@ build-image)
   ;;
 
 *)
-  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record]" >&2
+  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record|play]" >&2
   echo "  sbatch rosie          train (default)" >&2
   echo "  sbatch rosie dump       live dump-obs one course (COURSE=flat|lava|water|enemies)" >&2
+  echo "  WORLD=mines sbatch rosie dump EXTRA='--video'  vanilla mines spawn" >&2
   echo "  sbatch rosie dump-all   all builtins + combat buttons + polar (GPU)" >&2
   echo "  sbatch rosie verify   manufactured verify + live dump (HEADLESS=0 for Python only)" >&2
   echo "  sbatch rosie evaluate CHECKPOINT=.../latest  evaluation on cluster" >&2
   echo "  CHECKPOINT=.../latest COURSE=flat EXTRA='--video' sbatch rosie record  MP4 of trained agent" >&2
+  echo "  WORLD=mines STEPS=200 sbatch rosie play   prior in vanilla mines (video)" >&2
+  echo "  CONFIG=configs/ppo_mines.toml NAME=mines-ppo sbatch rosie train" >&2
   exit 1
   ;;
 esac

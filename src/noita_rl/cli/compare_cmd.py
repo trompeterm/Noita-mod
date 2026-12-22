@@ -63,7 +63,8 @@ def compare(*runs: Path, last: int = 100) -> int:
         return 1
     header = (
         f"{'run':<36} {'agent':<10} {'env':<6} {'steps':>8} {'episodes':>8} "
-        f"{'success':>8} {f'last {last}':>8} {'return':>8} {'rooms':>5}"
+        f"{'success':>8} {f'last {last}':>8} {'return':>8} {'depth>=1':>8} "
+        f"{'maxd':>5} {'rooms':>5}"
     )
     print(header)
     print("-" * len(header))
@@ -72,11 +73,13 @@ def compare(*runs: Path, last: int = 100) -> int:
         print(
             f"{s['run'][:36]:<36} {s['agent']:<10} {s['env']:<6} {s['steps']:>8} "
             f"{s['episodes']:>8} {s['success']:>8.1%} {s['recent_success']:>8.1%} "
-            f"{s['recent_return']:>8.2f} {cleared:>5}"
+            f"{s['recent_return']:>8.2f} {s['depth_ge1']:>8.1%} "
+            f"{s['max_depth']:>5} {cleared:>5}"
         )
     print(
         f"\n'last {last}': success rate over each run's last {last} episodes; "
-        "'return': their mean return; 'rooms': distinct successful room names."
+        "'return': their mean return; 'depth>=1': entered mines; 'maxd': max depth; "
+        "'rooms': distinct successful room names."
     )
     for s in summaries:
         _print_groups(f"{s['run']} by reason", s["reasons"])
@@ -100,6 +103,16 @@ def summarize(run: Path, last: int) -> dict:
     def mean_return(items: list[dict[str, str]]) -> float:
         return sum(float(r["return"]) for r in items) / len(items) if items else 0.0
 
+    def depths(items: list[dict[str, str]]) -> list[int]:
+        out: list[int] = []
+        for row in items:
+            raw = row.get("depth")
+            if raw in (None, ""):
+                continue
+            out.append(int(float(raw)))
+        return out
+
+    depth_vals = depths(rows)
     cleared = {
         r.get("room") or r.get("skill")
         for r in rows
@@ -114,6 +127,8 @@ def summarize(run: Path, last: int) -> dict:
         "success": rate(rows),
         "recent_success": rate(recent),
         "recent_return": mean_return(recent),
+        "depth_ge1": (sum(d >= 1 for d in depth_vals) / len(depth_vals) if depth_vals else 0.0),
+        "max_depth": max(depth_vals) if depth_vals else 0,
         "cleared_rooms": len(cleared),
         "reasons": reason_stats(rows),
         "skills": grouped_stats(rows, "skill") if rows and "skill" in rows[0] else [],

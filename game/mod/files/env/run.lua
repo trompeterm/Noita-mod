@@ -159,8 +159,11 @@ function NoitaRun.start_room(from_snapshot)
     local run = E.run
     local room = run.rooms[run.index]
     local ox, oy = run_origin(run)
+    local mines = NoitaRl.world_mines()
     NoitaRl.clear_spawned()
-    NoitaRun.build_room(room, ox, oy)
+    if not mines then
+        NoitaRun.build_room(room, ox, oy)
+    end
     local snap = from_snapshot and read_channel_text(SNAP_FILE) or nil
     local snap_player, snap_entities, snap_loadout = nil, {}, nil
     if snap then snap_player, snap_entities, snap_loadout = parse_snap(snap) end
@@ -179,7 +182,15 @@ function NoitaRun.start_room(from_snapshot)
         apply_loadout(room)
     end
     enter_workshop(room)
-    if from_snapshot then
+    if mines then
+        local x, y = EntityGetTransform(E.player)
+        if not E.mines_spawn then
+            E.mines_spawn = {x = x, y = y}
+        end
+        EntitySetTransform(E.player, E.mines_spawn.x, E.mines_spawn.y)
+        local character = NoitaRl.component("CharacterDataComponent")
+        if character then ComponentSetValue2(character, "mVelocity", 0, 0) end
+    elseif from_snapshot then
         local player, entities = snap_player, snap_entities
         if player then
             EntitySetTransform(E.player, player.x, player.y)
@@ -213,6 +224,7 @@ function NoitaRun.start_room(from_snapshot)
     run.kills, run.episode_return, run.workshop_reward = 0, 0, 0
     local x, y = EntityGetTransform(E.player)
     run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
+    run.last_y = y
     NoitaRl.controls(false)
     NoitaRl.heal(60)
     GameSetCameraFree(false)
@@ -223,7 +235,7 @@ function NoitaRun.start_run(rooms, ids, course)
     E.editing = false
     E.run = {rooms = rooms, ids = ids, index = 1, attempts = 0, course = course,
              started = GameGetFrameNum(), note = ""}
-    if course then
+    if course and not NoitaRl.world_mines() then
         for position, room in ipairs(rooms) do
             local ox, oy = M.room_origin(position)
             NoitaRun.build_room(room, ox, oy)
@@ -347,7 +359,7 @@ function NoitaRun.update_agent(gui)
     s.room_index, s.room_count, s.attempt, s.objective = run.index, #run.rooms, run.attempts, room.objective
     s.terminal, s.reason = run.done ~= nil, run.done and run.done.reason or 0
     s.steps = run.done and run.done.steps or (now - E.play_frame)
-    s.max_steps = M.max_steps(room)
+    s.max_steps = NoitaRl.world_mines() and M.mines_max_steps or M.max_steps(room)
     s.reward, s.episode_return, s.overlay = reward, run.episode_return, E.overlay
     s.buttons, s.aim_x, s.aim_y = E.buttons or 0, E.aim_x or 0, E.aim_y or 0
     local bytes = A.pack(s)

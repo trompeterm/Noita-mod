@@ -2,7 +2,7 @@ import csv
 import json
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from noita_rl.journal.tracking import episode_metrics, tracked_run
 
@@ -45,14 +45,22 @@ class RunLogger:
         self.recent = deque(maxlen=window)
         self._recent_returns = deque(maxlen=window)
         self._mlflow = tracked_run(self.output, tags=tags)
-        self._episodes_file = (self.output / "episodes.csv").open("a", newline="", encoding="utf-8")
-        self._episodes = csv.DictWriter(self._episodes_file, fieldnames=EPISODE_FIELDS)
-        if self._episodes_file.tell() == 0:
-            self._episodes.writeheader()
+        self._episodes_file: TextIO | None = None
+        self._episodes: csv.DictWriter | None = None
         self._metrics_file = (self.output / "metrics.csv").open("a", newline="", encoding="utf-8")
         self._metrics = csv.writer(self._metrics_file)
         if self._metrics_file.tell() == 0:
             self._metrics.writerow(["step", "key", "value"])
+
+    def _episodes_writer(self) -> tuple[csv.DictWriter, TextIO]:
+        if self._episodes is None or self._episodes_file is None:
+            self._episodes_file = (self.output / "episodes.csv").open(
+                "a", newline="", encoding="utf-8"
+            )
+            self._episodes = csv.DictWriter(self._episodes_file, fieldnames=EPISODE_FIELDS)
+            if self._episodes_file.tell() == 0:
+                self._episodes.writeheader()
+        return self._episodes, self._episodes_file
 
     def write_config(self, config: dict[str, Any]) -> None:
         (self.output / "config.json").write_text(
@@ -87,15 +95,16 @@ class RunLogger:
             "in_workshop": info.get("in_workshop", ""),
             "completed_courses": info.get("completed_courses", ""),
         }
-        self._episodes.writerow(row)
-        self._episodes_file.flush()
+        writer, file = self._episodes_writer()
+        writer.writerow(row)
+        file.flush()
         if not self.quiet:
             rate = sum(self.recent) / len(self.recent)
             print(
                 f"step {step} | room {row['room']}/{row['room_count']} | "
                 f"episode {self.episodes}: {row['reason']} | return {episode_return:.3f} | "
-                f"game time {row['game_seconds']:.1f}s | success {rate:.0%} over last "
-                f"{len(self.recent)}",
+                f"depth {row['depth']} | game time {row['game_seconds']:.1f}s | "
+                f"success {rate:.0%} over last {len(self.recent)}",
                 flush=True,
             )
             if info.get("course_complete"):
@@ -128,7 +137,8 @@ class RunLogger:
         return sum(self.recent) / len(self.recent) if self.recent else 0.0
 
     def close(self, status: str = "FINISHED") -> None:
-        self._episodes_file.close()
+        if self._episodes_file is not None:
+            self._episodes_file.close()
         self._metrics_file.close()
         if self._mlflow:
             self._mlflow.close(status)

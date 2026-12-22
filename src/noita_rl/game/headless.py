@@ -74,16 +74,7 @@ class HeadlessGame:
 
     def _act(self, step: StepCommand, command: int = NO_COMMAND) -> "AgentPacket":
         channel = self._ensure_channel()
-        return channel.act(
-            step.mask,
-            command,
-            step.repeat,
-            self.step_timeout_s,
-            alive=self._alive,
-            aim_bin=step.aim_bin,
-            aim_r=step.aim_r,
-            shop=step.shop,
-        )
+        return channel.act(step, command, self.step_timeout_s, alive=self._alive)
 
     def _ensure_channel(self) -> FileChannel:
         if self.channel is None:

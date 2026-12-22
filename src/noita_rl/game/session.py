@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -45,15 +46,11 @@ def open_headless(
 ) -> CourseEnv:
     curriculum = curriculum_named(params.course) if isinstance(params.course, str) else None
     rooms = load_course(params.course)
-    instance = NoitaInstance(
-        game_dir,
-        workdir / f"env{index}",
-        rooms,
-        render_threads=params.render_threads,
-        overlay=params.overlay,
-        world=params.world,
-        gpu=gpu_device(resolve_gpu(params), index),
-    )
+    env_params = params
+    gpu = gpu_device(resolve_gpu(params), index)
+    if gpu != params.gpu:
+        env_params = replace(params, gpu=gpu)
+    instance = NoitaInstance(game_dir, workdir / f"env{index}", rooms, env_params)
     return CourseEnv(
         HeadlessGame(instance),
         curriculum=curriculum,

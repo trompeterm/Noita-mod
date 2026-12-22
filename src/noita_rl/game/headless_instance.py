@@ -10,45 +10,35 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
+
+    from noita_rl.env_params import HeadlessEnvParams
 
 from noita_rl.game.provision import provision
 
 MOD_SOURCE = Path(__file__).resolve().parents[3] / "game" / "mod"
 SKIP = {"mods", "save00", "save_shared", "logger.txt", "crashes"}
 GAMEMODE_INDEX = 4
+WIDTH = 1280
+HEIGHT = 720
 
 
 class NoitaInstance:
-    def __init__(  # noqa: PLR0913
+    def __init__(
         self,
         game_dir: Path,
         workdir: Path,
         rooms: "Sequence[str]",
-        *,
-        width: int = 1280,
-        height: int = 720,
-        internal_size: tuple[int, int] | None = None,
-        render_threads: int = 2,
-        overlay: bool = False,
-        world: str = "skills",
-        mod_source: Path = MOD_SOURCE,
-        prefix_template: Path | None = None,
-        gpu: str = "",
-        log: "Callable[[str], None]" = print,
+        params: "HeadlessEnvParams",
     ) -> None:
         self.game_dir = Path(game_dir)
         self.workdir = Path(workdir)
         self.rooms = list(rooms)
-        self.width, self.height, self.internal_size = width, height, internal_size
-        self.render_threads = render_threads
-        self.overlay = overlay
-        self.world = world
-        self.gpu = gpu
-        self.mod_source = Path(mod_source)
+        self.params = params
+        self.width, self.height = WIDTH, HEIGHT
+        self.mod_source = MOD_SOURCE
         self.shared = self.workdir.parent / "noita_rl_shared"
-        self.prefix_template = Path(prefix_template or self.shared / "wine_prefix_template")
-        self.log = log
+        self.prefix_template = self.shared / "wine_prefix_template"
         self.game = self.workdir / "game"
         self.prefix = self.workdir / "prefix"
         self.display: int | None = None
@@ -68,14 +58,14 @@ class NoitaInstance:
             WINEDLLOVERRIDES="mscoree,mshtml=",
             DISPLAY=f":{self.display}",
         )
-        if self.gpu:
+        if self.params.gpu:
             env.pop("LIBGL_ALWAYS_SOFTWARE", None)
             env.pop("GALLIUM_DRIVER", None)
         else:
             env.update(
                 LIBGL_ALWAYS_SOFTWARE="1",
                 GALLIUM_DRIVER="llvmpipe",
-                LP_NUM_THREADS=str(self.render_threads),
+                LP_NUM_THREADS=str(self.params.render_threads),
             )
         return env
 
@@ -88,11 +78,11 @@ class NoitaInstance:
         with lock_path.open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if not (template / "system.reg").exists():
-                self.log(f"Creating Wine prefix template {template}")
+                print(f"Creating Wine prefix template {template}")
                 env = self._wine_env()
                 env["WINEPREFIX"] = str(template)
                 wineboot = shutil.which("wineboot") or "wineboot"
-                subprocess.run(  # noqa: S603
+                subprocess.run(
                     [wineboot, "--init"],
                     env=env,
                     check=True,
@@ -101,7 +91,7 @@ class NoitaInstance:
                     timeout=300,
                 )
                 wineserver = shutil.which("wineserver") or "wineserver"
-                subprocess.run(  # noqa: S603
+                subprocess.run(
                     [wineserver, "-w"],
                     env=env,
                     check=True,
@@ -130,12 +120,9 @@ class NoitaInstance:
         provision(
             self.game,
             self.rooms,
-            overlay=self.overlay,
-            width=self.width,
-            height=self.height,
-            internal_size=self.internal_size,
+            overlay=self.params.overlay,
             sandbox=False,
-            extra={"noita_rl.channel": ".", "noita_rl.world": self.world},
+            extra={"noita_rl.channel": ".", "noita_rl.world": self.params.world},
         )
 
     def _start_xvfb(self) -> None:
@@ -143,7 +130,7 @@ class NoitaInstance:
         xvfb = shutil.which("Xvfb") or "Xvfb"
         log_path = self.workdir / "xvfb.log"
         with log_path.open("wb") as log_file:
-            self._xvfb = subprocess.Popen(  # noqa: S603
+            self._xvfb = subprocess.Popen(
                 [
                     xvfb,
                     "-displayfd",
@@ -158,7 +145,7 @@ class NoitaInstance:
                 stdout=subprocess.DEVNULL,
                 stderr=log_file,
                 start_new_session=True,
-                preexec_fn=_die_with_parent,  # noqa: PLW1509
+                preexec_fn=_die_with_parent,
             )
         os.close(write)
         with os.fdopen(read) as pipe:
@@ -178,10 +165,10 @@ class NoitaInstance:
             (self.game / stale).unlink(missing_ok=True)
         wine = shutil.which("wine") or "wine"
         command: list[str] = []
-        if self.gpu:
+        if self.params.gpu:
             vglrun = shutil.which("vglrun")
             if vglrun:
-                command += [vglrun, "-d", self.gpu]
+                command += [vglrun, "-d", self.params.gpu]
         command += [
             wine,
             "explorer",
@@ -194,17 +181,17 @@ class NoitaInstance:
         ]
         noita_log = self.workdir / "noita.log"
         with noita_log.open("wb") as log_file:
-            self._wine = subprocess.Popen(  # noqa: S603
+            self._wine = subprocess.Popen(
                 command,
                 cwd=self.game,
                 env=self._wine_env(),
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
-                preexec_fn=_die_with_parent,  # noqa: PLW1509
+                preexec_fn=_die_with_parent,
             )
-        renderer = f"GPU {self.gpu}" if self.gpu else "software OpenGL"
-        self.log(f"Started Noita on display :{self.display} in {self.workdir} ({renderer})")
+        renderer = f"GPU {self.params.gpu}" if self.params.gpu else "software OpenGL"
+        print(f"Started Noita on display :{self.display} in {self.workdir} ({renderer})")
 
     def running(self) -> bool:
         return self._wine is not None and self._wine.poll() is None
@@ -213,7 +200,7 @@ class NoitaInstance:
         if self._wine is not None:
             with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                 wineserver = shutil.which("wineserver") or "wineserver"
-                subprocess.run(  # noqa: S603
+                subprocess.run(
                     [wineserver, "-k"],
                     env=self._wine_env(),
                     timeout=20,
@@ -229,7 +216,7 @@ class NoitaInstance:
         self.display = None
 
     def restart(self) -> None:
-        self.log(f"Restarting Noita in {self.workdir}")
+        print(f"Restarting Noita in {self.workdir}")
         self.start()
 
 

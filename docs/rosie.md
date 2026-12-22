@@ -13,10 +13,11 @@ Need a Rosie account. Game, container, and GPU libs are already on the cluster.
 
 ```bash
 cd ~/noita/Noita-mod
+mkdir -p output/jobs
 NUM_ENVS=8 STEPS=5000 NAME=test sbatch --cpus-per-task=20 --mem=30G --time=00:20:00 rosie
 ```
 
-`squeue -u $USER` and `tail -f output/noita-rl-<job>.out`. Success ends with `Saved /data/ai_club/noita-rl/runs/...`.
+`squeue -u $USER` and `tail -f output/jobs/<job>.out`. Success ends with `Saved /data/ai_club/noita-rl/runs/...`.
 
 5. Real run: `NUM_ENVS=16 NAME=my-run sbatch --cpus-per-task=32 --mem=48G rosie`
 
@@ -57,13 +58,13 @@ uv run noita-rl compare /data/ai_club/noita-rl/runs/<user>/<run>
 
 ## Checkpoints, evaluate, video
 
-Each run under `output/runs/<timestamp>-<agent>-<name>/` (or the team copy in `/data/ai_club/noita-rl/runs/<user>/`) keeps `config.json`, `episodes.csv`, `latest/` (weights on every exit), and `checkpoints/step_<N>/` every `checkpoint_every` steps from config. Resume loads weights into a **new** run directory; pass `.../latest` or a `checkpoints/step_*` folder.
+Each run under `output/runs/<timestamp>-<kind>-<labels>/` (or the team copy in `/data/ai_club/noita-rl/runs/<user>/<timestamp>-<NAME>-<jobid>/`) keeps `config.json` with `kind` (`train`, `play`, `dump-obs`, `dump-all`, `verify`, `evaluate`, `record`). Training adds `episodes.csv`, `latest/` (weights on every exit), and `checkpoints/step_<N>/` every `checkpoint_every` steps from config. Cluster jobs also write `job.out` (symlink to `output/jobs/<jobid>.out`). Resume loads weights into a **new** run directory; pass `.../latest` or a `checkpoints/step_*` folder.
 
 | Goal | Command |
 | --- | --- |
-| Metrics on a saved agent | `CHECKPOINT=.../latest EPISODES=20 sbatch rosie evaluate` |
-| Watch a trained agent (MP4) | `CHECKPOINT=.../latest COURSE=flat EXTRA='--video --steps 2000' sbatch rosie record` → `output/videos/<run>_<course>_r<room>_s<seed>.mp4` |
-| Room layout oracle (not the policy) | `COURSE=flat EXTRA='--video' sbatch rosie dump` → MP4 next to `dump.json` |
+| Metrics on a saved agent | `CHECKPOINT=.../latest EPISODES=20 sbatch rosie evaluate` → `{run}/episodes.csv` |
+| Watch a trained agent (MP4) | `CHECKPOINT=.../latest COURSE=flat EXTRA='--video --steps 2000' sbatch rosie record` → `{run}/record.mp4` |
+| Room layout oracle (not the policy) | `COURSE=flat EXTRA='--video' sbatch rosie dump` → `{run}/dump.mp4` next to `dump.json` |
 
 Use the same `COURSE` / `ROOM` for `dump` and `record` when checking that headless rooms match what the agent was trained on. `record` needs `ffmpeg` (same as `dump --video`).
 
@@ -92,7 +93,7 @@ Or from a machine in the `docker` group: `bash rosie build-image`. Deploy writes
 
 ## If it breaks
 
-- Job log: `output/noita-rl-<jobid>.out`
+- Job log: `output/jobs/<jobid>.out` (also `{run}/job.out` on the cluster)
 - Per-game: `$SCRATCH/envs/env<i>/` until the job ends
 - One game: `srun -p batch -c 4 --mem=8G --time=1:00:00 --pty bash`, then from the clone:
 

@@ -35,7 +35,7 @@ class CourseEnv(gym.Env):
             raise ValueError(msg)
         self.game = game
         self.curriculum = curriculum
-        self._rng = random.Random(rng_seed)  # noqa: S311
+        self._rng = random.Random(rng_seed)
         self.action_repeat = action_repeat
         self._progress = CourseProgress(room=room)
         self._assignment: Assignment | None = None

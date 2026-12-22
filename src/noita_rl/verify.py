@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from noita_rl.agents.base import Transition
+from noita_rl.agents.prior import prior_logits
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import agent_class
 from noita_rl.catalog.cave import (
@@ -25,8 +26,10 @@ from noita_rl.catalog.nre3 import decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
+    FIRE_ON,
     MOVE_RIGHT,
     MOVEMENT_ACTIONS,
+    VERT_UP,
     combat_from_buttons,
     combat_to_wire,
     idle_combat_action,
@@ -46,12 +49,15 @@ from noita_rl.game.dump import (
 )
 from noita_rl.game.fixture import build_packet_bytes, self_check
 from noita_rl.game.sim import SimGame
+from noita_rl.game.step import StepCommand
 from noita_rl.settings import Settings
 from noita_rl.spaces import (
     BUTTONS,
     PACKET_BYTES,
+    RAY_MAT_START,
     SENSOR_VECTOR_SIZE,
     AgentPacket,
+    Material,
     Objective,
     Reason,
     Target,
@@ -59,8 +65,8 @@ from noita_rl.spaces import (
     sensor_vector,
 )
 
-_REWARD_EPS = 1e-6
-_RETURN_EPS = 1e-9
+_REWARD_EPS = 1e-06
+_RETURN_EPS = 1e-09
 _AIR_RATIO_LO = 0.04
 _AIR_RATIO_HI = 0.55
 _CATALOG_SEEDS = 4
@@ -100,7 +106,7 @@ def bad(name: str, detail: str) -> None:
     print(f"FAIL  {name}: {detail}")
 
 
-def check(name: str, cond: bool, detail: str = "") -> None:  # noqa: FBT001
+def check(name: str, *, cond: bool, detail: str = "") -> None:
     if cond:
         ok(name)
     else:
@@ -116,17 +122,17 @@ def packet_from_fixture(**kwargs: object) -> AgentPacket:
 
 def test_fixture() -> None:
     errors = self_check()
-    check("fixture.self_check", not errors, "; ".join(errors))
+    check("fixture.self_check", cond=not errors, detail="; ".join(errors))
     raw = build_packet_bytes()
-    check("fixture.packet_bytes", len(raw) == PACKET_BYTES, f"len {len(raw)}")
-    check("fixture.parse_round_trip", parse_packet(raw).has_goal)
+    check("fixture.packet_bytes", cond=len(raw) == PACKET_BYTES, detail=f"len {len(raw)}")
+    check("fixture.parse_round_trip", cond=parse_packet(raw).has_goal)
 
 
 def test_sensor_and_spaces() -> None:
     packet = packet_from_fixture()
     vec = sensor_vector(packet)
-    check("sensor.dim", vec.shape == (SENSOR_VECTOR_SIZE,))
-    check("sensor.finite", bool(np.all(np.isfinite(vec))))
+    check("sensor.dim", cond=vec.shape == (SENSOR_VECTOR_SIZE,))
+    check("sensor.finite", cond=bool(np.all(np.isfinite(vec))))
     combat = replace(
         packet_from_fixture(),
         objective=Objective.KILL_ALL,
@@ -136,7 +142,7 @@ def test_sensor_and_spaces() -> None:
         golds=[Target(12.0, 20.0)],
     )
     combat_vec = sensor_vector(combat)
-    check("sensor.combat_slots", combat_vec.shape == (SENSOR_VECTOR_SIZE,))
+    check("sensor.combat_slots", cond=combat_vec.shape == (SENSOR_VECTOR_SIZE,))
     leaked = sensor_vector(
         replace(
             packet,
@@ -148,35 +154,24 @@ def test_sensor_and_spaces() -> None:
             in_goal=True,
         )
     )
-    check("sensor.no_goal_or_objective", bool(np.allclose(vec, leaked)))
+    check("sensor.no_goal_or_objective", cond=bool(np.allclose(vec, leaked)))
     env = CourseEnv(SimGame(_scratch / "sim"), room=1, action_repeat=4)
-    check(
-        "env.action_heads",
-        len(env.action_space.nvec) == len(ACTION_HEAD_SIZES),
-    )
-    check("env.obs_space", env.observation_space.shape == (SENSOR_VECTOR_SIZE,))
+    check("env.action_heads", cond=len(env.action_space.nvec) == len(ACTION_HEAD_SIZES))
+    check("env.obs_space", cond=env.observation_space.shape == (SENSOR_VECTOR_SIZE,))
 
 
 def test_manufactured_episodes() -> None:
     prev = packet_from_fixture(episode_return=1.0, reward=0.0, terminal=False, reason=Reason.NONE)
-    cur = replace(
-        prev,
-        episode_return=1.5,
-        reward=0.5,
-        steps=prev.steps + 4,
-        frame=prev.frame + 4,
-    )
+    cur = replace(prev, episode_return=1.5, reward=0.5, steps=prev.steps + 4, frame=prev.frame + 4)
     r = step_from_packets(prev, cur, CourseProgress(room=1))
-    check("episode.reward_delta", abs(r.reward - 0.5) < _REWARD_EPS)
-    check("episode.not_done", not r.terminated and not r.truncated)
-
+    check("episode.reward_delta", cond=abs(r.reward - 0.5) < _REWARD_EPS)
+    check("episode.not_done", cond=not r.terminated and (not r.truncated))
     timeout = replace(cur, terminal=True, reason=Reason.TIMEOUT)
     t = step_from_packets(cur, timeout, CourseProgress(room=1))
-    check("episode.timeout_truncated", t.truncated and not t.terminated)
-
+    check("episode.timeout_truncated", cond=t.truncated and (not t.terminated))
     success = replace(cur, terminal=True, reason=Reason.SUCCESS, room_index=2, room_count=2)
     s = step_from_packets(cur, success, CourseProgress(room=1))
-    check("episode.success_done", s.terminated and s.progress.room == 1)
+    check("episode.success_done", cond=s.terminated and s.progress.room == 1)
 
 
 def test_reason_stats() -> None:
@@ -187,9 +182,9 @@ def test_reason_stats() -> None:
         {"reason": "success", "is_success": "True", "return": "6.0", "length": "80"},
     ]
     stats = {row.reason: row for row in reason_stats(rows)}
-    check("compare.left_count", stats["left_room"].count == _LEFT_ROOM_COUNT)
-    check("compare.fail_fast", stats["left_room"].mean_return > stats["timeout"].mean_return)
-    check("compare.success_return", abs(stats["success"].mean_return - 6.0) < _RETURN_EPS)
+    check("compare.left_count", cond=stats["left_room"].count == _LEFT_ROOM_COUNT)
+    check("compare.fail_fast", cond=stats["left_room"].mean_return > stats["timeout"].mean_return)
+    check("compare.success_return", cond=abs(stats["success"].mean_return - 6.0) < _RETURN_EPS)
     skill_rows = [
         {**rows[0], "skill": "gap", "is_success": "False"},
         {**rows[1], "skill": "gap", "is_success": "False"},
@@ -199,7 +194,7 @@ def test_reason_stats() -> None:
     skills = {row.reason: row for row in grouped_stats(skill_rows, "skill")}
     check(
         "compare.gap_success",
-        skills["gap"].successes == _GAP_SKILL_WINS and skills["gap"].count == _GAP_SKILL_TOTAL,
+        cond=skills["gap"].successes == _GAP_SKILL_WINS and skills["gap"].count == _GAP_SKILL_TOTAL,
     )
 
 
@@ -216,11 +211,11 @@ def test_probe_findings() -> None:
         "right": ProbeTrace("right", "success", 6.2, 80, 5.3, 240.0, 100.0, 4.0, 0, 0, 0, 0),
     }
     held = {row.name: row.held for row in probe_findings(traces)}
-    check("probe.living_cost", held["living_cost"])
-    check("probe.fail_fast", held["fail_fast"])
-    check("probe.success_ranks", held["success_ranks"])
-    check("probe.goal_shaping", held["goal_shaping"])
-    check("probe.run_ok", not probe_run_checks(traces))
+    check("probe.living_cost", cond=held["living_cost"])
+    check("probe.fail_fast", cond=held["fail_fast"])
+    check("probe.success_ranks", cond=held["success_ranks"])
+    check("probe.goal_shaping", cond=held["goal_shaping"])
+    check("probe.run_ok", cond=not probe_run_checks(traces))
     broken = dict(traces)
     broken["left"] = ProbeTrace("left", "timeout", -0.09, 90, 6.0, 20.0, 100.0, 4.0, 0, 0, 0, 0)
     lava = dict(traces)
@@ -228,16 +223,16 @@ def test_probe_findings() -> None:
         "right_short", "none", -0.2, 30, 2.0, 50.0, 100.0, 3.5, 0, 0, 0, 0
     )
     lava_held = {row.name: row.held for row in probe_findings(lava, course="lava")}
-    check("probe.lava_hurts", lava_held["lava_hurts"])
-    check("probe.run_catches_left", bool(probe_run_checks(broken)))
+    check("probe.lava_hurts", cond=lava_held["lava_hurts"])
+    check("probe.run_catches_left", cond=bool(probe_run_checks(broken)))
 
 
 def test_course_env_loop() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         env = CourseEnv(SimGame(Path(tmp)), action_repeat=2)
         obs, info = env.reset()
-        check("env.reset.obs", obs.shape == (SENSOR_VECTOR_SIZE,))
-        check("env.reset.telemetry", isinstance(info["telemetry"], AgentPacket))
+        check("env.reset.obs", cond=obs.shape == (SENSOR_VECTOR_SIZE,))
+        check("env.reset.telemetry", cond=isinstance(info["telemetry"], AgentPacket))
         ended = False
         steps = 0
         right = idle_combat_action()
@@ -250,10 +245,10 @@ def test_course_env_loop() -> None:
                 break
             if term or trunc:
                 ended = True
-                check("env.episode_end", info["reason"] == "success")
+                check("env.episode_end", cond=info["reason"] == "success")
                 obs, info = env.reset()
-        check("env.steps_ran", steps >= _SIM_MIN_STEPS)
-        check("env.success_reached", ended)
+        check("env.steps_ran", cond=steps >= _SIM_MIN_STEPS)
+        check("env.success_reached", cond=ended)
         env.close()
 
 
@@ -264,16 +259,16 @@ def test_action_echo_masks() -> None:
         expected = frozenset(BUTTONS[j].value for j in range(len(BUTTONS)) if mask >> j & 1)
         packet = packet_from_fixture(buttons=expected)
         errs = button_echo_checks(action, packet)
-        check(f"action.echo.{i}", not errs, errs[0] if errs else "")
+        check(f"action.echo.{i}", cond=not errs, detail=errs[0] if errs else "")
 
 
 def test_button_state_checks() -> None:
     still = packet_from_fixture(x=20.0, steps=0)
     left = replace(still, x=19.5, steps=4)
     right = replace(still, x=20.5, steps=4)
-    check("state.left", not button_state_checks("left", still, left))
-    check("state.right", not button_state_checks("right", still, right))
-    check("state.left_fail", bool(button_state_checks("left", still, right)))
+    check("state.left", cond=not button_state_checks("left", still, left))
+    check("state.right", cond=not button_state_checks("right", still, right))
+    check("state.left_fail", cond=bool(button_state_checks("left", still, right)))
 
 
 def test_aim_echo_checks() -> None:
@@ -285,16 +280,16 @@ def test_aim_echo_checks() -> None:
     packet = packet_from_fixture(
         echo_aim_bin=6, echo_aim_r=1, aim_x=want_x, aim_y=want_y, buttons=frozenset({"fire"})
     )
-    check("aim.echo_ok", not aim_echo_checks(action, packet))
+    check("aim.echo_ok", cond=not aim_echo_checks(action, packet))
     bad = replace(packet, echo_aim_bin=0)
-    check("aim.echo_fail", bool(aim_echo_checks(action, bad)))
+    check("aim.echo_fail", cond=bool(aim_echo_checks(action, bad)))
 
 
 def test_flat_room_checks() -> None:
     good = packet_from_fixture()
-    check("flat.checks_ok", not flat_room_checks(good))
+    check("flat.checks_ok", cond=not flat_room_checks(good))
     bad_pkt = replace(good, enemies_alive=1)
-    check("flat.checks_catch", bool(flat_room_checks(bad_pkt)))
+    check("flat.checks_catch", cond=bool(flat_room_checks(bad_pkt)))
 
 
 def test_agents() -> None:
@@ -303,22 +298,41 @@ def test_agents() -> None:
     env_stub = CourseEnv(SimGame(_scratch / "agents"), room=1)
     rnd = RandomAgent(env_stub.observation_space, env_stub.action_space, seed=0)
     a = rnd.act(obs)
-    check("random_agent.act", env_stub.action_space.contains(a))
+    check("random_agent.act", cond=env_stub.action_space.contains(a))
     agent = agent_class("reinforce")(env_stub.observation_space, env_stub.action_space, {}, 0)
     b = agent.act(obs)
-    check("reinforce.act", env_stub.action_space.contains(b))
+    check("reinforce.act", cond=env_stub.action_space.contains(b))
+    prior = agent_class("prior")(env_stub.observation_space, env_stub.action_space, {}, 0)
+    c = prior.act(obs)
+    check("prior.act", cond=env_stub.action_space.contains(c))
+    ppo = agent_class("ppo")(env_stub.observation_space, env_stub.action_space, {"hidden": 32}, 0)
+    d = ppo.act(obs, explore=False)
+    check("ppo.act", cond=env_stub.action_space.contains(d))
+    fight = sensor_vector(packet_from_fixture(enemies=[Target(80, 0, 1.0)], enemies_alive=1))
+    fire = prior_logits(fight)
+    check("prior.fight_fire", cond=int(np.argmax(fire[4])) == FIRE_ON)
+    open_cave = sensor_vector(packet_from_fixture())
+    walk = prior_logits(open_cave)
+    check("prior.descend_right", cond=int(np.argmax(walk[0])) == MOVE_RIGHT)
+    lava = open_cave.copy()
+    lava[RAY_MAT_START + 4] = float(Material.LAVA) / float(Material.GOLD)
+    dodge = prior_logits(lava)
+    check("prior.lava_jump", cond=int(np.argmax(dodge[1])) == VERT_UP)
 
 
 def test_load_course_and_config() -> None:
     rooms = load_course("flat,step")
-    check("course.flat_step", len(rooms) == _COURSE_PAIR_LEN)
-    check("course.room_tokens", all(r.startswith("NRE") for r in rooms))
+    check("course.flat_step", cond=len(rooms) == _COURSE_PAIR_LEN)
+    check("course.room_tokens", cond=all(r.startswith("NRE") for r in rooms))
     skills = load_course("skills")
-    check("course.skills_boot", len(skills) == 1 and skills[0].startswith("NRE"))
+    check("course.skills_boot", cond=len(skills) == 1 and skills[0].startswith("NRE"))
     repo = Path(__file__).resolve().parents[2]
     cfg = Settings.from_toml(repo / "configs" / "reinforce_headless.toml")
-    check("config.num_envs", cfg.num_envs == _TRAIN_NUM_ENVS)
-    check("config.course", cfg.headless.course == "flat")
+    check("config.num_envs", cond=cfg.num_envs == _TRAIN_NUM_ENVS)
+    check("config.course", cond=cfg.headless.course == "flat")
+    ppo_cfg = Settings.from_toml(repo / "configs" / "ppo_mines.toml")
+    check("config.ppo_agent", cond=ppo_cfg.agent == "ppo")
+    check("config.ppo_world", cond=ppo_cfg.headless.world == "mines")
 
 
 def test_catalog() -> None:
@@ -328,27 +342,27 @@ def test_catalog() -> None:
                 room = build_cave(skill=skill, difficulty=d, seed=seed)
                 check(
                     f"cave.{skill.value}.d{d}.s{seed}.legal",
-                    problem(room) is None,
-                    problem(room) or "",
+                    cond=problem(room) is None,
+                    detail=problem(room) or "",
                 )
                 check(
                     f"cave.{skill.value}.d{d}.s{seed}.cave",
-                    steel_ratio(room.tiles) == 0.0
+                    cond=steel_ratio(room.tiles) == 0.0
                     and _AIR_RATIO_LO <= air_ratio(room.tiles) <= _AIR_RATIO_HI,
-                    f"steel={steel_ratio(room.tiles):.3f} air={air_ratio(room.tiles):.3f}",
+                    detail=f"steel={steel_ratio(room.tiles):.3f} air={air_ratio(room.tiles):.3f}",
                 )
     big = build_cave(skill=Skill.GAP, difficulty=3, seed=42)
-    check("cave.nre3", big.width == _CAVE_BIG_WIDTH and encode(big).startswith("NRE3:"))
+    check("cave.nre3", cond=big.width == _CAVE_BIG_WIDTH and encode(big).startswith("NRE3:"))
     a = build_cave(skill=Skill.LAVA, difficulty=2, seed=1)
     b = build_cave(skill=Skill.LAVA, difficulty=2, seed=2)
-    check("cave.jitter", a.tiles != b.tiles)
+    check("cave.jitter", cond=a.tiles != b.tiles)
     compose = build_cave(skill=Skill.GAP, difficulty=2, seed=9, second=Skill.LAVA)
-    check("cave.compose_lava", _LAVA_MATERIAL in compose.tiles and problem(compose) is None)
+    check("cave.compose_lava", cond=_LAVA_MATERIAL in compose.tiles and problem(compose) is None)
     workshop = build_workshop_drill(difficulty=0, seed=7)
     check(
         "cave.workshop_drill",
-        workshop.name.startswith("workshop_") and problem(workshop) is None,
-        problem(workshop) or "",
+        cond=workshop.name.startswith("workshop_") and problem(workshop) is None,
+        detail=problem(workshop) or "",
     )
     curr = Curriculum(failure_p=0.0)
     rng = random.Random(1)
@@ -369,16 +383,16 @@ def test_catalog() -> None:
                 blueprint=assign.blueprint,
             )
         )
-    check("curriculum.all_skills", seen == set(SKILLS))
-    check("curriculum.has_rehearsal", MixKind.REHEARSAL in mixes)
+    check("curriculum.all_skills", cond=seen == set(SKILLS))
+    check("curriculum.has_rehearsal", cond=MixKind.REHEARSAL in mixes)
     hold = Curriculum(failure_p=0.0)
     seeds = {hold.sample(random.Random(0)).seed for _ in range(_HELDOUT_SAMPLES)}
-    check("curriculum.heldout", seeds.isdisjoint(hold.evaluate_seeds()))
-    c0, c1 = Curriculum(failure_p=0.0), Curriculum(failure_p=0.0)
-    r0, r1 = random.Random(0), random.Random(1)
+    check("curriculum.heldout", cond=seeds.isdisjoint(hold.evaluate_seeds()))
+    c0, c1 = (Curriculum(failure_p=0.0), Curriculum(failure_p=0.0))
+    r0, r1 = (random.Random(0), random.Random(1))
     stream0 = [c0.sample(r0).seed for _ in range(8)]
     stream1 = [c1.sample(r1).seed for _ in range(8)]
-    check("curriculum.worker_streams", stream0 != stream1, f"{stream0} vs {stream1}")
+    check("curriculum.worker_streams", cond=stream0 != stream1, detail=f"{stream0} vs {stream1}")
     fail = Curriculum(failure_p=1.0, workshop_p=0.0)
     snap_room = build_cave(skill=Skill.ENEMIES, difficulty=1, seed=3)
     snap_bp = encode(snap_room)
@@ -409,27 +423,24 @@ def test_catalog() -> None:
         )
     )
     starts = {fail.sample(random.Random(i)).start for i in range(20)}
-    check("curriculum.failure_restart", StartKind.FAILURE in starts)
-    check("catalog.roundtrip", decode(encode(big)).spawn == big.spawn)
+    check("curriculum.failure_restart", cond=StartKind.FAILURE in starts)
+    check("catalog.roundtrip", cond=decode(encode(big)).spawn == big.spawn)
 
 
 def test_gym_space_contains() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         env = CourseEnv(SimGame(Path(tmp)), action_repeat=1)
         obs, _info = env.reset(seed=0)
-        check("gym.obs_contains", bool(env.observation_space.contains(obs)))
+        check("gym.obs_contains", cond=bool(env.observation_space.contains(obs)))
         sample = env.action_space.sample()
-        check("gym.action_contains", bool(env.action_space.contains(sample)))
+        check("gym.action_contains", cond=bool(env.action_space.contains(sample)))
         env.close()
 
 
 def test_reinforce_update() -> None:
     env = CourseEnv(SimGame(_scratch / "reinforce"), room=1)
     agent = agent_class("reinforce")(
-        env.observation_space,
-        env.action_space,
-        {"hidden": 32, "episodes_per_update": 1},
-        0,
+        env.observation_space, env.action_space, {"hidden": 32, "episodes_per_update": 1}, 0
     )
     obs = sensor_vector(packet_from_fixture())
     for i in range(_REINFORCE_EPISODES):
@@ -444,9 +455,37 @@ def test_reinforce_update() -> None:
                 truncated=False,
             )
         )
-    check("reinforce.ready", agent.ready_to_update())
+    check("reinforce.ready", cond=agent.ready_to_update())
     metrics = agent.update()
-    check("reinforce.metrics", "policy_loss" in metrics and "batch_steps" in metrics)
+    check("reinforce.metrics", cond="policy_loss" in metrics and "batch_steps" in metrics)
+    env.close()
+
+
+def test_ppo_update() -> None:
+    env = CourseEnv(SimGame(_scratch / "ppo"), room=1)
+    agent = agent_class("ppo")(
+        env.observation_space,
+        env.action_space,
+        {"hidden": 32, "episodes_per_update": 1, "epochs": 1},
+        0,
+    )
+    obs = sensor_vector(packet_from_fixture())
+    for i in range(_REINFORCE_EPISODES):
+        action = agent.act(obs, explore=False)
+        agent.observe(
+            Transition(
+                obs=obs,
+                action=action,
+                reward=0.05,
+                next_obs=obs,
+                terminated=i == _REINFORCE_EPISODES - 1,
+                truncated=False,
+                info={"depth": 0, "room": 1, "room_count": 1},
+            )
+        )
+    check("ppo.ready", cond=agent.ready_to_update())
+    metrics = agent.update()
+    check("ppo.metrics", cond="policy_loss" in metrics and "batch_steps" in metrics)
     env.close()
 
 
@@ -485,8 +524,8 @@ def test_channel_lockstep() -> None:
         try:
             ch = FileChannel(channel_dir)
             ch.sync(timeout_s=3.0)
-            pkt = ch.act(button_mask(("right",)), repeat=2, timeout_s=3.0)
-            check("channel.lockstep", pkt.frame >= 0 and ch.seq >= 1)
+            pkt = ch.act(StepCommand(mask=button_mask(("right",)), repeat=2), timeout_s=3.0)
+            check("channel.lockstep", cond=pkt.frame >= 0 and ch.seq >= 1)
         except TimeoutError as error:
             bad("channel.lockstep", str(error))
         finally:
@@ -501,11 +540,11 @@ def test_file_channel_roundtrip() -> None:
         (channel_dir / OBS_FILE).write_bytes(b"NRCH" + (1).to_bytes(4, "little") + body)
         ch = FileChannel(channel_dir)
         _seq, pkt = ch.read(seq=1, timeout_s=1.0)
-        check("channel.read_packet", pkt.x == _PACKET_FIXTURE_X)
-        sent = ch.send(button_mask(MOVEMENT_ACTIONS[2]), repeat=4)
+        check("channel.read_packet", cond=pkt.x == _PACKET_FIXTURE_X)
+        sent = ch.send(StepCommand(mask=button_mask(MOVEMENT_ACTIONS[2]), repeat=4))
         text = (channel_dir / "noita_rl_act.txt").read_text(encoding="ascii").strip()
         mask = button_mask(MOVEMENT_ACTIONS[2])
-        check("channel.act_file", text == f"{sent} {mask} -1 4 0 0 -1")
+        check("channel.act_file", cond=text == f"{sent} {mask} -1 4 0 0 -1")
 
 
 def main() -> int:
@@ -524,6 +563,7 @@ def main() -> int:
     test_course_env_loop()
     test_agents()
     test_reinforce_update()
+    test_ppo_update()
     test_gym_space_contains()
     test_channel_lockstep()
     test_file_channel_roundtrip()

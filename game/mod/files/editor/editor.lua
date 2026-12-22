@@ -86,6 +86,10 @@ NoitaRl.M = M
 NoitaRl.ROOM_PREFIX = ROOM_PREFIX
 NoitaRl.component = component
 
+function NoitaRl.world_mines()
+    return (ModSettingGet("noita_rl.world") or "skills") == "mines"
+end
+
 local function teleport(room, ox, oy)
     local x, y = M.position(room, room.spawn)
     EntitySetTransform(E.player, ox + x, oy + y)
@@ -245,10 +249,17 @@ local SETUP = {
             ComponentSetValue2(damage, "max_hp", 4)
         end
     end},
-    {"setup_room", function() NoitaRun.build_room(E.room, 0, 0) end},
+    {"setup_room", function()
+        if not NoitaRl.world_mines() then NoitaRun.build_room(E.room, 0, 0) end
+    end},
     {"setup_controls", function() controls(false) end},
-    {"setup_position", function() teleport(E.room, 0, 0) end},
-    {"setup_camera", function() GameSetCameraFree(true); GameSetCameraPos(128, 80) end},
+    {"setup_position", function()
+        if not NoitaRl.world_mines() then teleport(E.room, 0, 0) end
+    end},
+    {"setup_camera", function()
+        GameSetCameraFree(true)
+        if not NoitaRl.world_mines() then GameSetCameraPos(128, 80) end
+    end},
     {"setup_library", function() E.course = M.parse_course(ModSettingGet(COURSE_KEY)); refresh_library() end},
     {"setup_editor", function()
         local mode = ModSettingGet("noita_rl.mode")

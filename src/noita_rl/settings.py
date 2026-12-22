@@ -6,9 +6,8 @@ from typing import Any, Self
 from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-import noita_rl.agents  # noqa: F401
-from noita_rl.agents.params import ReinforceParams
-from noita_rl.agents.registry import agent_class
+from noita_rl.agents import agent_class
+from noita_rl.agents.params import PpoParams, ReinforceParams
 from noita_rl.env_params import HeadlessEnvParams
 
 NOITA_DIR = Path("C:/Program Files (x86)/Steam/steamapps/common/Noita")
@@ -35,6 +34,7 @@ class Settings(BaseSettings):
     name: str = ""
     headless: HeadlessEnvParams = Field(default_factory=HeadlessEnvParams)
     reinforce: ReinforceParams = Field(default_factory=ReinforceParams)
+    ppo: PpoParams = Field(default_factory=PpoParams)
 
     _agent_mapping: dict[str, Any] = PrivateAttr(default_factory=dict)
 
@@ -66,13 +66,17 @@ class Settings(BaseSettings):
         self._agent_mapping = params.to_dict()
         if self.agent == "reinforce":
             self.reinforce = ReinforceParams.from_mapping(self._agent_mapping)
+        elif self.agent == "ppo":
+            self.ppo = PpoParams.from_mapping(self._agent_mapping)
 
     def to_record(
         self, *, agent_config: dict[str, Any], resumed_from: str | None = None
     ) -> dict[str, Any]:
         data = self.model_dump(mode="json")
+        data["kind"] = "train"
         data["headless"] = asdict(self.headless)
         data["reinforce"] = asdict(self.reinforce)
+        data["ppo"] = asdict(self.ppo)
         data["agent_params"] = agent_config
         data["resumed_from"] = resumed_from
         if self.agent != "reinforce":
@@ -87,7 +91,7 @@ class Settings(BaseSettings):
     @classmethod
     def from_mapping(cls, data: dict[str, Any]) -> Self:
         agent_name = str(data.get("agent") or "reinforce")
-        known = set(cls.model_fields) - {"headless", "reinforce"}
+        known = set(cls.model_fields) - {"headless", "reinforce", "ppo"}
         headless_block = data.get("headless")
         if not isinstance(headless_block, dict):
             msg = "config needs a [headless] table"
@@ -101,10 +105,16 @@ class Settings(BaseSettings):
             if agent_name == "reinforce"
             else ReinforceParams.from_mapping(data.get("reinforce") or {})
         )
+        ppo = (
+            PpoParams.from_mapping(agent_block)
+            if agent_name == "ppo"
+            else PpoParams.from_mapping(data.get("ppo") or {})
+        )
         settings = cls(
             **{k: v for k, v in data.items() if k in known},
             headless=headless,
             reinforce=reinforce,
+            ppo=ppo,
         )
         settings._agent_mapping = dict(agent_block)
         settings.validate_train()

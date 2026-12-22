@@ -1,35 +1,33 @@
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from noita_rl.agents.base import Agent, Transition
-from noita_rl.journal.logger import RunLogger
 from noita_rl.training.evaluate_episodes import _info_at
 
 if TYPE_CHECKING:
     import gymnasium as gym
 
+    from noita_rl.journal.logger import RunLogger
+
 
 class Trainer:
-    def __init__(  # noqa: PLR0913
+    def __init__(
         self,
         agent: Agent,
         env: "gym.Env",
-        output: Path,
+        logger: "RunLogger",
         *,
         steps: int,
-        checkpoint_every: int = 5_000,
-        quiet: bool = False,
-        run_tags: dict[str, str] | None = None,
+        checkpoint_every: int,
     ) -> None:
         self.agent = agent
         self.env = env
-        self.output = Path(output)
+        self.logger = logger
+        self.output = logger.output
         self.steps = steps
         self.checkpoint_every = checkpoint_every
         self.num_envs = int(getattr(env, "num_envs", 1) or 1)
-        self.logger = RunLogger(self.output, quiet=quiet, tags=run_tags)
         self.step = agent.steps_done
         self._next_checkpoint = self.step + checkpoint_every
 

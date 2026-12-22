@@ -380,7 +380,7 @@ function A.sense(ctx)
     s.materials = A.material_patch(room, ctx.ox, ctx.oy, wx, wy, M)
     s.quick_kinds = A.quick_kinds(player)
     s.wand_spells = A.wand_spells(player)
-    s.depth = math.max(0, math.floor(-wy / 512))
+    s.depth = math.max(0, math.floor(wy / 512))
     s.biome_id = 0
     s.in_workshop = ctx.in_workshop == true
     s.shop_legal = ctx.shop_legal or 0

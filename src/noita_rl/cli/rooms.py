@@ -6,7 +6,7 @@ from noita_rl.catalog.cave import Skill, build_cave
 from noita_rl.catalog.load import resolve_blueprint
 from noita_rl.catalog.nre3 import OBJECTIVE_NAMES, TIME_LIMITS, decode, encode
 from noita_rl.catalog.preview import preview_curriculum, write_bank
-from noita_rl.cli.paths import under_output
+from noita_rl.cli.paths import CATALOG_DIR, under_output
 
 ENCODE_NAMES = sorted({s.value for s in Skill} | {"flat", "step"})
 
@@ -19,7 +19,7 @@ def encode_room(builtin: str, out: Path | None = None, *, seed: int = 0) -> int:
     course = {"rooms": [encode(room)]}
     text = json.dumps(course, indent=2) + "\n"
     if out:
-        path = Path(out)
+        path = under_output(out)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         print(f"Wrote {path} ({room.name})")
@@ -62,7 +62,7 @@ def preview_cmd(
     seeds: int = 4,
     difficulties: int = 4,
 ) -> int:
-    out_dir = under_output(out or Path("catalog"))
+    out_dir = under_output(out) if out is not None else CATALOG_DIR
     if curriculum != "skills":
         print("Only skills curriculum preview is implemented")
         return 1
@@ -72,6 +72,6 @@ def preview_cmd(
 
 
 def bank_cmd(out: Path | None = None, seeds: int = 32) -> int:
-    path = write_bank(under_output(out or Path("catalog/bank")), seeds=seeds)
+    path = write_bank(under_output(out) if out is not None else CATALOG_DIR / "bank", seeds=seeds)
     print(f"Wrote bank manifest {path.resolve()}")
     return 0

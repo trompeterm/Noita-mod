@@ -1,27 +1,16 @@
-import csv
 import json
 import os
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 
 from noita_rl.agents import load_agent
 from noita_rl.agents.registry import resolve_checkpoint
-from noita_rl.cli.paths import under_output
+from noita_rl.cli.paths import RunKind, new_run, under_output
 from noita_rl.env import MAX_COURSE_ROOM
 from noita_rl.env_params import HeadlessEnvParams
 from noita_rl.game.session import open_headless, resolve_headless_paths
+from noita_rl.journal.logger import RunLogger
 from noita_rl.training.evaluate_episodes import run_episodes
-
-_EVAL_FIELDS = [
-    "episode",
-    "room",
-    "skill",
-    "difficulty",
-    "reason",
-    "is_success",
-    "return",
-    "game_seconds",
-]
 
 
 def run_config(checkpoint: Path) -> dict:
@@ -44,20 +33,13 @@ def _headless_eval_params(checkpoint: Path, action_repeat: int | None) -> Headle
     return params
 
 
-def _open_eval_writer(output: Path | None) -> TextIO | None:
-    if not output:
-        return None
-    out_path = under_output(output)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    return out_path.open("x", newline="", encoding="utf-8")
-
-
 def _print_eval_rows(results: list[dict[str, Any]], episodes: int) -> None:
     for row in results:
         print(
             f"Attempt {row['episode']}/{episodes} | room {row['room']} "
             f"{row.get('skill') or ''} | {row['reason']} | "
-            f"return {row['return']:.3f} | {row['game_seconds']:.1f}s",
+            f"return {row['return']:.3f} | depth {row.get('depth', '')} | "
+            f"{row['game_seconds']:.1f}s",
             flush=True,
         )
 
@@ -74,7 +56,7 @@ def _print_eval_summary(results: list[dict[str, Any]]) -> None:
     )
 
 
-def evaluate(  # noqa: PLR0913
+def evaluate(
     checkpoint: Path,
     *,
     episodes: int = 10,
@@ -96,15 +78,24 @@ def evaluate(  # noqa: PLR0913
         os.environ.get("NOITA_WORKDIR"),
     )
     gym_env = open_headless(game_dir, workdir, params)
+    run_dir = under_output(output) if output is not None else new_run(RunKind.EVALUATE)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    logger = RunLogger(run_dir, quiet=True)
     results: list[dict[str, Any]] = []
-    handle = None
     status = 0
     try:
         policy = load_agent(checkpoint, gym_env.observation_space, gym_env.action_space)
-        handle = _open_eval_writer(output)
-        writer = csv.DictWriter(handle, fieldnames=_EVAL_FIELDS) if handle else None
-        if writer:
-            writer.writeheader()
+        logger.write_config(
+            {
+                "kind": RunKind.EVALUATE,
+                "agent": policy.name,
+                "checkpoint": str(checkpoint),
+                "episodes": episodes,
+                "room": room,
+                "stochastic": stochastic,
+                "headless": params.to_dict(),
+            }
+        )
         print(
             f"Watching {policy.name} from {checkpoint}; no learning. Ctrl+C stops.",
             flush=True,
@@ -117,17 +108,28 @@ def evaluate(  # noqa: PLR0913
             print("Evaluation interrupted.", flush=True)
             status = 130
             results = []
-        if writer:
-            for row in results:
-                writer.writerow(row)
-                handle.flush()
+        for row in results:
+            logger.episode(
+                {
+                    "room": row["room"],
+                    "skill": row["skill"],
+                    "difficulty": row["difficulty"],
+                    "reason": row["reason"],
+                    "is_success": row["is_success"],
+                    "steps": row["game_seconds"] * 60,
+                    "depth": row["depth"],
+                },
+                row["return"],
+                row["length"],
+                row["length"],
+            )
         _print_eval_rows(results, episodes)
+        print(f"Run directory: {run_dir.resolve()}", flush=True)
     except KeyboardInterrupt:
         print("Evaluation interrupted.", flush=True)
         status = 130
     finally:
         gym_env.close()
-        if handle:
-            handle.close()
+        logger.close("FINISHED" if status == 0 else "KILLED")
         _print_eval_summary(results)
     return status
