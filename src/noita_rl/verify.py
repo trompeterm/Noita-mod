@@ -1,5 +1,6 @@
 import csv
 import random
+import shutil
 import sys
 import tempfile
 import threading
@@ -645,6 +646,7 @@ def test_trainer() -> None:
         0,
     )
     output = _scratch / "run"
+    shutil.rmtree(output, ignore_errors=True)
     trainer = Trainer(agent, games, output, steps=_TRAIN_STEPS, checkpoint_every=100, quiet=True)
     check("trainer.status", trainer.run() == 0)
     check("trainer.steps", trainer.step >= _TRAIN_STEPS)
