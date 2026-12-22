@@ -29,7 +29,14 @@ PATCHES = {
     # 0x84c255: give a task to the thread pool, unless its group says to run it at once: always
     # run it at once. The main thread only spins until such tasks are done, and on a single core
     # (envs.pin_to_core) that spinning takes time from the threads it waits for.
-    "inline": [("80 7f 25 00 74 20 8b 45 0c 8b 48 10", "80 7f 25 00 90 90 8b 45 0c 8b 48 10")],
+    "inline": [
+        ("80 7f 25 00 74 20 8b 45 0c 8b 48 10", "80 7f 25 00 90 90 8b 45 0c 8b 48 10"),
+        # 0x84c1e0: the same for a task without a group: call what the pool's threads would call
+        # (0x84c430). Nobody waits for these, and without real time between frames they ran into
+        # the next frame's work: overwritten memory, up to 12 crashes per 100,000 frames.
+        ("8d 45 f4 66 c7 43 24 00 00 50 8d 45 ec 89 7b 20 8b 4f 18 50 c7 45 f4 30 c4 84 00",
+         "66 c7 43 24 00 00 89 7b 20 53 e8 41 02 00 00 59 eb 43 90 50 c7 45 f4 30 c4 84 00"),
+    ],
     # 0x723650: GridWorld::RenderTiles: colour the visible cells for the picture: return at once.
     # Two kinds of particles look for obstacles in the list of visible cells it fills: let them look
     # in the world instead. (Burning cells also drew random numbers here, now they don't.)
