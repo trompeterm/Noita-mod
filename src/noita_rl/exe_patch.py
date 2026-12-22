@@ -37,6 +37,12 @@ PATCHES = {
         # fills: let them look in the world (0x71259a), as all the others do.
         ("8b 0f 0f af ca 03 c8 8b 47 18 8b 04 88 eb 2a", "03 45 e8 03 55 e4 eb 07 47 18 8b 04 88 eb 2a"),
     ],
+    # 0x6f1f0c: hand the light and fog update to a thread, then (0x6f2185) spin until it is done:
+    # do it here instead, like "inline".
+    "light": [
+        ("8b 0d c0 51 20 01 50 e8 88 a2 15 00 c7 45 fc ff ff ff ff", "8b 4d dc e8 9c 3f 05 00 90 90 90 90 c7 45 fc ff ff ff ff"),
+        ("50 e8 5b 76 19 00 8b 35 04 74 f0 00", "50 e8 5b 76 19 00 eb 27 04 74 f0 00"),
+    ],
 }
 
 
