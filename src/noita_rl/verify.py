@@ -1,3 +1,4 @@
+import csv
 import random
 import sys
 import tempfile
@@ -588,11 +589,31 @@ def test_ppo_batch() -> None:
     env.close()
 
 
+def test_ppo_uneven_games() -> None:
+    env = _sim_env(_scratch / "uneven", 4)
+    agent = agent_class("ppo")(
+        env.observation_space, env.action_space, {"hidden": 32, "num_steps": 4, "epochs": 1}, 0
+    )
+    agent.num_envs = 2
+    obs = sensor_vector(packet_from_fixture())
+    ready = []
+    for env_id in (0, 0, 0, 0, 0, 0, 0, 1):
+        action = agent.act(obs)
+        agent.observe(
+            Transition(obs, action, 0.0, obs, terminated=False, truncated=False, env_id=env_id)
+        )
+        ready.append(agent.ready_to_update())
+    check("ppo.uneven_ready", ready == [False] * 7 + [True], str(ready))
+    check("ppo.uneven_uses_all", agent.update()["batch_steps"] == len(ready))
+    check("ppo.uneven_keeps_none", not agent.ready_to_update() and not agent._take_windows())
+    env.close()
+
+
 def test_game_pool() -> None:
     slow, fast = _scratch / "slow", _scratch / "fast"
     games = GamePool([partial(_slow_env, slow), partial(_sim_env, fast, 4)])
     env_steps = [0, 0]
-    chained = True
+    chained = before = True
     last: dict[int, np.ndarray] = {}
     right = idle_combat_action()
     right[0] = MOVE_RIGHT
@@ -605,12 +626,14 @@ def test_game_pool() -> None:
                 chained &= np.array_equal(last[turn.env_id], turn.played.obs)
                 chained &= turn.played.done or np.array_equal(turn.obs, turn.played.next_obs)
                 episodes += turn.played.done
+                before &= turn.played.done or turn.result["frame"] > turn.played.info["frame"]
             last[turn.env_id] = turn.obs
         games.act(turns, np.stack([right] * len(turns)))
     games.close()
     check("games.independent", env_steps[1] > _POOL_LEAD * env_steps[0], str(env_steps))
     check("games.transitions", chained)
     check("games.new_episodes", episodes > 1)
+    check("games.info_before_move", before)
 
 
 def test_trainer() -> None:
@@ -626,6 +649,13 @@ def test_trainer() -> None:
     check("trainer.status", trainer.run() == 0)
     check("trainer.steps", trainer.step >= _TRAIN_STEPS)
     check("trainer.saved", (output / "latest" / "agent.json").is_file())
+    with (output / "trace.csv").open(encoding="utf-8") as file:
+        check("trainer.trace", len(list(csv.DictReader(file))) == trainer.step)
+    with (output / "episodes.csv").open(encoding="utf-8") as file:
+        check("trainer.episode_y", all(row["y"] for row in csv.DictReader(file)))
+    with (output / "metrics.csv").open(encoding="utf-8") as file:
+        rates = [float(row["value"]) for row in csv.DictReader(file) if row["key"] == "lr"]
+    check("trainer.lr_falls", rates[-1] < rates[0] / 2, f"{rates[0]} to {rates[-1]}")
     check("trainer.checkpoints", (output / "checkpoints").is_dir())
 
 
@@ -719,6 +749,7 @@ def main() -> int:
     test_agents()
     test_ppo_update()
     test_ppo_batch()
+    test_ppo_uneven_games()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()
