@@ -44,6 +44,7 @@ from noita_rl.game.dump import (
     probe_findings,
     probe_run_checks,
 )
+from noita_rl.game.exe_patch import PATCHES, patch_exe
 from noita_rl.game.fixture import build_packet_bytes, self_check
 from noita_rl.game.sim import SimGame
 from noita_rl.settings import Settings
@@ -508,6 +509,21 @@ def test_file_channel_roundtrip() -> None:
         check("channel.act_file", text == f"{sent} {mask} -1 4 0 0 -1")
 
 
+def test_exe_patch() -> None:
+    originals = [bytes.fromhex(old) for pairs in PATCHES.values() for old, _ in pairs]
+    exe = b"\0".join(originals)
+    patched = patch_exe(exe, PATCHES)
+    check("exe_patch.size", len(patched) == len(exe))
+    check("exe_patch.applied", not any(old in patched for old in originals))
+    for label, wrong in (("missing", b"another build"), ("ambiguous", exe + exe)):
+        try:
+            patch_exe(wrong, ["nowait"])
+        except ValueError:
+            ok(f"exe_patch.{label}")
+        else:
+            bad(f"exe_patch.{label}", "patched another version of noita.exe")
+
+
 def main() -> int:
     print("=== RL verification (Python + manufactured events) ===\n")
     test_fixture()
@@ -527,6 +543,7 @@ def main() -> int:
     test_gym_space_contains()
     test_channel_lockstep()
     test_file_channel_roundtrip()
+    test_exe_patch()
     print(f"\n=== {_tally.passed} passed, {_tally.failed} failed ===")
     return 1 if _tally.failed else 0
 

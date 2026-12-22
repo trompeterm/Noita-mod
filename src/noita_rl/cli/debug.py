@@ -145,6 +145,7 @@ def dump_obs(  # noqa: PLR0913
     room: int = 1,
     probes: bool = False,
     video: bool = False,
+    fast: bool = False,
 ) -> int:
     if self_check:
         errors = packet_self_check()
@@ -172,6 +173,7 @@ def dump_obs(  # noqa: PLR0913
         room=room,
         probes=probes,
         video=video_path,
+        fast=fast,
     )
     failed = result.checks_failed()
     metrics = dump_metrics(result)
@@ -190,6 +192,7 @@ def dump_obs_all(
     workdir: str | None = None,
     output: Path | None = None,
     room: int = 1,
+    fast: bool = False,
 ) -> int:
     root = (
         under_output(output)
@@ -206,7 +209,8 @@ def dump_obs_all(
             output=root / course,
             course=course,
             room=room,
-            video=True,
+            video=not fast,
+            fast=fast,
         ):
             status = 1
     print(f"\nArtifacts under {root.resolve()}", flush=True)

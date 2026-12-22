@@ -644,8 +644,11 @@ def run_headless_dump(  # noqa: PLR0913
     room: int = 1,
     probes: bool = False,
     video: Path | None = None,
+    fast: bool = False,
 ) -> DumpResult:
-    params = HeadlessEnvParams(course=course, room=room, action_repeat=4, gpu="auto")
+    params = HeadlessEnvParams(
+        course=course, room=room, action_repeat=4, gpu="auto", fast=fast and video is None
+    )
     if video is not None:
         params.overlay = True
     env = open_headless(game_dir, workdir, params)
@@ -729,6 +732,7 @@ def record_rollout(  # noqa: PLR0913
     headless = params or HeadlessEnvParams(course=course, room=room, action_repeat=4)
     if video is not None:
         headless.overlay = True
+        headless.fast = False
     env = open_headless(game_dir, workdir, headless)
     out = Path(workdir) / "rollout.jsonl"
     rows: list[dict[str, object]] = []

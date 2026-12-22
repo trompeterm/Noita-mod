@@ -85,11 +85,9 @@ class ReinforceAgent(Agent):
         *,
         explore: bool,
         fire_only_aim: bool,
-    ) -> tuple[np.ndarray, torch.Tensor]:
+    ) -> np.ndarray:
         torch = self.torch
         action = np.zeros(len(ACTION_HEAD_SIZES), dtype=np.int64)
-        log_prob = torch.zeros(())
-        entropy = torch.zeros(())
         mask = self.head_mask
         active = (
             mask.move,
@@ -106,26 +104,20 @@ class ReinforceAgent(Agent):
         ):
             if not on:
                 continue
-            dist = torch.distributions.Categorical(logits=logit)
             if explore:
                 probs = torch.softmax(logit, dim=-1)
                 choice = int(torch.multinomial(probs, 1, generator=self.generator))
             else:
                 choice = int(torch.argmax(logit))
             action[index] = choice
-            log_prob = log_prob + dist.log_prob(torch.tensor(choice))
-            entropy = entropy + dist.entropy()
-        fire_on = action[4] == 1
-        if not fire_on and explore:
-            pass
-        return action, log_prob
+        return action
 
     def act(self, obs: np.ndarray, *, explore: bool = True) -> np.ndarray:
         self.head_mask = head_mask_for_obs(in_workshop=in_workshop_obs(obs))
         with self.torch.no_grad():
             hidden = self._encode(obs)
             logits = self._head_logits(hidden)
-        action, _ = self._sample_heads(logits, explore=explore, fire_only_aim=False)
+        action = self._sample_heads(logits, explore=explore, fire_only_aim=False)
         if not self.head_mask.shop and action[4] == FIRE_OFF:
             action[_AIM_BIN_INDEX] = 0
             action[_AIM_RADIUS_INDEX] = 0
