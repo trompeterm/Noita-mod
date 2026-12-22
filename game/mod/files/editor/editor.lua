@@ -286,13 +286,10 @@ function noita_editor_pre_update()
         heal(120)
     elseif E.agent then
         controls(false)
-        if E.in_workshop then
-            GameSetTimescale(0)
-            return
-        end
-        GameSetTimescale(1)
         local control = component("ControlsComponent")
         if not control then return end
+        local px, py = EntityGetTransform(E.player)
+        GameSetCameraPos(px, py)
         if E.run and not E.run.done and GameGetFrameNum() > E.play_frame + 1 then
             local ch = E.channel
             local ab, ar = ch and ch.aim_bin or 0, ch and ch.aim_r or 0

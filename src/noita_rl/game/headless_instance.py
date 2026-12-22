@@ -40,7 +40,7 @@ class NoitaInstance:
         self.game_dir = Path(game_dir)
         self.workdir = Path(workdir)
         self.rooms = list(rooms)
-        self.width, self.height, self.internal_size = width, height, internal_size or (427, 242)
+        self.width, self.height, self.internal_size = width, height, internal_size
         self.render_threads = render_threads
         self.overlay = overlay
         self.world = world

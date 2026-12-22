@@ -3,18 +3,20 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
 SRC=${SRC:-$NOITA_SHARED/noita-headless.sif}
+umask 000
 WORK=${TMPDIR:-/tmp}/noita-headless-build-$$
 mkdir -p "$WORK"
 trap 'rm -rf "$WORK"' EXIT
 
 deploy_sif() {
-  local candidate=$1
+  local candidate=$1 dest=$NOITA_SHARED/noita-headless.sif
   singularity exec "$candidate" ffmpeg -version | head -1
   singularity exec "$candidate" sh -c 'wine --version && python -c "import torch, mlflow"'
   cp "$candidate" "$NOITA_SHARED/.new-$$.sif"
-  mv -f "$NOITA_SHARED/.new-$$.sif" "$NOITA_SHARED/noita-headless.sif"
-  sha256sum "$candidate" | awk '{print $1}' > "$NOITA_SHARED/noita-headless.sif.id"
-  echo "Deployed $NOITA_SHARED/noita-headless.sif"
+  mv -f "$NOITA_SHARED/.new-$$.sif" "$dest"
+  sha256sum "$candidate" | awk '{print $1}' > "$dest.id"
+  chmod a+rX "$dest" "$dest.id"
+  echo "Deployed $dest"
 }
 
 if docker info >/dev/null 2>&1; then

@@ -641,6 +641,8 @@ def run_headless_dump(  # noqa: PLR0913
     video: Path | None = None,
 ) -> DumpResult:
     params = HeadlessEnvParams(course=course, room=room, action_repeat=4, gpu="auto")
+    if video is not None:
+        params.overlay = True
     env = open_headless(game_dir, workdir, params)
     recorder: X11Recorder | None = None
 
@@ -720,6 +722,8 @@ def record_rollout(  # noqa: PLR0913
         msg = "record_rollout takes checkpoint or agent_name, not both"
         raise ValueError(msg)
     headless = params or HeadlessEnvParams(course=course, room=room, action_repeat=4)
+    if video is not None:
+        headless.overlay = True
     env = open_headless(game_dir, workdir, headless)
     out = Path(workdir) / "rollout.jsonl"
     rows: list[dict[str, object]] = []
@@ -727,7 +731,7 @@ def record_rollout(  # noqa: PLR0913
     try:
         if checkpoint is not None:
             policy = load_agent(checkpoint, env.observation_space, env.action_space)
-            do_explore = False if explore is None else explore
+            do_explore = True if explore is None else explore
         elif agent_name == "random":
             policy = RandomAgent(env.observation_space, env.action_space, seed=seed)
             do_explore = True if explore is None else explore
