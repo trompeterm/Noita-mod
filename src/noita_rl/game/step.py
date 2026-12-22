@@ -2,12 +2,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from noita_rl.combat import combat_to_wire
-from noita_rl.game.channel import SHOP_NONE
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     import numpy as np
+
+SHOP_NONE = -1
 
 
 @dataclass(frozen=True, slots=True)

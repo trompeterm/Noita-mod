@@ -9,15 +9,16 @@ function NoitaRules.room_result(room, ox, oy)
     local damage = NoitaRl.component("DamageModelComponent")
     local x, y = EntityGetTransform(E.player)
 
-    if damage and ComponentGetValue2(damage, "hp") <= 0.04 then return false, "died", 2 end
     local world = ModSettingGet("noita_rl.world") or "skills"
+    if world == "mines" and (GameHasFlagRun("ending_game_completed") or M.in_the_work(BiomeMapGetName(x, y))) then
+        return true, "the work", 5
+    end
+    if damage and ComponentGetValue2(damage, "hp") <= 0.04 then return false, "died", 2 end
     if world == "mines" then
-        local win_depth = tonumber(ModSettingGet("noita_rl.mines_win_depth")) or 12
-        local depth = math.max(0, math.floor(-y / 512))
-        local hp = damage and ComponentGetValue2(damage, "hp") or 0
-        if depth >= win_depth and hp > 0.1 then
-            return true, "reached depth " .. depth, 5
+        if steps >= M.mines_max_steps then
+            return false, "timed out after " .. seconds, 4
         end
+        return nil, math.ceil((M.mines_max_steps - steps) / 60)
     end
     if M.outside(room, ox, oy, x, y) then return false, "left the room", 3 end
     if objective == "reach_goal" then
@@ -44,17 +45,28 @@ end
 
 function NoitaRules.agent_reward(run, room, success)
     local E, M = NoitaRl.E, NoitaRl.M
-    local rewards = M.rewards[M.objectives[room.objective].id]
-    local reward = rewards.per_step
-    if M.objectives[room.objective].id == "reach_goal" then
-        local ox, oy = 0, 0
-        if not (E.agent and #run.rooms == 1) then ox, oy = M.room_origin(run.index) end
-        local x, y = EntityGetTransform(E.player)
-        local distance = M.goal_distance(room, ox, oy, x, y)
-        if distance and run.last_goal_distance then
-            reward = reward + M.goal_progress_scale * (run.last_goal_distance - distance)
+    local world = ModSettingGet("noita_rl.world") or "skills"
+    local rewards, reward
+    if world == "mines" then
+        rewards = M.mines_rewards
+        local _, y = EntityGetTransform(E.player)
+        local phi = M.mines_phi(y)
+        local prev = run.last_phi or 0
+        reward = (phi - prev) + rewards.per_step
+        run.last_phi = phi
+    else
+        rewards = M.rewards[M.objectives[room.objective].id]
+        reward = rewards.per_step
+        if M.objectives[room.objective].id == "reach_goal" then
+            local ox, oy = 0, 0
+            if not (E.agent and #run.rooms == 1) then ox, oy = M.room_origin(run.index) end
+            local x, y = EntityGetTransform(E.player)
+            local distance = M.goal_distance(room, ox, oy, x, y)
+            if distance and run.last_goal_distance then
+                reward = reward + M.goal_progress_scale * (run.last_goal_distance - distance)
+            end
+            run.last_goal_distance = distance
         end
-        run.last_goal_distance = distance
     end
     local damage = NoitaRl.component("DamageModelComponent")
     local hp = damage and ComponentGetValue2(damage, "hp") or 0

@@ -1,12 +1,11 @@
 import os
 import signal
-from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Never
 
 from noita_rl.agents import agent_class, load_agent
-from noita_rl.cli.paths import RUNS_DIR, under_output
+from noita_rl.cli.paths import RunKind, new_run, under_output
 from noita_rl.game.session import open_headless, resolve_headless_paths
 from noita_rl.settings import Settings
 from noita_rl.training.games import GamePool
@@ -19,7 +18,7 @@ def _positive(name: str, value: int | None) -> None:
         raise ValueError(msg)
 
 
-def _enforce_positive(  # noqa: PLR0913
+def _enforce_positive(
     settings: Settings,
     *,
     steps: int | None,
@@ -41,7 +40,7 @@ def _enforce_positive(  # noqa: PLR0913
         _positive("hidden", hidden)
 
 
-def build_settings(  # noqa: C901, PLR0913
+def build_settings(  # noqa: C901
     *,
     config: Path | None = None,
     agent: str | None = None,
@@ -97,7 +96,7 @@ def build_settings(  # noqa: C901, PLR0913
     return settings
 
 
-def train(  # noqa: PLR0913
+def train(
     *,
     config: Path | None = None,
     agent: str | None = None,
@@ -134,11 +133,9 @@ def train(  # noqa: PLR0913
     )
     suffix = settings.name or "headless"
     out_dir = (
-        RUNS_DIR / f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{settings.agent}-{suffix}"
-        if output is None
-        else under_output(output)
+        new_run(RunKind.TRAIN, settings.agent, suffix) if output is None else under_output(output)
     )
-    out_dir.mkdir(parents=True, exist_ok=False)
+    out_dir.mkdir(parents=True, exist_ok=True)
     game_dir, workdir = resolve_headless_paths(
         os.environ.get("NOITA_GAME_DIR"),
         os.environ.get("NOITA_WORKDIR"),
@@ -187,6 +184,8 @@ def train(  # noqa: PLR0913
         agent_config=policy.config, resumed_from=str(resume) if resume else None
     )
     record["actions"] = games.action_space.nvec.tolist()
+    record["git"] = os.environ.get("NOITA_GIT", "")
+    record["job"] = os.environ.get("NOITA_JOB", "")
     trainer.logger.write_config(record)
     envs = f"{settings.num_envs} parallel headless games" if settings.num_envs > 1 else "headless"
     print(

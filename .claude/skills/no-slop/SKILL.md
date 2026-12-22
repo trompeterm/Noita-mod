@@ -27,16 +27,16 @@ Change the named packages only. No drive-by README, neighbor adapter, or new
 ## Copy the sibling
 
 Before a new parser, settings group, CLI verb, or JSON shape, copy the
-cleanest existing one (`Settings.from_toml`, `ReinforceParams`, catalog sync,
+cleanest existing one (`Settings.from_toml`, `PpoParams`, catalog sync,
 agent packet). Do not invent a second stack.
 
 ## Class shape
 
-- Types tell the domain story (`Transition`, `ReinforceParams`, `AgentPacket`).
+- Types tell the domain story (`Transition`, `PpoParams`, `AgentPacket`).
 - Behavior on the object, not a parallel functions module that only forwards.
 - No empty subclasses.
 - No string modes when a property, `StrEnum`, or `register_agent` fits.
-- `Agent` ABC is allowed (random + reinforce). A one-off `*Strategy` is not.
+- `Agent` ABC is allowed (random + ppo). A one-off `*Strategy` is not.
 
 ## Fail closed
 

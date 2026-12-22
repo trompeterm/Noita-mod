@@ -15,6 +15,7 @@ from noita_rl.cli.ops import (
     settings_install,
     settings_show,
 )
+from noita_rl.cli.play_cmd import play
 from noita_rl.cli.rooms import ENCODE_NAMES
 from noita_rl.cli.rooms import bank_cmd as room_bank
 from noita_rl.cli.rooms import encode_room as room_encode
@@ -108,6 +109,7 @@ def room_show_cmd(blueprint: str) -> int:
 
 app.command(train)
 app.command(evaluate)
+app.command(play)
 app.command(compare)
 app.command(dump_obs)
 app.command(dump_obs_all)
@@ -131,7 +133,7 @@ def agents() -> int:
                 else:
                     default = None
                 print(f"{'':<12}{field.name} = {default!r}")
-    print("Training: configs/reinforce_headless.toml and noita-rl train --config ...")
+    print("Training: configs/ppo_mines.toml and noita-rl train --config ...")
     return 0
 
 

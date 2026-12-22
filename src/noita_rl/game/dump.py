@@ -206,6 +206,7 @@ class DumpResult:
     records: list[DumpRow]
     course: str
     room: int
+    world: str = "skills"
     probes: list[ProbeTrace] | None = None
     probe_findings: list[ProbeFinding] | None = None
     probe_checks: list[str] | None = None
@@ -377,6 +378,7 @@ def _run_dump(  # noqa: C901, PLR0912, PLR0915
     *,
     course: str,
     room: int,
+    world: str = "skills",
     after_reset: "Callable[[], None] | None" = None,
 ) -> DumpResult:
     records: list[DumpRow] = []
@@ -384,7 +386,9 @@ def _run_dump(  # noqa: C901, PLR0912, PLR0915
     if after_reset is not None:
         after_reset()
     packet = info["telemetry"]
-    reset_checks = space_checks(env, obs) + room_reset_checks(course, packet)
+    reset_checks = space_checks(env, obs)
+    if world != "mines":
+        reset_checks += room_reset_checks(course, packet)
     records.append(
         DumpRow(
             kind="reset",
@@ -455,7 +459,7 @@ def _run_dump(  # noqa: C901, PLR0912, PLR0915
         r.terminated or r.truncated for r in records if r.kind.startswith(("step", "combat:"))
     )
     if ended:
-        return DumpResult(records=records, course=course, room=room)
+        return DumpResult(records=records, course=course, room=room, world=world)
 
     obs, info = env.reset()
     x_before = info["telemetry"].x
@@ -490,7 +494,7 @@ def _run_dump(  # noqa: C901, PLR0912, PLR0915
             f"x {x_after:.2f} did not increase from {x_before:.2f} after right steps"
         )
 
-    return DumpResult(records=records, course=course, room=room)
+    return DumpResult(records=records, course=course, room=room, world=world)
 
 
 def _run_probe_trace(env: "CourseEnv", name: str, action: np.ndarray, cap: int) -> ProbeTrace:
@@ -642,12 +646,18 @@ def run_headless_dump(  # noqa: PLR0913
     *,
     course: str = "flat",
     room: int = 1,
+    world: str = "skills",
     probes: bool = False,
     video: Path | None = None,
     fast: bool = False,
 ) -> DumpResult:
     params = HeadlessEnvParams(
-        course=course, room=room, action_repeat=4, gpu="auto", fast=fast and video is None
+        course=course,
+        room=room,
+        world=world,
+        action_repeat=4,
+        gpu="auto",
+        fast=fast and video is None,
     )
     if video is not None:
         params.overlay = True
@@ -671,13 +681,15 @@ def run_headless_dump(  # noqa: PLR0913
                 records=[
                     DumpRow(
                         kind="reset",
-                        checks=space_checks(env, obs) + room_reset_checks(course, packet),
+                        checks=space_checks(env, obs)
+                        + ([] if world == "mines" else room_reset_checks(course, packet)),
                         obs_shape=tuple(int(s) for s in obs.shape),
                         packet=packet,
                     )
                 ],
                 course=course,
                 room=room,
+                world=world,
                 video_path=video,
             )
             traces, findings, checks = run_reward_probes(env, course=course)
@@ -685,7 +697,7 @@ def run_headless_dump(  # noqa: PLR0913
             result.probe_findings = findings
             result.probe_checks = checks
             return result
-        result = _run_dump(env, course=course, room=room, after_reset=start_video)
+        result = _run_dump(env, course=course, room=room, world=world, after_reset=start_video)
         result.video_path = video
         return result
     finally:

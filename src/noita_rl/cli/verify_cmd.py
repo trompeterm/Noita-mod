@@ -1,10 +1,10 @@
+import json
 import os
-from datetime import UTC, datetime
 from pathlib import Path
 
 from noita_rl import verify as verify_suite
-from noita_rl.cli.debug import dump_obs_all
-from noita_rl.cli.paths import RUNS_DIR
+from noita_rl.cli.debug import BUILTIN_DUMP_COURSES, dump_obs_all
+from noita_rl.cli.paths import RunKind, new_run, under_output
 
 
 def verify(
@@ -21,5 +21,17 @@ def verify(
     if not work:
         print("verify --headless needs NOITA_WORKDIR or --workdir")
         return 1
-    out = output or RUNS_DIR / f"{datetime.now(UTC):%Y%m%d-%H%M%S}-verify"
+    out = under_output(output) if output is not None else new_run(RunKind.VERIFY)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "config.json").write_text(
+        json.dumps(
+            {
+                "kind": RunKind.VERIFY,
+                "courses": list(BUILTIN_DUMP_COURSES),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return dump_obs_all(workdir=work, output=out)

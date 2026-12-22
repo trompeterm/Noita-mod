@@ -13,7 +13,7 @@ Copy the cleanest sibling before inventing a parser, settings group, CLI verb, o
 
 ## Class shape
 
-Types read as the domain. Behavior lives on the object. No forwarding methods, empty subclasses, or stringly dispatch when a property, `StrEnum`, or the agent registry fits. `Agent` exists because random and reinforce are real implementors — do not add a third base for one caller.
+Types read as the domain. Behavior lives on the object. No forwarding methods, empty subclasses, or stringly dispatch when a property, `StrEnum`, or the agent registry fits. `Agent` exists because random and ppo are real implementors — do not add a third base for one caller.
 
 ## Fail closed
 

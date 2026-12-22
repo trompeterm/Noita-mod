@@ -6,9 +6,8 @@ from typing import Any, Self
 from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-import noita_rl.agents  # noqa: F401
-from noita_rl.agents.params import ReinforceParams
-from noita_rl.agents.registry import agent_class
+from noita_rl.agents import agent_class
+from noita_rl.agents.params import PpoParams
 from noita_rl.env_params import HeadlessEnvParams
 
 NOITA_DIR = Path("C:/Program Files (x86)/Steam/steamapps/common/Noita")
@@ -27,14 +26,14 @@ class Settings(BaseSettings):
     step_timeout_s: float = 5.0
     frame_wait_s: float = 0.05
 
-    agent: str = "reinforce"
+    agent: str = "ppo"
     steps: int = 50_000
     seed: int = 0
     checkpoint_every: int = 5_000
     num_envs: int = 1
     name: str = ""
     headless: HeadlessEnvParams = Field(default_factory=HeadlessEnvParams)
-    reinforce: ReinforceParams = Field(default_factory=ReinforceParams)
+    ppo: PpoParams = Field(default_factory=PpoParams)
 
     _agent_mapping: dict[str, Any] = PrivateAttr(default_factory=dict)
 
@@ -64,19 +63,18 @@ class Settings(BaseSettings):
             if value is not None and key in known:
                 setattr(params, key, value)
         self._agent_mapping = params.to_dict()
-        if self.agent == "reinforce":
-            self.reinforce = ReinforceParams.from_mapping(self._agent_mapping)
+        if isinstance(params, PpoParams):
+            self.ppo = params
 
     def to_record(
         self, *, agent_config: dict[str, Any], resumed_from: str | None = None
     ) -> dict[str, Any]:
         data = self.model_dump(mode="json")
+        data["kind"] = "train"
         data["headless"] = asdict(self.headless)
-        data["reinforce"] = asdict(self.reinforce)
+        data["ppo"] = asdict(self.ppo)
         data["agent_params"] = agent_config
         data["resumed_from"] = resumed_from
-        if self.agent != "reinforce":
-            data[self.agent] = agent_config
         return data
 
     @classmethod
@@ -86,8 +84,12 @@ class Settings(BaseSettings):
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any]) -> Self:
-        agent_name = str(data.get("agent") or "reinforce")
-        known = set(cls.model_fields) - {"headless", "reinforce"}
+        agent_name = str(data.get("agent") or "ppo")
+        unknown = sorted(set(data) - set(cls.model_fields) - {agent_name})
+        if unknown:
+            msg = f"Unknown config key(s) {unknown}"
+            raise ValueError(msg)
+        known = set(cls.model_fields) - {"headless", "ppo"}
         headless_block = data.get("headless")
         if not isinstance(headless_block, dict):
             msg = "config needs a [headless] table"
@@ -96,15 +98,15 @@ class Settings(BaseSettings):
         agent_block = data.get(agent_name)
         if not isinstance(agent_block, dict):
             agent_block = {}
-        reinforce = (
-            ReinforceParams.from_mapping(agent_block)
-            if agent_name == "reinforce"
-            else ReinforceParams.from_mapping(data.get("reinforce") or {})
+        ppo = (
+            PpoParams.from_mapping(agent_block)
+            if agent_name == "ppo"
+            else PpoParams.from_mapping(data.get("ppo") or {})
         )
         settings = cls(
             **{k: v for k, v in data.items() if k in known},
             headless=headless,
-            reinforce=reinforce,
+            ppo=ppo,
         )
         settings._agent_mapping = dict(agent_block)
         settings.validate_train()

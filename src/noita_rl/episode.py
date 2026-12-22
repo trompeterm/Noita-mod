@@ -36,6 +36,7 @@ def episode_info(
         "episode_id": packet.episode,
         "room": packet.room_index,
         "depth": packet.depth,
+        "y": packet.y,
         "attempt": packet.attempt,
         "steps": packet.steps,
         "max_steps": packet.max_steps,

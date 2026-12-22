@@ -50,17 +50,18 @@ class HeadlessGame:
     def reconnect(self) -> None:
         self._connect(restart=True)
 
-    def _connect(self, *, restart: bool) -> None:
+    def _connect(self, *, restart: bool, count_crash: bool = True) -> None:
         self.channel = None
         while True:
             if restart:
-                self.restarts += 1
-                if self.restarts > self.max_restarts:
-                    msg = (
-                        f"Noita crashed {self.restarts} times in {self._instance.workdir}; "
-                        "giving up"
-                    )
-                    raise RuntimeError(msg)
+                if count_crash:
+                    self.restarts += 1
+                    if self.restarts > self.max_restarts:
+                        msg = (
+                            f"Noita crashed {self.restarts} times in {self._instance.workdir}; "
+                            "giving up"
+                        )
+                        raise RuntimeError(msg)
                 self._instance.restart()
             else:
                 self._instance.start()
@@ -70,22 +71,14 @@ class HeadlessGame:
             except TimeoutError as error:
                 print(f"Noita in {self._instance.workdir} did not start: {error}", flush=True)
                 restart = True
+                count_crash = True
                 continue
             self.channel = channel
             return
 
     def _act(self, step: StepCommand, command: int = NO_COMMAND) -> "AgentPacket":
         channel = self._ensure_channel()
-        return channel.act(
-            step.mask,
-            command,
-            step.repeat,
-            self.step_timeout_s,
-            alive=self._alive,
-            aim_bin=step.aim_bin,
-            aim_r=step.aim_r,
-            shop=step.shop,
-        )
+        return channel.act(step, command, self.step_timeout_s, alive=self._alive)
 
     def _ensure_channel(self) -> FileChannel:
         if self.channel is None:
@@ -101,6 +94,12 @@ class HeadlessGame:
         self._last_assignment = assignment
         for _ in range(3):
             try:
+                if (
+                    self._instance.world == "mines"
+                    and self.channel is not None
+                    and self._alive()
+                ):
+                    self._connect(restart=True, count_crash=False)
                 channel = self._ensure_channel()
                 before = channel.read(channel.seq, self.step_timeout_s, alive=self._alive)[1]
                 if assignment is not None:

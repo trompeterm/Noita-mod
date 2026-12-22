@@ -1,70 +1,99 @@
-# Action: timing and lockstep
+# Action: space, timing, macros
 
-Noita is 60 Hz physics with held buttons, aim, and fire. The policy does not have to run at 60 Hz. The *game* must not run ahead of the policy.
+Sutton: \(A_t\) is what the agent can issue. Temporally extended actions are options (Sutton, Precup, Singh 1999; book ch. 17). The physics clock and the decision clock need not match.
 
-## What we already do
+**Here.** `MultiDiscrete` combat heads (move, vertical, aim_bin, aim_r, fire, alt, wand, shop). `action_repeat = 4` holds the set. `FileChannel` / `NoitaAgent.exchange`: the game writes the observation and waits for the matching action seq. Aim is polar heads, not `aim_left`/`aim_right`.
 
-`CourseEnv` maps a discrete index to a button *set* (`MOVEMENT_ACTIONS`: idle, left/right, jump combos, fire combos). `action_repeat` (default 4) holds that set. `FileChannel` / `NoitaAgent.exchange` write the observation and **wait** until the matching action seq arrives. A slow update or a busy Rosie node cannot make the world step without a decision. Aim is four buttons collapsed to a unit vector inside `NoitaAgent.aim`.
+## Lockstep vs wall-clock
 
-That lockstep is the load-bearing claim in this group. The papers below are mostly *why not to drop it*.
+If the environment waits, policy latency is not part of the MDP. If it does not wait, latency *is* the policy.
 
-## Factored combat heads
+### Timestamped chunks (RoPlay)
 
-**[Revisiting Action Factorization for Complex Action Spaces](https://arxiv.org/abs/2606.26574)**
+Source: [RoPlay](https://arxiv.org/abs/2612.29176) (2026).
 
-**What works.** Hybrid spaces (move × aim × fire) explode if you enumerate the joint. Independent heads treat other heads as noise. Shared-encoder heads with a *branching* critic (VDN-PPO / PPO-MIX) assign credit per head and beat other PPO factorizations. Auto-regressive heads (fire *given* aim) win overall when sub-actions depend on each other. Native continuous SAC is strong and expensive. The running example is exactly “the value of strafing away from danger does not depend on where you look, but firing does.”
+**Is.** Scene-graph imitation, not pixels. At 100 ms end-to-end latency, scheduling each sub-action by timestamp kept win rate. The same weights, acting when inference returns, won at most 12% of 1v1s against the timestamped copy.
 
-**Why we care.** `MOVEMENT_ACTIONS` already *hand*-factors a tiny joint: fire is bundled with left/right, and there is no independent aim. That is why the agent cannot look at a slime while walking the other way. Next action shape is not Discrete(2^n). It is:
+**Works when.** Uncapped real-time control. Not the training situation if the game is paused for the channel.
 
-- move / jump head (or the current small joint)
-- aim head
-- fire (and later kick / spray / throw) **conditioned on aim**
+### One-call-per-action vs inner controller (AutoPILOT, JoyTwin)
 
-Credit for “did the shot land” belongs on the fire/aim heads, not on the walk head.
+Source: [AutoPILOT](https://arxiv.org/abs/2611.28202), [JoyTwin](https://arxiv.org/abs/2612.07498) (2026).
 
-**Take.** Shared encoder, branched actor, branching or per-head critic; aim-conditioned fire.
+**Is.** Foundation-model harnesses that emit one action per call dropped in real time even when they succeeded with the clock paused (VISTA 84% → 43% on GameWorld). AutoPILOT: a call starts a macro or closed-loop controller until a wake event. JoyTwin: slow planner writes subgoals while a fast executor keeps acting; they report lower inference cost because the expensive model is off the control tick.
 
-**Leave.** QPLEX mixers, CoopPush, rewriting the env as hybrid-LunarLander.
+**Works when.** Decision latency ≫ physics tick. The inner loop is the 60 Hz controller; the outer loop is GPI / search / a VLM.
 
-## Latency collapse under naive real-time control
+**Sutton.** Options: the executor is \(\pi\) of the option; the wake event is \(\beta\).
 
-**[RoPlay](https://arxiv.org/abs/2612.29176)**
+**Here.** Lockstep training. `action_repeat` is the inner hold. Steps in logs are agent decisions, not wall time.
 
-**What works.** A scene-graph (engine-state) imitation agent, not pixels. At 100 ms end-to-end latency, a protocol that pipelines prediction and **schedules each sub-action by timestamp** keeps win rate. The same model, same weights, acting when the inference returns, wins at most 12% of 1v1s against a copy that uses the protocol. Latency is not a quality-of-life issue; it *is* the policy.
+## Frame skip / action repeat
 
-**Why we care.** Two implications, in order. (1) While we train, keep lockstep: the game waits, so policy latency cannot change the physics. That is how Rosie parallel envs stay comparable. (2) If we ever drive a live, uncapped Noita, we need timestamped action chunks, not “step whenever torch returns.” Do not “just remove the wait” to go faster.
+Source: Mnih et al. 2015; Machado et al. 2018 (ALE); Huang 2022 `MaxAndSkipEnv`.
 
-**Take.** Engine state over pixels (already). Timestamped chunks if real-time ever happens.
+**Is.** Repeat the primitive for \(k\) frames, sum rewards, observe every \(k\). Atari \(k=4\) (sometimes 5). Speeds learning because env step is cheaper than a forward pass; also a degenerate option of length \(k\).
 
-**Leave.** 1M-hour imitation, human-likeness raters, Roblox scene graphs.
+**Works when.** Holding a button is the right time scale (Atari, many platformers). Misses single-frame timing. Sticky actions (\(\varsigma=0.25\)) on top inject extra hold noise in ALE.
 
-## Uncoupled decision latency
+**Here.** `action_repeat = 4`. Physics is 60 Hz; decision rate is 15 Hz if the channel is 1:1 with repeats.
 
-**[AutoPILOT](https://arxiv.org/abs/2611.28202)**
+## Factored / MultiDiscrete heads
 
-**What works.** Foundation-model game harnesses that emit *one action per model call* fail in real time even when they succeed with the clock paused (VISTA 84% → 43% on GameWorld). AutoPILOT lets a call start a macro or a closed-loop controller that keeps acting from the screen until a wake event. The gap was the harness’s *timing*, not the model’s knowledge.
+### Independent heads (PPO `ppo2`)
 
-**Why we care.** Same lesson as RoPlay, from the other side: a deliberative loop cannot be the 60 Hz controller. Our `action_repeat` is the cheap macro. The file channel is the wake event. A VLM in the loop would need a inner controller — we do not have that problem until someone proposes one.
+Source: Huang 2022, MultiDiscrete detail; OpenAI Five / AlphaStar style.
 
-**Take.** Inner loop that keeps buttons down; outer loop that thinks.
+**Is.** One Categorical per component; log-prob is the sum. Shared encoder.
 
-**Leave.** AFK-Bench, model-written Lua controllers, GPT gameplay.
+**Works when.** Components are approximately independent given the state (move vs jump). Huang reproduces `ppo2` this way. Credit for a joint success is smeared across heads.
 
-## Acting while thinking
+### Branching / mixing critic; autoregressive heads
 
-**[JoyTwin](https://arxiv.org/abs/2612.07498)**
+Source: [Revisiting Action Factorization for Complex Action Spaces](https://arxiv.org/abs/2606.26574) (2026).
 
-**What works.** An async dual system: a slow planner writes subgoals while a fast executor keeps acting. The game does not pause. Planner may also act when needed. Beats a single deliberative VISTA-style loop on 20 real-time 3D games, and *cuts* inference cost because the expensive model is not on the control tick.
+**Is.** Enumerating the joint explodes. Independent heads treat other heads as noise. Shared-encoder heads with a branching critic (VDN-PPO / PPO-MIX) assign per-head credit and beat other PPO factorizations in their suite. Autoregressive (fire | aim) wins when sub-actions depend. Example they name: strafing value does not depend on look direction; firing does. Native continuous SAC is strong and expensive.
 
-**Why we care.** Confirms the split. We only need the dual system if we add a slow module (search, VLM, world-model CEM). Until then, lockstep + action repeat *is* the executor, and REINFORCE *is* the (offline) thinker.
+**Works when.** Hybrid move × aim × fire. Joint Discrete(\(2^n\)) is the explosion they start from.
 
-**Take.** Never stall physics for a forward pass unless lockstep is on.
+**Sutton.** The action in the PG theorem is the issued tuple. Factoring is a parameterization of \(\pi(a|s)\). Autoregressive \(\pi(a_1|s)\pi(a_2|s,a_1)\) is still a policy over the joint.
 
-**Leave.** Planner/executor VLMs, matchup tables vs VISTA.
+**Here.** Independent heads. Fire is not conditioned on aim in the graph; some post-sample zeroing of aim when fire is off exists in `act()`.
 
-## Order of adoption
+## Invalid-action masking
 
-1. Keep lockstep. Measure steps in agent decisions, not wall time.
-2. Split aim out of `MOVEMENT_ACTIONS`; condition fire on the current aim vector (already in the packet).
-3. Add kick / spray / throw as extra *heads* with a legal mask, not extra joint combos.
-4. Timestamped real-time protocol only if we play against a running clock (human overlay, not Rosie train).
+Source: Huang & Ontañón 2020, [arXiv:2006.14171](https://arxiv.org/abs/2006.14171).
+
+**Is.** Set invalid logits to \(-\infty\) (or a large negative), then softmax. They prove this is a state-dependent differentiable redefinition of \(\pi\), so the PG theorem still applies. Gradient on invalid logits is zero. Penalty-for-invalid did not scale as the invalid set grew (MicroRTS map sizes); masking’s time-to-first-reward stayed flat.
+
+**Works when.** Legal action set is state-dependent and large (RTS, card games, workshop-only atoms). Masking at sample *and* at log-prob time must match, or PPO’s ratio is wrong.
+
+**Here.** `head_mask_for_obs` / workshop vs combat. Shop head off in combat and vice versa.
+
+## Continuous vs discrete
+
+Source: Haarnoja SAC 2018; Schulman PPO 2017 (both); factorization paper above.
+
+**Is.** Discrete: softmax Categorical, Q-learning legal. Continuous: Gaussian (PPO) or squashed Gaussian (SAC). Hybrid (move discrete × aim continuous) is the factorization setting.
+
+**Works when.** Buttons and bins are discrete (this tree’s polar aim is binned). True analog stick / torque is continuous SAC/PPO.
+
+## Macros and options
+
+Source: Sutton, Precup, Singh 1999; Bacon, Harb, Precup 2017 option-critic, [AAAI](https://ojs.aaai.org/index.php/AAAI/article/view/10916).
+
+**Is.** Option \((\mathcal{I}, \pi, \beta)\). Option-critic learns intra-option \(\pi\) and termination \(\beta\) with PG, no extra option-reward required in the paper’s derivation.
+
+**Works when.** Temporal abstraction is in the *policy*, not a second reward table. Extra option-rewards are shaping ([reward.md](reward.md)). Action-repeat is a fixed-length option.
+
+## Situation table
+
+| Control problem | Techniques shown on it |
+| --- | --- |
+| Game can wait | lockstep; latency not in the MDP |
+| Game cannot wait | timestamped chunks; inner executor + outer thinker |
+| Hold-button physics | action repeat / frame skip \(k=4\) |
+| Move × aim × fire | factored heads; AR fire\|aim; branching critic |
+| Illegal atoms | logit mask, not a penalty |
+| Variable-length skills | options / option-critic |
+| Continuous aim/force | Gaussian policy or SAC |

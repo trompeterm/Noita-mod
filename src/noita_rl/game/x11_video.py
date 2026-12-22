@@ -60,7 +60,7 @@ class X11Recorder:
             str(self.path),
         ]
         try:
-            self._process = subprocess.Popen(  # noqa: S603
+            self._process = subprocess.Popen(
                 command,
                 env=env,
                 stdin=subprocess.PIPE,

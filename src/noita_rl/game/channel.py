@@ -8,6 +8,8 @@ from noita_rl.spaces import BUTTONS, AgentPacket, parse_packet
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from noita_rl.game.step import StepCommand
+
 OBS_FILE, ACT_FILE = "noita_rl_obs.bin", "noita_rl_act.txt"
 ROOM_FILE, SNAP_FILE = "noita_rl_room.txt", "noita_rl_snap.txt"
 MAGIC = b"NRCH"
@@ -15,7 +17,6 @@ HEADER_BYTES = 8
 REPLACE_ATTEMPTS = 200
 LAST_REPLACE_ATTEMPT = REPLACE_ATTEMPTS - 1
 NO_COMMAND, RESTART = -1, 0
-SHOP_NONE = -1
 
 
 def button_mask(buttons: "Iterable[str]") -> int:
@@ -106,20 +107,11 @@ class FileChannel:
             return None
         return text.strip() or None
 
-    def send(  # noqa: PLR0913
-        self,
-        mask: int,
-        command: int = NO_COMMAND,
-        repeat: int = 1,
-        *,
-        aim_bin: int = 0,
-        aim_r: int = 0,
-        shop: int = SHOP_NONE,
-    ) -> int:
+    def send(self, step: "StepCommand", command: int = NO_COMMAND) -> int:
         self.seq += 1
         line = (
-            f"{self.seq} {int(mask)} {int(command)} {max(1, int(repeat))} "
-            f"{int(aim_bin)} {int(aim_r)} {int(shop)}\n"
+            f"{self.seq} {int(step.mask)} {int(command)} {max(1, int(step.repeat))} "
+            f"{int(step.aim_bin)} {int(step.aim_r)} {int(step.shop)}\n"
         )
         tmp = self.act_path.with_name(ACT_FILE + ".tmp")
         tmp.write_text(line, encoding="ascii")
@@ -134,17 +126,12 @@ class FileChannel:
                 break
         return self.seq
 
-    def act(  # noqa: PLR0913
+    def act(
         self,
-        mask: int,
+        step: "StepCommand",
         command: int = NO_COMMAND,
-        repeat: int = 1,
         timeout_s: float = 30.0,
         alive: "Callable[[], bool] | None" = None,
-        *,
-        aim_bin: int = 0,
-        aim_r: int = 0,
-        shop: int = SHOP_NONE,
     ) -> AgentPacket:
-        seq = self.send(mask, command, repeat, aim_bin=aim_bin, aim_r=aim_r, shop=shop)
+        seq = self.send(step, command)
         return self.read(seq, timeout_s, alive)[1]

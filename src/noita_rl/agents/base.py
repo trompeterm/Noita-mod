@@ -45,6 +45,7 @@ class Agent(ABC):
         self.config = self.resolve_config(config)
         self.seed = seed
         self.steps_done = 0
+        self.horizon = 0
 
     @classmethod
     def resolve_config(cls, config: dict[str, Any] | None) -> dict[str, Any]:

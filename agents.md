@@ -21,8 +21,8 @@ buttons, wand slots, materials, stains, and room-specific builtins.
 | Layout only | `uv run noita-rl dump-obs --self-check` | Python fixture matches `spaces.py` |
 | Manufactured stack | `uv run noita-rl verify` | Sim + fixture + channel math |
 | Real game | `uv run noita-rl dump-obs --course flat --workdir …` | End-to-end mod ↔ Python |
-| Real game video | `dump-obs --video`, or `dump-obs-all` / `verify --headless` (MP4 next to `dump.json` under `output/`) | Same checks, playable Xvfb capture (`ffmpeg` required) |
-| Mines | `NOITA_RL_HEADLESS__WORLD=mines uv run noita-rl dump-obs …` | Vanilla biome, depth in packet |
+| Real game video | `dump-obs --video`, or `dump-obs-all` / `verify --headless` (`{run}/dump.mp4` next to `dump.json` under `output/runs/`) | Same checks, playable Xvfb capture (`ffmpeg` required) |
+| Mines | `WORLD=mines sbatch rosie dump EXTRA='--video'` or `noita-rl play --world mines --steps 200 --video` | Vanilla biome spawn, +y depth in packet |
 | Cluster | `sbatch rosie dump` (`EXTRA='--video'` for one course), `dump-all`, `verify` | Same on Rosie (GPU by default); `dump-all` and `verify` record video by default |
 
 `dump-obs` checks each combat-wire button in one episode: echo, polar aim when fired,
@@ -83,12 +83,17 @@ from `NoitaRun.start_room` with the hp, gold, and wand spell id written at that 
 | 1 | success | The objective is met. For `survive`, meeting the time limit is success. |
 | 2 | died | Player `DamageModelComponent` hp is at or below the cutoff in `room_result`. Checked first. |
 | 3 | left_room | `EditorModel.outside` is true for the player. |
-| 4 | timeout | Steps reach `EditorModel.max_steps` and the objective is not `survive`. |
+| 4 | timeout | Steps reach `EditorModel.max_steps` (or `mines_max_steps` in mines) and the objective is not `survive`. |
+| 5 | won | Mines: `GameHasFlagRun("ending_game_completed")` or `BiomeMapGetName` is The Work (`$biome_boss_victoryroom`). |
 
 `NoitaRules.agent_reward` in `rules.lua` adds, from `EditorModel.rewards` in `model.lua` for that
 objective: the per-step term, an hp drop, a gold increase, an alive-count drop
 for spawned enemies, and the success term. `reach_goal` also adds the change
 in `EditorModel.goal_distance`, scaled by `EditorModel.goal_progress_scale`.
+
+## Mines
+
+Vanilla biomes, mountains, and the ending: [docs/noita/](docs/noita/README.md). `noita_rl.world = mines` keeps the vanilla biome map (`init.lua` does not replace biomes or freeze the world seed). The editor room is not stamped and the player is not teleported onto it. `left_room` is not used. Win is The Work: `GameHasFlagRun("ending_game_completed")` or `EditorModel.in_the_work` on `BiomeMapGetName` (`$biome_boss_victoryroom`). Holy mountains are states on the path, not terminals. Packet `biome_id` is the first match in `EditorModel.biome_keys`. Packet and `episodes.csv` `depth` is 0 for `y < 0` (forest) and `1 + floor(y / 512)` underground, so mines entry is `depth ≥ 1`. Shaping is potential-based: `Φ = mines_depth_scale × y / 512` (signed, so forest `y < 0` is below the mines door), `F = Φ(s′) − Φ(s)`. Death does not zero `Φ`. Mines `per_step` is 0; proximity is the potential, not a living-cost that fills a 40 min timeout. The 5×5 `material_patch` in mines is live `RaytraceSurfaces` occupancy (air / rock / liquid at 16 px), not editor tiles. The time cap stays in `EditorModel.mines_max_steps` and `mines_rewards` in `model.lua`. Live episode reset starts a new Noita process (fresh biome, forest spawn). `NoitaRl.heal` restores `max_hp` and `hp` to 4. The headless instance copies `game/mod` onto each env; the container SIF is not rebuilt for Lua.
 
 While a result is on screen, `noita_editor_pre_update` releases the controls.
 `NoitaAgent.HOLD_FRAMES` is how long that hold lasts.

@@ -95,7 +95,7 @@ class NoitaInstance:
                 env = self._wine_env()
                 env["WINEPREFIX"] = str(template)
                 wineboot = shutil.which("wineboot") or "wineboot"
-                subprocess.run(  # noqa: S603
+                subprocess.run(
                     [wineboot, "--init"],
                     env=env,
                     check=True,
@@ -104,7 +104,7 @@ class NoitaInstance:
                     timeout=300,
                 )
                 wineserver = shutil.which("wineserver") or "wineserver"
-                subprocess.run(  # noqa: S603
+                subprocess.run(
                     [wineserver, "-w"],
                     env=env,
                     check=True,
@@ -150,7 +150,7 @@ class NoitaInstance:
         xvfb = shutil.which("Xvfb") or "Xvfb"
         log_path = self.workdir / "xvfb.log"
         with log_path.open("wb") as log_file:
-            self._xvfb = subprocess.Popen(  # noqa: S603
+            self._xvfb = subprocess.Popen(
                 [
                     xvfb,
                     "-displayfd",
@@ -165,7 +165,7 @@ class NoitaInstance:
                 stdout=subprocess.DEVNULL,
                 stderr=log_file,
                 start_new_session=True,
-                preexec_fn=_die_with_parent,  # noqa: PLW1509
+                preexec_fn=_die_with_parent,
             )
         os.close(write)
         with os.fdopen(read) as pipe:
@@ -201,14 +201,14 @@ class NoitaInstance:
         ]
         noita_log = self.workdir / "noita.log"
         with noita_log.open("wb") as log_file:
-            self._wine = subprocess.Popen(  # noqa: S603
+            self._wine = subprocess.Popen(
                 command,
                 cwd=self.game,
                 env=self._wine_env(),
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
-                preexec_fn=_die_with_parent,  # noqa: PLW1509
+                preexec_fn=_die_with_parent,
             )
         renderer = f"GPU {self.gpu}" if self.gpu else "software OpenGL"
         self.log(f"Started Noita on display :{self.display} in {self.workdir} ({renderer})")
@@ -220,7 +220,7 @@ class NoitaInstance:
         if self._wine is not None:
             with contextlib.suppress(OSError, subprocess.TimeoutExpired):
                 wineserver = shutil.which("wineserver") or "wineserver"
-                subprocess.run(  # noqa: S603
+                subprocess.run(
                     [wineserver, "-k"],
                     env=self._wine_env(),
                     timeout=20,

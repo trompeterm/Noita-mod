@@ -6,10 +6,8 @@ import time
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import numpy as np
-import torch
 
 from noita_rl.agents.base import Transition
 from noita_rl.agents.random_agent import RandomAgent
@@ -51,6 +49,7 @@ from noita_rl.game.dump import (
 from noita_rl.game.exe_patch import PATCHES, patch_exe
 from noita_rl.game.fixture import build_packet_bytes, self_check
 from noita_rl.game.sim import SimGame
+from noita_rl.game.step import StepCommand
 from noita_rl.settings import Settings
 from noita_rl.spaces import (
     BUTTONS,
@@ -65,9 +64,6 @@ from noita_rl.spaces import (
 )
 from noita_rl.training.games import GamePool
 from noita_rl.training.trainer import Trainer
-
-if TYPE_CHECKING:
-    from noita_rl.game.step import StepCommand
 
 _REWARD_EPS = 1e-6
 _RETURN_EPS = 1e-9
@@ -87,9 +83,9 @@ _COURSE_PAIR_LEN = 2
 _CHANNEL_PARTS_MIN = 4
 _PACKET_FIXTURE_X = 24.0
 _TRAIN_NUM_ENVS = 8
-_REINFORCE_EPISODES = 5
-_BATCH_ROWS = 4000
-_ODDS_TOLERANCE = 0.05
+_PPO_ROLLOUT = 5
+_GAE_EPS = 1e-5
+_BATCH_ROWS = 64
 _SLOW_STEP_S = 0.05
 _POOL_STEPS = 300
 _POOL_LEAD = 5
@@ -320,9 +316,9 @@ def test_agents() -> None:
     rnd = RandomAgent(env_stub.observation_space, env_stub.action_space, seed=0)
     a = rnd.act(obs)
     check("random_agent.act", env_stub.action_space.contains(a))
-    agent = agent_class("reinforce")(env_stub.observation_space, env_stub.action_space, {}, 0)
+    agent = agent_class("ppo")(env_stub.observation_space, env_stub.action_space, {}, 0)
     b = agent.act(obs)
-    check("reinforce.act", env_stub.action_space.contains(b))
+    check("ppo.act", env_stub.action_space.contains(b))
 
 
 def test_load_course_and_config() -> None:
@@ -332,9 +328,10 @@ def test_load_course_and_config() -> None:
     skills = load_course("skills")
     check("course.skills_boot", len(skills) == 1 and skills[0].startswith("NRE"))
     repo = Path(__file__).resolve().parents[2]
-    cfg = Settings.from_toml(repo / "configs" / "reinforce_headless.toml")
+    cfg = Settings.from_toml(repo / "configs" / "ppo_mines.toml")
     check("config.num_envs", cfg.num_envs == _TRAIN_NUM_ENVS)
-    check("config.course", cfg.headless.course == "flat")
+    check("config.world", cfg.headless.world == "mines")
+    check("config.fast", cfg.headless.fast)
 
 
 def test_catalog() -> None:
@@ -442,21 +439,21 @@ def test_gym_space_contains() -> None:
 def test_workshop_step() -> None:
     env = CourseEnv(SimGame(_scratch / "workshop"), action_repeat=4)
     env.reset(seed=0)
-    env._packet = replace(env._packet, in_workshop=True)  # noqa: SLF001
+    env._packet = replace(env._packet, in_workshop=True)
     *_, truncated, info = env.step(env.action_space.sample())
     check("gym.workshop_step", not truncated, info["reason"])
 
 
-def test_reinforce_update() -> None:
-    env = CourseEnv(SimGame(_scratch / "reinforce"), room=1)
-    agent = agent_class("reinforce")(
+def test_ppo_update() -> None:
+    env = CourseEnv(SimGame(_scratch / "ppo"), room=1)
+    agent = agent_class("ppo")(
         env.observation_space,
         env.action_space,
-        {"hidden": 32, "episodes_per_update": 1},
+        {"hidden": 32, "num_steps": _PPO_ROLLOUT, "epochs": 1, "minibatch_size": 4},
         0,
     )
     obs = sensor_vector(packet_from_fixture())
-    for i in range(_REINFORCE_EPISODES):
+    for i in range(_PPO_ROLLOUT):
         action = agent.act(obs, explore=False)
         agent.observe(
             Transition(
@@ -464,13 +461,102 @@ def test_reinforce_update() -> None:
                 action=action,
                 reward=0.05,
                 next_obs=obs,
-                terminated=i == _REINFORCE_EPISODES - 1,
+                terminated=i == _PPO_ROLLOUT - 1,
                 truncated=False,
+                info={"depth": 0, "room": 1, "room_count": 1, "skill": "gap", "difficulty": 0},
             )
         )
-    check("reinforce.ready", agent.ready_to_update())
+    check("ppo.ready", agent.ready_to_update())
     metrics = agent.update()
-    check("reinforce.metrics", "policy_loss" in metrics and "batch_steps" in metrics)
+    check(
+        "ppo.metrics",
+        "policy_loss" in metrics
+        and "batch_steps" in metrics
+        and "explained_var" in metrics
+        and "clipfrac" in metrics,
+    )
+    critic = agent_class("ppo")(
+        env.observation_space,
+        env.action_space,
+        {
+            "hidden": 32,
+            "num_steps": _PPO_ROLLOUT,
+            "epochs": 1,
+            "minibatch_size": 4,
+            "skill_critic": True,
+        },
+        0,
+    )
+    for i in range(_PPO_ROLLOUT):
+        action = critic.act(obs, explore=False)
+        critic.observe(
+            Transition(
+                obs=obs,
+                action=action,
+                reward=0.05,
+                next_obs=obs,
+                terminated=i == _PPO_ROLLOUT - 1,
+                truncated=False,
+                info={"depth": 0, "skill": "lava", "difficulty": 2},
+            )
+        )
+    check("ppo.skill_critic.ready", critic.ready_to_update())
+    skill_metrics = critic.update()
+    check("ppo.skill_critic.metrics", "explained_var" in skill_metrics)
+    info = {"depth": 0, "room": 1, "room_count": 1, "skill": "gap", "difficulty": 0}
+    action = agent.act(obs, explore=False)
+    shared = {"obs": obs, "action": action, "reward": 1.0, "next_obs": obs, "info": info}
+    _, ret_term = agent._gae([Transition(**shared, terminated=True, truncated=False)])
+    _, ret_trunc = agent._gae([Transition(**shared, terminated=False, truncated=True)])
+    _, ret_live = agent._gae([Transition(**shared, terminated=False, truncated=False)])
+    check("ppo.peb.term_is_r", abs(ret_term[0] - 1.0) < _REWARD_EPS)
+    check("ppo.peb.trunc_is_live", abs(ret_trunc[0] - ret_live[0]) < _GAE_EPS)
+    counted = agent_class("ppo")(
+        env.observation_space,
+        env.action_space,
+        {
+            "hidden": 32,
+            "num_steps": _PPO_ROLLOUT,
+            "epochs": 1,
+            "minibatch_size": 4,
+            "count_coef": 1.0,
+        },
+        0,
+    )
+    count_info = {
+        "y": 100.0,
+        "depth": 1,
+        "room": 1,
+        "room_count": 1,
+        "skill": "gap",
+        "difficulty": 0,
+    }
+    count_action = counted.act(obs, explore=False)
+    counted.observe(
+        Transition(
+            obs=obs,
+            action=count_action,
+            reward=0.0,
+            next_obs=obs,
+            terminated=False,
+            truncated=False,
+            info=count_info,
+        )
+    )
+    counted.observe(
+        Transition(
+            obs=obs,
+            action=count_action,
+            reward=0.0,
+            next_obs=obs,
+            terminated=False,
+            truncated=False,
+            info=count_info,
+        )
+    )
+    count_rewards = [step.reward for step in counted._rollout[0]]
+    check("ppo.count.first", abs(count_rewards[0] - 1.0) < _REWARD_EPS)
+    check("ppo.count.second", abs(count_rewards[1] - 0.5**0.5) < _REWARD_EPS)
     env.close()
 
 
@@ -479,7 +565,7 @@ def _sim_env(workdir: Path, action_repeat: int) -> CourseEnv:
 
 
 class _SlowSim(SimGame):
-    def step(self, command: "StepCommand") -> AgentPacket:
+    def step(self, command: StepCommand) -> AgentPacket:
         time.sleep(_SLOW_STEP_S)
         return super().step(command)
 
@@ -488,24 +574,18 @@ def _slow_env(workdir: Path) -> CourseEnv:
     return CourseEnv(_SlowSim(workdir))
 
 
-def test_reinforce_batch() -> None:
+def test_ppo_batch() -> None:
     env = _sim_env(_scratch / "batch", 4)
-    agent = agent_class("reinforce")(env.observation_space, env.action_space, {}, 0)
+    agent = agent_class("ppo")(env.observation_space, env.action_space, {}, 0)
     obs = np.stack([sensor_vector(packet_from_fixture())] * _BATCH_ROWS)
     obs[::2] = sensor_vector(replace(packet_from_fixture(), in_workshop=True))
     obs[1::2] = sensor_vector(replace(packet_from_fixture(), in_workshop=False))
     actions = agent.act_batch(obs)
     shop, combat = actions[::2], actions[1::2]
-    check("reinforce.batch_legal", all(env.action_space.contains(row) for row in actions))
-    check("reinforce.batch_shop", not shop[:, :SHOP_HEAD_INDEX].any())
-    check("reinforce.batch_combat", not combat[:, SHOP_HEAD_INDEX].any())
-    with torch.no_grad():
-        hidden = agent.encoder(torch.as_tensor(obs[1:2]))
-        odds = torch.softmax(agent.heads[0](hidden)[0], dim=0).numpy()
-    seen = np.bincount(combat[:, 0], minlength=len(odds)) / len(combat)
-    check("reinforce.batch_odds", np.abs(seen - odds).max() < _ODDS_TOLERANCE, f"{seen} {odds}")
-    best = [agent.act(row, explore=False)[0] for row in obs[1:2]]
-    check("reinforce.greedy", best == [int(odds.argmax())])
+    check("ppo.batch_legal", all(env.action_space.contains(row) for row in actions))
+    check("ppo.batch_shop", not shop[:, :SHOP_HEAD_INDEX].any())
+    check("ppo.batch_combat", not combat[:, SHOP_HEAD_INDEX].any())
+    env.close()
 
 
 def test_game_pool() -> None:
@@ -535,8 +615,11 @@ def test_game_pool() -> None:
 
 def test_trainer() -> None:
     games = GamePool([partial(_sim_env, _scratch / f"train{i}", 4) for i in range(2)])
-    agent = agent_class("reinforce")(
-        games.observation_space, games.action_space, {"episodes_per_update": 1}, 0
+    agent = agent_class("ppo")(
+        games.observation_space,
+        games.action_space,
+        {"hidden": 32, "num_steps": 8, "epochs": 1, "minibatch_size": 4},
+        0,
     )
     output = _scratch / "run"
     trainer = Trainer(agent, games, output, steps=_TRAIN_STEPS, checkpoint_every=100, quiet=True)
@@ -581,7 +664,7 @@ def test_channel_lockstep() -> None:
         try:
             ch = FileChannel(channel_dir)
             ch.sync(timeout_s=3.0)
-            pkt = ch.act(button_mask(("right",)), repeat=2, timeout_s=3.0)
+            pkt = ch.act(StepCommand(mask=button_mask(("right",)), repeat=2), timeout_s=3.0)
             check("channel.lockstep", pkt.frame >= 0 and ch.seq >= 1)
         except TimeoutError as error:
             bad("channel.lockstep", str(error))
@@ -598,7 +681,7 @@ def test_file_channel_roundtrip() -> None:
         ch = FileChannel(channel_dir)
         _seq, pkt = ch.read(seq=1, timeout_s=1.0)
         check("channel.read_packet", pkt.x == _PACKET_FIXTURE_X)
-        sent = ch.send(button_mask(MOVEMENT_ACTIONS[2]), repeat=4)
+        sent = ch.send(StepCommand(mask=button_mask(MOVEMENT_ACTIONS[2]), repeat=4))
         text = (channel_dir / "noita_rl_act.txt").read_text(encoding="ascii").strip()
         mask = button_mask(MOVEMENT_ACTIONS[2])
         check("channel.act_file", text == f"{sent} {mask} -1 4 0 0 -1")
@@ -634,8 +717,8 @@ def main() -> int:
     test_flat_room_checks()
     test_course_env_loop()
     test_agents()
-    test_reinforce_update()
-    test_reinforce_batch()
+    test_ppo_update()
+    test_ppo_batch()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()

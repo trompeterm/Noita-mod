@@ -335,6 +335,21 @@ def packet_legend() -> dict[str, object]:
     }
 
 
+BODY_SIZE = 12
+STAIN_SIZE = 4
+MATERIAL_SIZE = MATERIAL_PATCH * MATERIAL_PATCH
+META_SIZE = 5
+IN_WORKSHOP_INDEX = BODY_SIZE + STAIN_SIZE + MATERIAL_SIZE
+DEPTH_INDEX = IN_WORKSHOP_INDEX + 1
+PREFIX_SIZE = IN_WORKSHOP_INDEX + META_SIZE + QUICK_SLOTS + WAND_SPELLS
+ENEMY_START = PREFIX_SIZE
+GOLD_START = ENEMY_START + 4 * ENEMY_SLOTS
+RAY_START = GOLD_START + 3 * GOLD_SLOTS
+LIQUID_START = RAY_START + RAYS
+RAY_MAT_START = LIQUID_START + RAYS
+SENSOR_VECTOR_SIZE = RAY_MAT_START + RAYS
+
+
 def sensor_vector(packet: AgentPacket) -> np.ndarray:
     scale = RAY_RANGE
     values = [
@@ -387,7 +402,3 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
     for _ in range(max(0, RAYS - len(packet.ray_materials))):
         values.append(0.0)
     return np.asarray(values, dtype=np.float32)
-
-
-_BASE_SENSOR = 12 + 4 + MATERIAL_PATCH * MATERIAL_PATCH + 5 + QUICK_SLOTS + WAND_SPELLS
-SENSOR_VECTOR_SIZE = _BASE_SENSOR + 4 * ENEMY_SLOTS + 3 * GOLD_SLOTS + 3 * RAYS

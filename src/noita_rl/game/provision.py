@@ -12,8 +12,6 @@ MOD_CONFIG = """<Mods>
 </Mods>
 """
 
-_MAX_SAVE_SLOT = 9
-
 CONFIG = """<Config
   application_pause_when_unfocused="0"
   audio_master_volume="0"
@@ -47,44 +45,39 @@ def room_blueprint(room: str) -> tuple[str, str]:
     raise ValueError(msg)
 
 
-def provision(  # noqa: PLR0913
+_WIDTH = 1280
+_HEIGHT = 720
+_FRAMERATE = 60
+_SLOT = 1
+
+
+def provision(
     userdata: Path,
     rooms: "Sequence[str]",
     *,
-    slot: int = 1,
     overlay: bool = False,
-    width: int = 1280,
-    height: int = 720,
     extra: dict[str, Value] | None = None,
-    game_dir: Path | None = None,
-    low_quality: bool = True,
-    internal_size: tuple[int, int] | None = None,
-    framerate: int = 60,
     sandbox: bool = True,
 ) -> None:
-    if not 1 <= slot <= _MAX_SAVE_SLOT:
-        msg = f"slot must be 1..{_MAX_SAVE_SLOT}"
-        raise ValueError(msg)
     save00, shared = Path(userdata) / "save00", Path(userdata) / "save_shared"
     save00.mkdir(parents=True, exist_ok=True)
     shared.mkdir(parents=True, exist_ok=True)
     (save00 / "mod_config.xml").write_text(MOD_CONFIG, encoding="utf-8")
     config = shared / "config.xml"
     if not config.exists():
-        hash_file = Path(game_dir or userdata) / "_version_hash.txt"
+        hash_file = Path(userdata) / "_version_hash.txt"
         version = hash_file.read_text(encoding="utf-8").strip() if hash_file.exists() else ""
-        iw, ih = internal_size or (width, height)
         config.write_text(
             CONFIG.format(
-                w=width,
-                h=height,
-                iw=iw,
-                ih=ih,
-                framerate=framerate,
+                w=_WIDTH,
+                h=_HEIGHT,
+                iw=_WIDTH,
+                ih=_HEIGHT,
+                framerate=_FRAMERATE,
                 sandbox=int(sandbox),
                 version=version,
-                low=int(low_quality),
-                particles=0 if low_quality else 1,
+                low=1,
+                particles=0,
             ),
             encoding="utf-8",
         )
@@ -92,15 +85,14 @@ def provision(  # noqa: PLR0913
         "noita_rl._version": 2.0,
         "noita_rl.mode": "agent",
         "noita_rl.world": "skills",
-        "noita_rl.mines_win_depth": 12.0,
-        "noita_rl.play_course": str(slot),
+        "noita_rl.play_course": str(_SLOT),
         "noita_rl.agent_overlay": overlay,
     }
     blueprints = [room_blueprint(room) for room in rooms]
     if not blueprints:
         msg = "A course needs at least one room"
         raise ValueError(msg)
-    settings[f"noita_rl.course_slot_{slot}"] = ",".join(name for name, _ in blueprints)
+    settings[f"noita_rl.course_slot_{_SLOT}"] = ",".join(name for name, _ in blueprints)
     settings.update({f"noita_rl.room_{name}": text for name, text in blueprints})
     settings.update(extra or {})
     write_mod_settings(save00 / "mod_settings.bin", settings)

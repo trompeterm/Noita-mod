@@ -1,27 +1,35 @@
+import json
 import os
 import time
-from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+import numpy as np
+
+from noita_rl.agents import agent_class, load_agent
+from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import resolve_checkpoint
 from noita_rl.cli.evaluate_cmd import run_config
-from noita_rl.cli.paths import RUNS_DIR, under_output
+from noita_rl.cli.paths import RunKind, new_run, under_output
 from noita_rl.combat import COMBAT_BUTTON_SWEEPS
 from noita_rl.env_params import HeadlessEnvParams
 from noita_rl.game import NoitaInstance, load_course
-from noita_rl.game.channel import FileChannel
-from noita_rl.game.dump import (
-    DumpResult,
-    dump_metrics,
-    record_rollout,
-    run_headless_dump,
-    write_dump,
-)
+from noita_rl.game.channel import RESTART, FileChannel
+from noita_rl.game.dump import DumpResult, dump_metrics, run_headless_dump, write_dump
 from noita_rl.game.fixture import self_check as packet_self_check
+from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.resolve import resolve_game_dir
+from noita_rl.game.session import open_headless
+from noita_rl.game.step import StepCommand
+from noita_rl.game.x11_video import X11Recorder
 from noita_rl.journal.logger import RunLogger
 from noita_rl.journal.tracking import import_run
 from noita_rl.spaces import PACKET_BYTES, SENSOR_VECTOR_SIZE, AgentPacket
+
+if TYPE_CHECKING:
+    import gymnasium as gym
+
+    from noita_rl.agents.base import Agent
 
 BUILTIN_DUMP_COURSES = ("flat", "lava", "water", "enemies")
 _STATUS_EVERY_S = 10.0
@@ -38,13 +46,13 @@ def _resolve_dump_game_dir(game_dir: str | None) -> str | None:
         return None
 
 
-def _dump_obs_run_dir(output: Path | None, out: Path | None) -> Path | None:
+def _dump_obs_run_dir(output: Path | None, out: Path | None, course: str) -> Path | None:
     if output is not None:
         run_dir = under_output(output)
         run_dir.mkdir(parents=True, exist_ok=True)
         return run_dir
     if out is None:
-        run_dir = RUNS_DIR / f"{datetime.now(UTC):%Y%m%d-%H%M%S}-dump-obs"
+        run_dir = new_run(RunKind.DUMP_OBS, course)
         run_dir.mkdir(parents=True, exist_ok=True)
         return run_dir
     return None
@@ -52,18 +60,17 @@ def _dump_obs_run_dir(output: Path | None, out: Path | None) -> Path | None:
 
 def _write_dump_logger(
     run_dir: Path,
-    *,
-    course: str,
-    room: int,
+    result: DumpResult,
     metrics: dict[str, float],
     status: str,
 ) -> None:
     logger = RunLogger(run_dir, quiet=True)
     logger.write_config(
         {
-            "kind": "dump-obs",
-            "course": course,
-            "room": room,
+            "kind": RunKind.DUMP_OBS,
+            "course": result.course,
+            "room": result.room,
+            "world": result.world,
             "spaces": {
                 "obs_dim": SENSOR_VECTOR_SIZE,
                 "action_n": len(COMBAT_BUTTON_SWEEPS),
@@ -109,6 +116,13 @@ def _print_dump_check_failures(result: DumpResult) -> None:
 
 
 def _finish_dump_obs(result: DumpResult, failed: int, json_path: Path) -> int:
+    if result.records:
+        packet = result.records[0].packet
+        print(
+            f"spawn x={packet.x:.1f} y={packet.y:.1f} depth={packet.depth} "
+            f"max_steps={packet.max_steps} reason={packet.reason.name.lower()}",
+            flush=True,
+        )
     if result.video_path is not None:
         print(f"Wrote video to {result.video_path.resolve()}", flush=True)
     if failed:
@@ -134,7 +148,7 @@ def _finish_dump_obs(result: DumpResult, failed: int, json_path: Path) -> int:
     return 0
 
 
-def dump_obs(  # noqa: PLR0913
+def dump_obs(
     *,
     self_check: bool = False,
     game_dir: str | None = None,
@@ -143,6 +157,7 @@ def dump_obs(  # noqa: PLR0913
     output: Path | None = None,
     course: str = "flat",
     room: int = 1,
+    world: str = "skills",
     probes: bool = False,
     video: bool = False,
     fast: bool = False,
@@ -163,14 +178,22 @@ def dump_obs(  # noqa: PLR0913
         print("dump-obs needs --workdir (or NOITA_WORKDIR)")
         return 1
 
-    run_dir = _dump_obs_run_dir(output, out)
-    json_path = (run_dir / "dump.json") if run_dir else (out or Path("output/dump-obs.json"))
+    run_dir = _dump_obs_run_dir(output, out, course)
+    if run_dir is not None:
+        json_path = run_dir / "dump.json"
+    elif out is not None:
+        json_path = under_output(out)
+        json_path.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        msg = "dump-obs needs --output or --out"
+        raise ValueError(msg)
     video_path = json_path.with_name("dump.mp4") if video else None
     result = run_headless_dump(
         Path(game),
         Path(work),
         course=course,
         room=room,
+        world=world,
         probes=probes,
         video=video_path,
         fast=fast,
@@ -180,7 +203,7 @@ def dump_obs(  # noqa: PLR0913
     write_dump(json_path, result)
     status = "FINISHED" if failed == 0 else "FAILED"
     if run_dir is not None:
-        _write_dump_logger(run_dir, course=course, room=room, metrics=metrics, status=status)
+        _write_dump_logger(run_dir, result, metrics, status)
     _print_dump_probes(result)
     _print_dump_check_failures(result)
     return _finish_dump_obs(result, failed, json_path)
@@ -194,12 +217,22 @@ def dump_obs_all(
     room: int = 1,
     fast: bool = False,
 ) -> int:
-    root = (
-        under_output(output)
-        if output is not None
-        else RUNS_DIR / f"{datetime.now(UTC):%Y%m%d-%H%M%S}-dump-all"
-    )
+    root = under_output(output) if output is not None else new_run(RunKind.DUMP_ALL)
     root.mkdir(parents=True, exist_ok=True)
+    config_path = root / "config.json"
+    if not config_path.is_file():
+        config_path.write_text(
+            json.dumps(
+                {
+                    "kind": RunKind.DUMP_ALL,
+                    "courses": list(BUILTIN_DUMP_COURSES),
+                    "room": room,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     status = 0
     for course in BUILTIN_DUMP_COURSES:
         print(f"\n=== dump-obs course={course} ===", flush=True)
@@ -232,8 +265,7 @@ def headless(
         game_dir,
         workdir,
         load_course(course),
-        overlay=True,
-        render_threads=render_threads,
+        HeadlessEnvParams(course=course, overlay=True, render_threads=render_threads),
     )
     instance.start()
     print(
@@ -246,9 +278,9 @@ def headless(
         print(describe_agent_packet(packet), flush=True)
         last = time.monotonic()
         while instance.running():
-            packet = channel.act(0, repeat=4)
+            packet = channel.act(StepCommand(repeat=4))
             if packet.terminal:
-                packet = channel.act(0, command=0)
+                packet = channel.act(StepCommand(repeat=1), RESTART)
             if time.monotonic() - last > _STATUS_EVERY_S:
                 print(describe_agent_packet(packet), flush=True)
                 last = time.monotonic()
@@ -279,7 +311,8 @@ def describe_agent_packet(packet: AgentPacket) -> str:
         f"return {packet.episode_return:+.3f}"
     )
     body = (
-        f"  pos {packet.x:.1f},{packet.y:.1f}  vel {packet.vx:.1f},{packet.vy:.1f}  "
+        f"  pos {packet.x:.1f},{packet.y:.1f}  depth {packet.depth}  "
+        f"vel {packet.vx:.1f},{packet.vy:.1f}  "
         f"{'ground' if packet.on_ground else 'air'}  hp {packet.hp:.2f}/{packet.max_hp:.2f}  "
         f"gold {packet.gold}  mana {packet.mana}/{packet.mana_max}"
     )
@@ -296,10 +329,12 @@ def _record_headless_params(
     checkpoint: Path | None,
     course: str | None,
     room: int | None,
+    world: str | None = None,
 ) -> HeadlessEnvParams:
     if checkpoint is None:
         return HeadlessEnvParams(
             course=course or "flat",
+            world=world or "skills",
             room=1 if room is None else room,
             action_repeat=4,
         )
@@ -314,23 +349,65 @@ def _record_headless_params(
         params.course = course
     if room is not None:
         params.room = room
+    if world is not None:
+        params.world = world
     return params
 
 
-def _record_video_path(
-    checkpoint: Path | None,
-    course: str,
-    room: int,
-    seed: int,
-) -> Path:
+def _record_policy(env: "gym.Env", checkpoint: Path | None, agent: str, seed: int) -> "Agent":
+    obs_space = env.observation_space
+    act_space = env.action_space
     if checkpoint is not None:
-        resolved = resolve_checkpoint(checkpoint)
-        run_name = resolved.parent.name if resolved.name == "latest" else resolved.name
-        return under_output(f"videos/{run_name}_{course}_r{room}_s{seed}.mp4")
-    return under_output(f"catalog/videos/{course}_s{seed}.mp4")
+        return load_agent(checkpoint, obs_space, act_space)
+    if agent == "random":
+        return RandomAgent(obs_space, act_space, seed=seed)
+    return agent_class(agent)(obs_space, act_space, {}, seed)
 
 
-def record(  # noqa: PLR0913
+def _write_rollout(
+    env: "gym.Env",
+    policy: "Agent",
+    *,
+    out: Path,
+    steps: int,
+    seed: int,
+    video: Path | None,
+) -> None:
+    recorder: X11Recorder | None = None
+    rows: list[dict[str, object]] = []
+    try:
+        obs, _info = env.reset(seed=seed)
+        if video is not None:
+            game_obj = env.unwrapped.game
+            if not isinstance(game_obj, HeadlessGame):
+                msg = "video recording needs a headless Noita instance"
+                raise TypeError(msg)
+            display, width, height = game_obj.capture
+            recorder = X11Recorder(display, width, height, video)
+            recorder.start()
+        for _ in range(steps):
+            action = policy.act(obs, explore=True)
+            next_obs, reward, term, trunc, _info = env.step(action)
+            act_row = action.tolist() if isinstance(action, np.ndarray) else int(action)
+            rows.append(
+                {
+                    "obs": obs.tolist(),
+                    "action": act_row,
+                    "reward": float(reward),
+                    "done": bool(term or trunc),
+                }
+            )
+            obs = next_obs
+            if term or trunc:
+                obs, _info = env.reset()
+        out.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+    finally:
+        if recorder is not None:
+            recorder.stop()
+        env.close()
+
+
+def record(
     checkpoint: Path | None = None,
     *,
     game_dir: str | None = None,
@@ -340,7 +417,9 @@ def record(  # noqa: PLR0913
     steps: int = 64,
     seed: int = 0,
     agent: str = "random",
+    world: str | None = None,
     video: bool = False,
+    output: Path | None = None,
 ) -> int:
     if checkpoint is not None and agent != "random":
         print("record with --checkpoint ignores --agent", flush=True)
@@ -354,23 +433,39 @@ def record(  # noqa: PLR0913
         print("record needs --workdir (or NOITA_WORKDIR)")
         return 1
     try:
-        params = _record_headless_params(checkpoint, course, room)
+        params = _record_headless_params(checkpoint, course, room, world)
     except (FileNotFoundError, TypeError, ValueError) as error:
         print(error)
         return 1
+    if video:
+        params.overlay = True
     course_name = params.course if isinstance(params.course, str) else "skills"
-    rollout = Path(work) / "rollout.jsonl"
-    video_path = _record_video_path(checkpoint, course_name, params.room, seed) if video else None
-    record_rollout(
-        game,
-        Path(work),
-        params=params,
-        steps=steps,
-        seed=seed,
-        agent_name=agent,
-        checkpoint=checkpoint,
-        video=video_path,
+    run_dir = under_output(output) if output is not None else new_run(RunKind.RECORD, course_name)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    rollout = run_dir / "rollout.jsonl"
+    video_path = (run_dir / "record.mp4") if video else None
+    env = open_headless(game, Path(work), params)
+    policy = _record_policy(env, checkpoint, agent, seed)
+    (run_dir / "config.json").write_text(
+        json.dumps(
+            {
+                "kind": RunKind.RECORD,
+                "agent": policy.name,
+                "course": course_name,
+                "room": params.room,
+                "world": params.world,
+                "seed": seed,
+                "steps": steps,
+                "checkpoint": str(checkpoint) if checkpoint else None,
+                "headless": params.to_dict(),
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
     )
+    _write_rollout(env, policy, out=rollout, steps=steps, seed=seed, video=video_path)
+    print(f"Run directory: {run_dir.resolve()}", flush=True)
     print(f"Wrote rollout to {rollout}")
     if video_path is not None:
         print(f"Wrote video to {video_path.resolve()}")

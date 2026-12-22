@@ -1,78 +1,77 @@
-# Curriculum, checkpoints, evaluation
+# Curriculum, starts, evaluation
 
-Permadeath plus a small room set produces two failure modes: the policy overfits `flat`/`step`, and it never practices the late state of a hard room because it dies in the first second. Checkpoints and variety are the fix. Metrics that reward “left the room quickly” are how you fool yourself.
+Sutton: exploring starts (ch. 5.3) and the on-policy state distribution (ch. 9) determine what GPI sees. A policy that is optimal on a small set of start states need not be optimal on the test distribution.
 
-## What we already do
+**Here.** Default train `world = mines`. Skills caves are dump/verify probes. `episodes.csv` logs `reason`, `return`, `length`. Inverse-visit / frontier sampling and failure snapshots exist on the skills course path. Mines live reset starts a new process (fresh biome, forest spawn). Mines `won` is The Work (`ending_game_completed` / `$biome_boss_victoryroom`). Holy mountain is a biome on the path (`biome_id`), not a terminal.
 
-Default train is `course = skills`: inverse-visit / frontier caves, compose, ~50% failure snapshots when a death snap exists. Timeouts are truncated. `episodes.csv` logs `reason`, `return`, `length`, `skill`. Dump names `flat`/`lava`/`water`/`enemies` are probes, not the train pool. Editor play-test is a human demonstrator, not wired into training.
+## Level-pool size and overfitting
 
-## Scale room variety
+### CoinRun / Procgen
 
-**[Stack More Levels](https://arxiv.org/abs/2611.16175)**
+Source: Cobbe, Klimov, Hesse, Kim, Schulman 2019, [arXiv:1812.02341](https://arxiv.org/abs/1812.02341); Cobbe et al. 2020, [arXiv:1912.01588](https://arxiv.org/abs/1912.01588).
 
-**What works.** Model-free PPO on Super Mario does not reliably win *unseen* levels until the training pool of distinct PCG levels is large (they take N up to 50k). Agents that look strong on a handful of levels are overfit. Playstyle shaping and human-likeness fine-tune come *after* competence on the pool.
+**Is.** Train on \(N\) procedural levels, test on held-out levels. Agents overfit small \(N\). Closing the generalization gap took up to ~10,000 levels on Procgen. A fixed sequence of levels (ALE-like: always start at level 1, advance on success) produced competence on the first few and almost nothing on random test sequences. Past a threshold, *training* performance rose with \(N\) (implicit curriculum + generalization inside the train set). Extra entropy or env stochasticity helped generalization more than dropout/weight decay in the 2019 paper.
 
-**Why we care.** Two rooms is a debug curriculum, not a result (same rule as one seed). Add rooms that change the *skill* (gap, lava, turret, gold pocket), not copies of `flat` with a different name. Inverse-visit sampling over the course beats always starting at room 1 once the course is long.
+**Works when.** The claim is about unseen *instances* of the same game, not about a new mechanic. Sticky actions in ALE (Machado 2018) only superficially address “near-identical states.”
 
-**Take.** Training-pool size as a first-class axis; held-out rooms for `evaluate`.
+### Stack More Levels
 
-**Leave.** DRAIL / human-likeness until a named “play like a human” experiment.
+Source: [Stack More Levels](https://arxiv.org/abs/2611.16175) (2026).
 
-## Checkpoint restarts and anti-speed-dive
+**Is.** Model-free PPO on Super Mario does not reliably win *unseen* levels until the PCG training pool is large (they take \(N\) up to 50k). Agents strong on a handful of levels are overfit. Playstyle / human-likeness fine-tune comes after competence on the pool.
 
-**[NetHack+](https://arxiv.org/abs/2612.06161)**
+**Works when.** Same as Procgen: variety of geometry is the axis. Two named rooms is not that axis.
 
-**What works.** NetHack infrastructure was the bottleneck: no cheap save/restore, so no checkpointed search. With restore, an orchestrator that resumes from saved states beats *k* independent lives at the same budget. The usual score (`BAL_max`) can be gamed by descending the dungeon without gaining experience. **`BAL_min`** takes the *worse* of depth-progress and experience-progress, which matches how winning humans actually move and stops speed-dives.
+**Sutton.** The on-policy distribution \(\mu(s)\) in the PG theorem is the occupancy under train starts. Evaluate on a different occupancy and \(J\) is a different number.
 
-**Why we care.** Two separate takes.
+## Start-state distribution
 
-- **Restarts.** We can snapshot a Noita attempt only if we dump enough to rebuild it: room blueprint, loadout, entity hp/positions, material grid. Full engine save is nicer but not required for “restart this fight.” Do not wait for a general NetHack-style orchestrator.
-- **Metric.** `left_room` with high speed is not success. `length` going down while `reason=left_room` or `timeout` dominates is a speed-dive. Report success rate *and* a min of (objective progress, survival/competence), not return alone. `episodes.csv` already has `reason`, `return`, `length`.
+### Exploring starts / failure restarts
 
-**Take.** Restore-from-attempt; score with a min-progress rule, not max of cheap proxies.
+Source: Sutton 5.3; [Zero-Search RL for STS2](https://arxiv.org/abs/2611.12088); [AlphaDefect](https://arxiv.org/abs/2611.31076) (~50% combat restarts); [CoGrow](https://arxiv.org/abs/2612.18192) (2026).
 
-**Leave.** LLM harnesses, fog-of-war ablations, BALROG leaderboard.
+**Is.** Tabular MC control assumes every \((s,a)\) can be a start. Deep analogue: reset into visited failure states, bottleneck stages, or mid-run combat, allocated where complete runs die. Zero-Search: allocating restarts in proportion to where runs are lost beat uniform allocation. CoGrow: grow controller from bottleneck entry states found from execution failures; a skill list that does not match what the controller can do stalls. AlphaDefect: large fraction of combat practice from saved mid-run states.
 
-## Per-skill entry states
+**Works when.** Permadeath / long episodes starve the learner of late states. Needs a restore (snapshot of state, or enough to rebuild: layout, hp, entities). Capping reuse of one snapshot is a generalization control (same as small \(N\)). On-policy: the restored state is a new start; the *actions* after it are still from current \(\pi\).
 
-**[CoGrow](https://arxiv.org/abs/2612.18192)**
+**Sutton.** Changing the start distribution changes \(\mu(s)\) and therefore which \(J\) you maximize. That can be intended (practice the hard stage) or a silent shift (only start in one lucky fight).
 
-**What works.** A high-level skill list that does not match what the controller can actually do stalls. CoGrow grows both: it finds bottleneck stages from execution failures, trains the controller from those entry states, and only then rewrites the skill split. Minecraft / Craftax / RoboCasa gains come from practicing the *hard stage*, not from a prettier planner.
+### Checkpoint search vs independent lives
 
-**Why we care.** Objectives (`reach_goal`, `kill_all`, `collect_gold`, `survive`) are already coarse skills. A buffer of start states per objective — “mid-air over the gap”, “one slime left, low hp” — is the thing to sample when that objective’s success rate flattens. Do not add a language planner to invent skills. Do not change reward weights as a fake curriculum (that was the Windows-tree `STAGE` mistake).
+Source: [NetHack+](https://arxiv.org/abs/2612.06161) (2026).
 
-**Take.** Per-objective / per-room entry-state buffers filled from real failures.
+**Is.** Cheap save/restore was the infrastructure bottleneck. With restore, an orchestrator that resumes from saved states beats \(k\) independent lives at the same budget. Score `BAL_max` was gamed by descending without XP; `BAL_min` takes the worse of depth-progress and experience-progress.
 
-**Leave.** LLM skill harnesses, co-evolving code agents.
+**Works when.** You can dump enough to rebuild. The metric fact is independent: max of cheap proxies is gameable.
 
-## Failure-driven restarts
+## Demonstrators
 
-**[Zero-Search RL for STS2](https://arxiv.org/abs/2611.12088)** · **[AlphaDefect](https://arxiv.org/abs/2611.31076)** (50% combat restarts)
+Source: [Apprentice](https://arxiv.org/abs/2611.37849) (2026).
 
-**What works.** In permadeath, late bosses are where runs die and where the learner almost never acts. Restarting training episodes from *visited failure states*, allocated in proportion to where complete runs are lost, beats uniform restart allocation (Zero-Search). AlphaDefect independently uses a large fraction of combat practice from saved mid-run states rather than always from the start. Neither paper needs test-time search for the gain.
+**Is.** Programmatic experts that read internal state at *train* time: (1) offline demonstrations, (2) step-level judges on the learner’s rollouts. Action-focused imitation then on-policy updates with expert step rewards. Expert gone at play time.
 
-**Why we care.** `died` on a hard room starves the policy of the last second of the fight. Mix ~half of resets from the live start and ~half from a failure snapshot (same room, last dying packet’s entities/hp if we can restore them; otherwise last *near-death* checkpoint). Cap how often a single snapshot is reused so the policy cannot memorize one lucky slime placement. Log `attempt` and `reason` so the mix is visible.
+**Works when.** Internal state is available (packet, editor model). Human traces are expensive. Imitation is off-policy w.r.t. the expert; the on-policy phase is GPI on the true \(R\) or on a mix. Mixing expert step-reward into \(R\) is shaping ([reward.md](reward.md)).
 
-**Take.** ~50% failure-state starts, allocated by where `episodes.csv` shows losses.
+**Here.** Editor play-test is a human path, not wired into `PpoAgent`. No scripted expert in the train loop.
 
-**Leave.** .NET host, 6.6M entity transformers, A10 win-rate tables.
+## Evaluation protocol
 
-## Programmatic demonstrators
+| Practice | Source | What it measures |
+| --- | --- | --- |
+| Held-out levels / seeds | Cobbe 2019/2020 | generalization of \(\pi\) |
+| Full distribution train+test | Cobbe “sample efficiency” mode | in-distribution learning |
+| Multiple seeds | Henderson et al. 2018 Deep RL that Matters; experiment skill | variance of the *algorithm*, not one run |
+| Success rate + min-progress | NetHack+ `BAL_min` | not speed-dive / proxy farming |
+| `reason` histogram | this tree | which terminal of the MDP fired |
 
-**[Apprentice](https://arxiv.org/abs/2611.37849)**
+Gymnasium `evaluate` without training is a frozen-\(\pi\) measurement. One seed is a debug run (Henderson; this repo’s experiment skill).
 
-**What works.** For visual agents, human traces are expensive and sparse-reward RL is hopeless. Lightweight *programmatic* experts that read internal state during *training* act as (1) offline demonstrators and (2) step-level judges on the learner’s own rollouts. Action-focused imitation, then on-policy updates with expert step rewards, beats bigger VLMs. At play time the expert is gone.
+## Situation table
 
-**Why we care.** We have internal state (`AgentPacket`, editor model). A scripted expert for `flat` (walk right, fire if slime in ray) is legal training supervision and a `dump-obs` oracle. Use it to label actions and to score steps, not as the deployed agent. The editor play-test path is the place to attach this, not a new harness.
-
-**Take.** Lua/Python expert that reads the packet; step-level agreement as a metric; optional imitation cold-start.
-
-**Leave.** VLM SFT, nine-game browser suites, ERPO as a default trainer.
-
-## Order of adoption
-
-1. More distinct rooms; held-out evaluate. Read `reason` / `return` / `length` per room.
-2. Stop treating `left_room` speed as progress.
-3. Failure-state resets once we can restore a room mid-attempt (loadout + spawned list + tiles).
-4. Per-objective entry buffers once more than one objective is in the course.
-5. Programmatic expert on `flat`/`step` as a judge before using it as imitation data.
+| Problem | Techniques shown on it |
+| --- | --- |
+| Overfit named rooms | larger PCG pool; held-out evaluate |
+| Never sees late combat | failure-state / bottleneck starts; ~50% mix in STS2 |
+| Metric is farmable | report min of orthogonal progresses; read `reason` |
+| Sparse + internal state | programmatic expert as judge / optional imitation cold-start |
+| Train starts ≠ test starts | exploring-starts theory; measure both occupancies |

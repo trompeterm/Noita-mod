@@ -12,13 +12,13 @@ Ruff: 100 cols; `uv run ruff check src && uv run ruff format src`.
 
 ## Types
 
-Pydantic and dataclasses for real shapes. Not `dict[str, Any]` for settings, agent params, packets, or episode info. `StrEnum` / registry names, not `if agent == "reinforce"`. Typed returns, not tuples of unnamed fields. Equality on the model.
+Pydantic and dataclasses for real shapes. Not `dict[str, Any]` for settings, agent params, packets, or episode info. `StrEnum` / registry names, not stringly agent modes. Typed returns, not tuples of unnamed fields. Equality on the model.
 
 `ReinforceParams` and `HeadlessEnvParams` reject unknown keys the way `Agent.resolve_config` already does. Do not `.to_dict()` a params object so a caller can pack it loosely again — pass the params type.
 
 ## Settings
 
-`noita_rl.settings.Settings`, prefix `NOITA_RL_`. Nested `headless` and `reinforce` groups. No `os.getenv` at call sites.
+`noita_rl.settings.Settings`, prefix `NOITA_RL_`. Nested `headless` and `ppo` groups. No `os.getenv` at call sites.
 
 ## Errors
 
