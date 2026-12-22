@@ -1,6 +1,6 @@
 # Docs
 
-Train a shared policy on many Noita rooms. The game waits for every action. Rewards and episode laws stay in the Lua [agents.md](../agents.md) names. Techniques (what exists, where shown, Sutton) live in [index/](index/README.md). CLI flags are `noita-rl --help`.
+Train a shared policy on many Noita rooms. The game waits for every action. Rewards and episode laws stay in the Lua [agents.md](../agents.md) names. Vanilla campaign (biomes, mountains, Kolmi, The Work) is [noita/](noita/README.md). Techniques (what exists, where shown, Sutton) live in [index/](index/README.md). CLI flags are `noita-rl --help`.
 
 ## Diátaxis
 
@@ -8,7 +8,7 @@ Train a shared policy on many Noita rooms. The game waits for every action. Rewa
 | --- | --- |
 | Tutorial | [rosie.md](rosie.md) Setup (first job on the cluster) |
 | How-to | [rosie.md](rosie.md) Run, [rooms.md](rooms.md), [editor.md](editor.md) |
-| Explanation | [index/](index/README.md) (Sutton + methods + reward + …), [agents.md](../agents.md) |
+| Explanation | [noita/](noita/README.md) (vanilla path), [index/](index/README.md) (Sutton + methods + reward + …), [agents.md](../agents.md) |
 | Runs | [experiments.md](experiments.md) (hypothesis, one variable, `episodes.csv` claim) |
 | Reference | the code |
 

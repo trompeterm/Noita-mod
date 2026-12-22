@@ -1,6 +1,6 @@
 # Agent instructions
 
-Game events and entities: [agents.md](agents.md). Read it before changing rooms, scoring, spawns, or the agent packet. Reward amounts stay in the Lua files named there.
+Game events and entities: [agents.md](agents.md). Read it before changing rooms, scoring, spawns, or the agent packet. Reward amounts stay in the Lua files named there. Vanilla campaign (biomes, holy mountains, Kolmisilmä, The Work): [docs/noita/](docs/noita/README.md).
 
 Skills: [experiment](.claude/skills/experiment/SKILL.md), [rl-index](.claude/skills/rl-index/SKILL.md), [debug-run](.claude/skills/debug-run/SKILL.md), [no-comments](.claude/skills/no-comments/SKILL.md), [no-slop](.claude/skills/no-slop/SKILL.md). Prefer small, complete diffs. Code should read like the domain, stay in thin layers, shrink rather than wrap, and use types instead of dicts and string modes.
 

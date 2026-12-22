@@ -1,6 +1,6 @@
 agent = "ppo"
 num_envs = 8
-steps = 80000
+steps = 1000000
 seed = 0
 checkpoint_every = 10000
 name = "mines-ppo-gamma"
