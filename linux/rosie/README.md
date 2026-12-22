@@ -202,6 +202,10 @@ Steps/s on the movement course (Dec 2026, about 3,600 steps per update):
 The games stand still during an update (0.3 s), which is a quarter of the time on one node and
 almost half on 4 nodes, so more nodes help less and less.
 
+A run of 6 million steps on one node took about 35 minutes, without a crash. Now and then a game
+does crash, mostly in its first seconds: it restarts by itself after 10 s and the other games play on.
+The 4-node speed was measured before the last crash fix, which costs 2-4%.
+
 ### Rendering on GPUs (the normal game)
 
 Every `batch` node has 4 Tesla T4s. With `GPU=1` the games render on them instead of the
