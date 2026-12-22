@@ -65,6 +65,8 @@ GPU=0 NUM_ENVS=35 EXTRA='--fast' sbatch --gres=none --cpus-per-task=72 --mem=120
 
 It patches each game's private copy of `noita.exe` (`src/noita_rl/game/exe_patch.py`); the install is never written, and another version of Noita is refused. A game that stops answering is restarted after 10 s instead of 60. Video turns fast mode off.
 
+Measured with REINFORCE on `flat` on one node: 340 steps/s with 35 fast games, 245 steps/s with 30 games on four T4 GPUs. The games are no longer the limit: with fast mode, about half the time goes to choosing actions one game at a time, and every reset (0.65 s) holds up all the games.
+
 | Patch | Address | What changes |
 | --- | --- | --- |
 | `nowait` | `0xddb9cd` | No wait for the rest of 1/60 s. The physics step stays 1/60 s |
