@@ -2,6 +2,11 @@ NoitaRun = {}
 
 local ROOM_FILE = "noita_rl_room.txt"
 local SNAP_FILE = "noita_rl_snap.txt"
+local STARTING_ITEMS = {
+    {entity = "data/entities/items/starting_wand.xml"},
+    {entity = "data/entities/items/starting_bomb_wand.xml"},
+    {entity = "data/entities/items/pickup/potion_water.xml"},
+}
 
 local function run_origin(run)
     local E = NoitaRl.E
@@ -47,11 +52,7 @@ local function apply_loadout(room)
     local gold = room and room_is_workshop(room) and 320 or 0
     noita_rl_apply_loadout(E.player, {player = {
         hp = 4, gold = gold,
-        inventory = {
-            {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
-            {entity = "data/entities/items/wand_level_01.xml", spells = {"BOMB"}},
-            {entity = "data/entities/items/pickup/potion_water.xml", spells = {}},
-        },
+        inventory = STARTING_ITEMS,
     }})
     local wallet = NoitaRl.component("WalletComponent")
     if wallet then ComponentSetValue2(wallet, "money", gold) end
@@ -172,15 +173,12 @@ function NoitaRun.start_room(from_snapshot)
         noita_rl_apply_loadout(E.player, {player = {
             hp = hp and tonumber(hp) or 4,
             gold = gold and tonumber(gold) or 0,
-            inventory = {
-                {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
-                {entity = "data/entities/items/wand_level_01.xml", spells = {"BOMB"}},
-                {entity = "data/entities/items/pickup/potion_water.xml", spells = {}},
-            },
+            inventory = STARTING_ITEMS,
         }})
     else
         apply_loadout(room)
     end
+    NoitaAgent.select_slot(E.player, 1)
     enter_workshop(room)
     if mines then
         local x, y = EntityGetTransform(E.player)

@@ -178,12 +178,22 @@ local function item_kind(entity)
     return 3
 end
 
+local function quick_items(quick)
+    local items = EntityGetAllChildren(quick) or {}
+    table.sort(items, function(a, b)
+        local ka, kb = item_kind(a), item_kind(b)
+        if ka == kb then return a < b end
+        return ka < kb
+    end)
+    return items
+end
+
 function A.held_state(player)
     local inventory = first(player, "Inventory2Component")
     local quick = quick_inventory(player)
     if not inventory or not quick then return 0, 0 end
     local active = ComponentGetValue2(inventory, "mActiveItem") or 0
-    local items = EntityGetAllChildren(quick) or {}
+    local items = quick_items(quick)
     local slot = 0
     for i, ent in ipairs(items) do
         if ent == active then slot = i; break end
@@ -195,7 +205,7 @@ function A.select_slot(player, slot)
     local inventory = first(player, "Inventory2Component")
     local quick = quick_inventory(player)
     if not inventory or not quick or not slot then return end
-    local items = EntityGetAllChildren(quick) or {}
+    local items = quick_items(quick)
     local ent = items[slot]
     if ent and ent ~= 0 then
         ComponentSetValue2(inventory, "mActiveItem", ent)
@@ -265,7 +275,7 @@ function A.quick_kinds(player)
     local quick = quick_inventory(player)
     local out = {}
     if not quick then return out end
-    local items = EntityGetAllChildren(quick) or {}
+    local items = quick_items(quick)
     for i = 1, A.QUICK_SLOTS do
         out[i] = item_kind(items[i])
     end
