@@ -21,9 +21,9 @@ ModSettingSet("noita_rl.debug_trace", "init")
 dofile_once("mods/noita_rl/files/editor/editor.lua")
 
 function OnMagicNumbersAndWorldSeedInitialized()
-	if (ModSettingGet("noita_rl.world") or "skills") == "skills" then
-		SetWorldSeed(1337)
-	end
+	local skills = (ModSettingGet("noita_rl.world") or "skills") == "skills"
+	local seed = skills and 1337 or ModSettingGet("noita_rl.world_seed")
+	if seed then SetWorldSeed(seed) end
 	AutosaveDisable()
 end
 

@@ -56,6 +56,7 @@ def open_headless(
         room=params.room,
         action_repeat=params.action_repeat,
         rng_seed=index,
+        random_world=params.world == "mines",
     )
 
 

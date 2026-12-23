@@ -441,6 +441,15 @@ def test_gym_space_contains() -> None:
         env.close()
 
 
+def test_world_seed() -> None:
+    env = CourseEnv(SimGame(_scratch / "world"), random_world=True)
+    _obs, first = env.reset()
+    check("gym.world_seed_sent", env.game.world_seed == first["seed"])
+    *_, info = env.step(env.action_space.sample())
+    check("gym.world_seed_kept", info["seed"] == first["seed"])
+    check("gym.world_seed_new", env.reset()[1]["seed"] != first["seed"])
+
+
 def test_workshop_step() -> None:
     env = CourseEnv(SimGame(_scratch / "workshop"), action_repeat=4)
     env.reset(seed=0)
@@ -769,6 +778,7 @@ def main() -> int:
     test_game_pool()
     test_trainer()
     test_gym_space_contains()
+    test_world_seed()
     test_workshop_step()
     test_channel_lockstep()
     test_file_channel_roundtrip()
