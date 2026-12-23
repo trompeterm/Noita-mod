@@ -40,6 +40,8 @@ _OBS_CLIP = 10.0
 _AIM_BIN_INDEX = 2
 _AIM_RADIUS_INDEX = 3
 _FIRE_INDEX = 4
+_RARE_HEADS = (5, 6)
+_KEEP_BIAS = 4.0
 _SKILL_INDEX = {skill.value: index for index, skill in enumerate(SKILLS)}
 _MAX_DIFFICULTY = 3.0
 _TARGET_KL_MULT = 1.5
@@ -156,6 +158,8 @@ class PpoAgent(Agent):
         hidden = self.config["hidden"]
         self.encoder = CombatEncoder(hidden)
         self.heads = nn.ModuleList([nn.Linear(hidden, size) for size in ACTION_HEAD_SIZES])
+        for index in _RARE_HEADS:
+            nn.init.constant_(self.heads[index].bias[0], _KEEP_BIAS)
         self.skill_critic = bool(self.config["skill_critic"])
         if self.skill_critic:
             self.value_combat = mlp([n_obs + 2, hidden, hidden])

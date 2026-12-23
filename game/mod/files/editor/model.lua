@@ -207,10 +207,15 @@ M.mines_rewards = {
 }
 
 M.mines_door = {885, -25}
-M.room_door = {885, 96}
+M.room_door = {628, 96}
 
 function M.is_mine_room(room)
     return string.sub(room.name, 1, 4) == "mine"
+end
+
+function M.reported_position(room, x, y)
+    if NoitaRl.world_mines() or not M.is_mine_room(room) then return x, y end
+    return x - M.room_door[1] + M.mines_door[1], y - M.room_door[2] + M.mines_door[2]
 end
 
 function M.depth_phi(room, x, y)

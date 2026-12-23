@@ -28,8 +28,8 @@ _ZOMBIE_CHANCE = 0.7
 _AREA_CELLS_SMALL = 640
 _AREA_CELLS_MED = 2560
 _AREA_CELLS_LARGE = 4608
-MINE_WIDTH = 128
-MINE_DOOR = 110
+MINE_WIDTH = 88
+MINE_DOOR = 78
 MINE_TOP = 12
 MINE_LEVEL = 10
 MINE_GOAL = 4
@@ -403,7 +403,7 @@ def build_mine(*, difficulty: int, seed: int, name: str | None = None) -> Room:
     spawn = (x, MINE_TOP + MINE_LEVEL - 2)
     if surface:
         ground = MINE_TOP
-        start = MINE_DOOR - rng.randint(8, 16 + 22 * difficulty)
+        start = MINE_DOOR - rng.randint(8, 16 + 19 * difficulty)
         for column in range(1, MINE_DOOR + 4):
             if rng.random() < _SURFACE_ROUGH:
                 ground = max(MINE_TOP - 3, min(MINE_TOP, ground + rng.choice((-1, 1))))

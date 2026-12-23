@@ -331,7 +331,8 @@ function A.sense(ctx)
     local wx, wy = EntityGetTransform(player)
 
     local cx, cy = wx, wy - 4
-    local s = {x = wx - ctx.ox, y = wy - ctx.oy, vx = 0, vy = 0, on_ground = false, flight = 0}
+    local rx, ry = M.reported_position(room, wx - ctx.ox, wy - ctx.oy)
+    local s = {x = rx, y = ry, vx = 0, vy = 0, on_ground = false, flight = 0}
     local character = first(player, "CharacterDataComponent")
     if character then
         s.vx, s.vy = ComponentGetValue2(character, "mVelocity")
