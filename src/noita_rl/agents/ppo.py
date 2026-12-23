@@ -38,6 +38,7 @@ _RMS_EPS = 1e-8
 _OBS_CLIP = 10.0
 _AIM_BIN_INDEX = 2
 _AIM_RADIUS_INDEX = 3
+_FIRE_INDEX = 4
 _SKILL_INDEX = {skill.value: index for index, skill in enumerate(SKILLS)}
 _MAX_DIFFICULTY = 3.0
 _TARGET_KL_MULT = 1.5
@@ -94,6 +95,14 @@ def mlp(sizes: list[int]) -> nn.Sequential:
     return nn.Sequential(*layers)
 
 
+def _mean_present(encoder: nn.Sequential, slots: torch.Tensor) -> torch.Tensor:
+    present = slots[:, :, 2] > 0
+    rows = present.nonzero()[:, 0]
+    encoded = encoder(slots[present])
+    total = encoded.new_zeros(len(slots), encoded.shape[1]).index_add(0, rows, encoded)
+    return total / present.sum(dim=1, keepdim=True).clamp(min=1)
+
+
 class CombatEncoder(nn.Module):
     def __init__(self, hidden: int) -> None:
         super().__init__()
@@ -111,14 +120,8 @@ class CombatEncoder(nn.Module):
         enemies = obs[:, ENEMY_START:GOLD_START].reshape(obs.shape[0], ENEMY_SLOTS, 4)
         golds = obs[:, GOLD_START:RAY_START].reshape(obs.shape[0], GOLD_SLOTS, 3)
         rays = obs[:, RAY_START:]
-        present_e = enemies[:, :, 2] > 0
-        encoded_e = self.enemy(enemies) * present_e.unsqueeze(-1).to(enemies.dtype)
-        denom_e = present_e.sum(dim=1, keepdim=True).clamp(min=1).to(encoded_e.dtype)
-        encoded_e = encoded_e.sum(dim=1) / denom_e
-        present_g = golds[:, :, 2] > 0
-        encoded_g = self.gold(golds) * present_g.unsqueeze(-1).to(golds.dtype)
-        denom_g = present_g.sum(dim=1, keepdim=True).clamp(min=1).to(encoded_g.dtype)
-        encoded_g = encoded_g.sum(dim=1) / denom_g
+        encoded_e = _mean_present(self.enemy, enemies)
+        encoded_g = _mean_present(self.gold, golds)
         fused = self.fuse(torch.cat([body, encoded_e, encoded_g, self.terrain(rays)], dim=-1))
         return fused[0] if squeezed else fused
 
@@ -186,45 +189,34 @@ class PpoAgent(Agent):
     def _sample_heads(
         self,
         logits: list[torch.Tensor],
-        workshop: torch.Tensor,
+        workshop: np.ndarray,
         *,
         explore: bool,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    ) -> np.ndarray:
         torch = self.torch
-        batch = logits[0].shape[0]
-        actions = torch.zeros(batch, len(ACTION_HEAD_SIZES), dtype=torch.int64)
-        log_prob = torch.zeros(batch)
-        combat = torch.logical_not(workshop)
-        for index, logit in enumerate(logits):
-            dist = torch.distributions.Categorical(logits=logit)
-            if explore:
-                probs = torch.softmax(logit, dim=-1)
-                choice = torch.multinomial(probs, 1, generator=self.generator).squeeze(-1)
-            else:
-                choice = torch.argmax(logit, dim=-1)
-            active = combat if index < SHOP_HEAD_INDEX else workshop
-            actions[:, index] = torch.where(active, choice, torch.zeros_like(choice))
-            lp = dist.log_prob(choice)
-            log_prob = log_prob + torch.where(active, lp, torch.zeros_like(lp))
-        fire_on = torch.logical_and(combat, actions[:, 4] == FIRE_ON)
-        actions[:, _AIM_BIN_INDEX] = torch.where(
-            fire_on, actions[:, _AIM_BIN_INDEX], torch.zeros_like(actions[:, _AIM_BIN_INDEX])
-        )
-        actions[:, _AIM_RADIUS_INDEX] = torch.where(
-            fire_on, actions[:, _AIM_RADIUS_INDEX], torch.zeros_like(actions[:, _AIM_RADIUS_INDEX])
-        )
-        return actions, log_prob
+        if explore:
+            choices = [
+                torch.multinomial(torch.softmax(logit, dim=-1), 1, generator=self.generator)
+                for logit in logits
+            ]
+        else:
+            choices = [torch.argmax(logit, dim=-1, keepdim=True) for logit in logits]
+        actions = torch.cat(choices, dim=1).numpy()
+        actions[workshop, :SHOP_HEAD_INDEX] = 0
+        actions[~workshop, SHOP_HEAD_INDEX] = 0
+        no_aim = actions[:, _FIRE_INDEX] != FIRE_ON
+        actions[no_aim, _AIM_BIN_INDEX] = 0
+        actions[no_aim, _AIM_RADIUS_INDEX] = 0
+        return actions
 
     def act(self, obs: np.ndarray, *, explore: bool = True) -> np.ndarray:
         squeezed = obs.ndim == 1
         batch = obs[None, :] if squeezed else obs
-        workshop = torch.as_tensor([in_workshop_obs(row) for row in batch])
         with self.torch.no_grad():
             hidden = self.encoder(self._normalize(batch, update=explore))
             logits = self._head_logits(hidden)
-            actions, _ = self._sample_heads(logits, workshop, explore=explore)
-        out = actions.numpy()
-        return out[0] if squeezed else out
+            actions = self._sample_heads(logits, in_workshop_obs(batch), explore=explore)
+        return actions[0] if squeezed else actions
 
     def act_batch(self, observations: np.ndarray) -> np.ndarray:
         return np.asarray(self.act(observations, explore=True))
@@ -294,7 +286,7 @@ class PpoAgent(Agent):
         entropies = torch.zeros(act.shape[0])
         fire_on = act[:, 4] == 1
         for index, logit in enumerate(logits):
-            dist = torch.distributions.Categorical(logits=logit)
+            dist = torch.distributions.Categorical(logits=logit, validate_args=False)
             lp = dist.log_prob(act[:, index])
             ent = dist.entropy()
             if index < SHOP_HEAD_INDEX:

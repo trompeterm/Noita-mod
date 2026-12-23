@@ -48,6 +48,7 @@ ignore = ["D", "DOC", "COM812", "ISC001", "CPY001", "T20"]
 "src/noita_rl/cli/*.py" = ["TC003", "PLR0913", "S603"]
 "src/noita_rl/game/headless_instance.py" = ["S603", "PLW1509"]
 "src/noita_rl/game/x11_video.py" = ["S603"]
+"scripts/watch_swarm.py" = ["INP001", "PLR2004", "S101", "S603", "SIM115"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
