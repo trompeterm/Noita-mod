@@ -86,7 +86,7 @@ Without a trainer, 35 fast games reach 3,800 steps/s on `skills`. The trainer's 
 | `light` | `0x6f1f0c` | Light and fog are updated on the main thread. They must be: the player code reads them |
 | `fastgrid`, `sqrt` | `0x864060`, `0x44a410` | Same results with faster instructions |
 | `nosound`, `noprofiler`, `noevents` | `0x47a852`, `0x45cd50`, `0xddbfb5` | No sound, no internal profiler, no window events |
-| `repeat` | `0xdfd6a1`, `0xddb4c2`, `0xddbe1c`, `0x71213b`, `0x71d058` | The same moves from a fresh launch give the same game. The clock always starts at the same time, the process ID is left out of the random seed, drawing can't change the random numbers, a particle flag that Noita leaves unset is cleared, and damaged physics bodies are handled in list order instead of memory address order. Every launch therefore starts with the same random numbers |
+| `repeat` | `0xdfd6a1`, `0xddb4c2`, `0xddbe1c`, `0x71213b`, `0x71d058`, `0xbe8435` | The same moves from a fresh launch give the same game. The clock always starts at the same time, the process ID is left out of the random seed, drawing can't change the random numbers, a particle flag that Noita leaves unset is cleared, and damaged physics bodies are handled in list order instead of memory address order. Corpse pieces leave out the stains that only exist when the game draws. Every launch therefore starts with the same random numbers |
 
 After changing a patch, run `EXTRA='--fast' sbatch rosie dump-all` and a training run of an hour or more: crashes can be absent in short runs.
 
