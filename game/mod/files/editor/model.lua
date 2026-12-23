@@ -205,8 +205,12 @@ M.mines_rewards = {
     per_step = 0.0, pickup_gold = 0.02, enemy_kill = 0.0, damage_taken = -0.2, goal_reached = 5.0,
 }
 
-function M.mines_phi(y)
-    return M.mines_depth_scale * y / 512
+M.mines_door = {885, -25}
+
+function M.mines_phi(x, y)
+    local dx, dy = x - M.mines_door[1], y - M.mines_door[2]
+    if M.biome_id(BiomeMapGetName(x, y)) == 0 then dy = -math.sqrt(dx * dx + dy * dy) end
+    return M.mines_depth_scale * dy / 512
 end
 M.biome_keys = {
     "boss_victoryroom", "boss_arena", "coalmine_alt", "holymountain", "excavationsite",

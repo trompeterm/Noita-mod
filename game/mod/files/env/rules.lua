@@ -49,8 +49,7 @@ function NoitaRules.agent_reward(run, room, success)
     local rewards, reward
     if world == "mines" then
         rewards = M.mines_rewards
-        local _, y = EntityGetTransform(E.player)
-        local phi = M.mines_phi(y)
+        local phi = M.mines_phi(EntityGetTransform(E.player))
         local prev = run.last_phi or 0
         reward = (phi - prev) + rewards.per_step
         run.last_phi = phi

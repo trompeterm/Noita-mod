@@ -224,7 +224,7 @@ function NoitaRun.start_room(from_snapshot)
     run.kills, run.episode_return, run.workshop_reward = 0, 0, 0
     local x, y = EntityGetTransform(E.player)
     run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
-    run.last_phi = M.mines_phi(y)
+    run.last_phi = M.mines_phi(x, y)
     NoitaRl.controls(false)
     NoitaRl.heal(60)
     GameSetCameraFree(false)

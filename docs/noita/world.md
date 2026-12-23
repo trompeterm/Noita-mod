@@ -32,7 +32,7 @@ Mines encoding in `agent.lua`:
 
 So `depth ≥ 1` is “in the mountain.” `depth` is **not** “which biome.” Coal Pits, Snowy Depths, and The Work all have large positive `y`. Use `biome_id` for which biome.
 
-Shaping Φ uses `max(0, y) / 512` ([agents.md](../../agents.md) § Mines). That potential keeps increasing down the whole main path if the episode is not cut at a holy mountain.
+Shaping Φ is the depth below the mine entrance over 512, and minus the distance to the entrance in the Forest ([reward.md](../index/reward.md)). That potential keeps increasing down the whole main path if the episode is not cut at a holy mountain.
 
 ## What the packet does not see
 
