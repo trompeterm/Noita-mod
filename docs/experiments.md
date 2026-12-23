@@ -78,3 +78,35 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | n1-mixed | mixed start distribution | half the games in mine rooms, half in the Mines, from the first move | exploring starts (ch. 5.3) | mixing the two instead of ordering them | gets as deep as n1-rooms at equal moves |
 
 Changes in the shared commit, so they are not measured one by one: reward for a new deepest point instead of signed depth, 0.5 per enemy hp lost nearby, 0.03 per new 64 px cell, 26 memory inputs (cells visited nearby, distance below the deepest point), batches of 8192, `entropy_coef` 0.003, a floor in the input normaliser, and a starting bias towards keeping the held wand.
+
+### Results
+
+Each trained agent and stage played 288 lives (3 seeds, 96 each) in the same 96 Mines worlds, none of them used in training. Lives last at most 8 minutes. Square brackets are 95% intervals that resample seeds and lives; with 3 seeds they are rough.
+
+| Agent | Moves in rooms | Moves in the Mines | Past y=512 | Reached the Holy Mountain |
+| --- | --- | --- | --- | --- |
+| random buttons (96 lives) | 0 | 0 | 0% | 0% |
+| untrained network (96 lives) | 0 | 0 | 0% | 0% |
+| n1-rooms | 3M | 0 | 46% [35, 56] | 4% [2, 7] |
+| n1-real | 0 | 0.75M | 50% [44, 56] | 3% [1, 6] |
+| n1-real | 0 | 1.5M | 63% [57, 69] | 3% [1, 7] |
+| n1-real | 0 | 3M | 74% [69, 80] | 12% [8, 16] |
+| n1-real | 0 | 4.5M | 72% [63, 82] | 8% [5, 13] |
+| n1-real | 0 | 5.5M | 73% [68, 78] | 11% [7, 16] |
+| n1-rooms | 3M | 1.5M | 59% [46, 75] | 10% [4, 18] |
+| n1-rooms | 3M | 2.5M | 66% [56, 77] | 14% [9, 18] |
+| n1-rooms | 3M | 3M | 69% [64, 75] | 14% [10, 18] |
+| n1-skills | 1.5M | 1.5M | 63% [53, 72] | 5% [1, 9] |
+| n1-skills | 1.5M | 3M | 69% [62, 77] | 10% [6, 15] |
+| n1-mixed | half of 3M | half of 3M | 38% [5, 58] | 2% [1, 5] |
+| n2-real_stall | 0 | 0.75M | 60% [42, 75] | 5% [2, 8] |
+| n2-real_stall | 0 | 1.5M | 65% [58, 73] | 6% [2, 10] |
+
+- Rooms transfer: with no Mines practice at all, the room agents do about as well as 0.75M moves of Mines practice.
+- Rooms do not save practice: 3M room moves are worth about 0.75M Mines moves, and after equal Mines practice the arms cannot be told apart. The n1-rooms hypothesis is not supported up to 5.5M total moves.
+- n1-real stops improving after about 3M moves.
+- About 40% of training moves in the Mines came after more than 900 moves without a new area. n2-real_stall (`stall_limit = 900`) ends those lives early. Its gain at 0.75M and 1.5M is within the noise. Evaluation never ends lives early.
+
+Not controlled: n1-rooms and n1-skills restart the learning rate when they enter the Mines, n1-skills had a shorter room phase than n1-rooms, and n1-mixed ran one commit later.
+
+Every agent above played with the inventory panel stuck open from the end of the Holy Mountain shop onwards, so none could take a perk. The panel is now kept shut. n3-real_stall repeats n2-real_stall with that fix.
