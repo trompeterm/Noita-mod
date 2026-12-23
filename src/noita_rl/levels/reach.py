@@ -1,50 +1,38 @@
-"""Can the player do what a level asks? A static check on the level's cells.
-
-This is a filter for generated levels, not a physics model: it rejects levels that are
-certainly broken (the goal sealed off, gold inside a wall, a lava gap too wide to cross) and
-measures how far the player must go. The in-game check (`noita-rl room --check`, scripted
-policies in a headless game) and training outcomes remain the real test.
-
-The model, in cells:
-* the player is one cell wide and two tall (feet cell and head cell);
-* it can be where both cells are passable: air, gas and harmless liquids (swimming);
-  solids, powders, rigid bodies and hazards (lava, acid, ...) block or kill;
-* standing on something solid refills `fuel` (jump + levitation). Rising one cell costs 2,
-  moving sideways without support costs 1, falling is free, and in a liquid rising is free.
-
-Defaults: rise = 11 cells, which covers the movement track's walls (up to 9 cells high,
-mostly solved in game by scripted policies) with a little to spare for crossing the top.
-"""
-
-from __future__ import annotations
-
 from collections import deque
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
-from noita_rl.levels.catalog import Catalog, load_catalog
-from noita_rl.levels.level import Level
+from noita_rl.levels.catalog import load_catalog
 
-RISE = 11  # cells of height one jump + levitation gains (default)
-SIGHT = 20  # cells: how far away an enemy can be shot at (combat)
+if TYPE_CHECKING:
+    from noita_rl.levels.catalog import Catalog
+    from noita_rl.levels.level import Level
+
+RISE = 11
+SIGHT = 20
 
 
 @dataclass
 class Reach:
     ok: bool
-    unmet: list[str] = field(default_factory=list)  # needs that can't be done
-    goal_steps: int | None = None  # moves (cells) from spawn to the goal, if there is one
+    unmet: list[str] = field(default_factory=list)
+    goal_steps: int | None = None
     reachable_cells: int = 0
-    max_rise: int = 0  # the most cells the player had to rise without landing (on the way)
+    max_rise: int = 0
     unreachable_gold: int = 0
     unreachable_enemies: int = 0
-    reached: list[tuple[int, int]] = field(default_factory=list, repr=False)  # (col, row) the body can be at
+    reached: list[tuple[int, int]] = field(default_factory=list, repr=False)
 
     def features(self) -> dict[str, float]:
-        return {"goal_steps": float(self.goal_steps or 0), "reachable_cells": float(self.reachable_cells)}
+        return {
+            "goal_steps": float(self.goal_steps or 0),
+            "reachable_cells": float(self.reachable_cells),
+        }
 
 
-def _grid(level: Level, catalog: Catalog) -> tuple[list[list[bool]], list[list[bool]], list[list[bool]]]:
-    """passable, blocking (something to stand on), swim per cell."""
+def _grid(
+    level: "Level", catalog: "Catalog"
+) -> tuple[list[list[bool]], list[list[bool]], list[list[bool]]]:
     kinds = {m: catalog.kind(m) for m in level.palette}
     hazard = {m: catalog.is_hazard(m) for m in level.palette}
     passable, block, swim = [], [], []
@@ -53,9 +41,9 @@ def _grid(level: Level, catalog: Catalog) -> tuple[list[list[bool]], list[list[b
         for c in range(level.cols):
             m = level.palette[level.tiles[r * level.cols + c]]
             kind = kinds[m]
-            ok = not hazard[m] and kind in ("air", "gas", "liquid")
+            ok = not hazard[m] and kind in {"air", "gas", "liquid"}
             prow.append(ok)
-            brow.append(kind in ("solid", "powder", "rigid", "unknown"))
+            brow.append(kind in {"solid", "powder", "rigid", "unknown"})
             srow.append(kind == "liquid" and not hazard[m])
         passable.append(prow)
         block.append(brow)
@@ -63,52 +51,62 @@ def _grid(level: Level, catalog: Catalog) -> tuple[list[list[bool]], list[list[b
     return passable, block, swim
 
 
-def check(level: Level, catalog: Catalog | None = None, rise: int | None = None) -> Reach:
-    """rise: cells the player can gain before landing; default RISE for 8 px cells, the same
-    height in pixels for other cell sizes."""
-    catalog = catalog or load_catalog()
-    if rise is None:
-        rise = max(1, round(RISE * 8 / level.cell))
-    passable, block, swim = _grid(level, catalog)
+def _fits(passable: list[list[bool]], cols: int, rows: int, c: int, r: int) -> bool:
+    return 0 <= c < cols and 1 <= r < rows and passable[r][c] and passable[r - 1][c]
+
+
+def _standing(block: list[list[bool]], rows: int, c: int, r: int) -> bool:
+    return r + 1 < rows and block[r + 1][c]
+
+
+def _moves(c: int, r: int, *, standing: bool, swimming: bool) -> list[tuple[int, int, int]]:
+    walk = 0 if standing else 1
+    climb = 0 if swimming else 2
+    moves = []
+    for dc in (-1, 1):
+        moves.append((c + dc, r, walk))
+        moves.append((c + dc, r + 1, 0))
+        moves.append((c + dc, r - 1, climb))
+    moves.append((c, r + 1, 0))
+    moves.append((c, r - 1, climb))
+    return moves
+
+
+def _search(
+    level: "Level",
+    passable: list[list[bool]],
+    block: list[list[bool]],
+    swim: list[list[bool]],
+    rise: int,
+) -> tuple[list[list[int]], list[list[int]], int, list[tuple[int, int]]] | None:
     cols, rows = level.cols, level.rows
     fuel_max = 2 * rise
-
-    def fits(c: int, r: int) -> bool:
-        return 0 <= c < cols and 1 <= r < rows and passable[r][c] and passable[r - 1][c]
-
-    def standing(c: int, r: int) -> bool:
-        return r + 1 < rows and block[r + 1][c]
-
     sc, sr = level.cell_of(level.spawn[0], level.spawn[1] - 1)
-    if not fits(sc, sr):
-        return Reach(False, ["spawn"])
+    if not _fits(passable, cols, rows, sc, sr):
+        return None
     best = [[-1] * cols for _ in range(rows)]
     dist = [[-1] * cols for _ in range(rows)]
-    low = [[rows] * cols for _ in range(rows)]  # lowest standing row on the way (for max_rise)
-    start_fuel = fuel_max if standing(sc, sr) else 0
+    low = [[rows] * cols for _ in range(rows)]
+    start_fuel = fuel_max if _standing(block, rows, sc, sr) else 0
     best[sr][sc], dist[sr][sc], low[sr][sc] = start_fuel, 0, sr
     queue = deque([(sc, sr, start_fuel)])
     max_rise = 0
     while queue:
         c, r, fuel = queue.popleft()
         if fuel < best[r][c]:
-            continue  # a better visit of this cell is queued
-        if standing(c, r):
+            continue
+        standing = _standing(block, rows, c, r)
+        if standing:
             fuel, base = fuel_max, r
         else:
             base = low[r][c]
-        moves = []
-        for dc in (-1, 1):
-            moves.append((c + dc, r, 0 if standing(c, r) else 1))  # walk / hover
-            moves.append((c + dc, r + 1, 0))  # drift down
-            moves.append((c + dc, r - 1, 0 if swim[r][c] else 2))  # rise sideways
-        moves.append((c, r + 1, 0))
-        moves.append((c, r - 1, 0 if swim[r][c] else 2))
-        for nc, nr, cost in moves:
-            if cost > fuel or not fits(nc, nr):
+        for nc, nr, cost in _moves(c, r, standing=standing, swimming=swim[r][c]):
+            if cost > fuel or not _fits(passable, cols, rows, nc, nr):
                 continue
-            if nc != c and nr != r and not (fits(nc, r) or fits(c, nr)):
-                continue  # no squeezing diagonally between two blocks
+            diagonal = nc != c and nr != r
+            blocked = not (_fits(passable, cols, rows, nc, r) or _fits(passable, cols, rows, c, nr))
+            if diagonal and blocked:
+                continue
             left = fuel - cost
             if left > best[nr][nc]:
                 best[nr][nc] = left
@@ -117,43 +115,97 @@ def check(level: Level, catalog: Catalog | None = None, rise: int | None = None)
                 low[nr][nc] = base
                 max_rise = max(max_rise, base - nr)
                 queue.append((nc, nr, left))
-
     reached = [(c, r) for r in range(rows) for c in range(cols) if best[r][c] >= 0]
-    result = Reach(True, reachable_cells=len(reached), max_rise=max_rise, reached=reached)
-    covered = set()  # cells the player's body can touch
+    return dist, best, max_rise, reached
+
+
+def _mark_goal(
+    level: "Level", result: Reach, dist: list[list[int]], reached: list[tuple[int, int]]
+) -> None:
+    hits = [
+        dist[r][c]
+        for c, r in reached
+        if level.in_goal(*level.feet(c, r)) or level.in_goal(*level.center(c, r))
+    ]
+    if hits:
+        result.goal_steps = min(hits)
+    else:
+        result.unmet.append("reach_goal")
+
+
+def _gold_blocked(
+    level: "Level",
+    passable: list[list[bool]],
+    covered: set[tuple[int, int]],
+    x: float,
+    y: float,
+) -> bool:
+    rows, cols = level.rows, level.cols
+    c, r = level.cell_of(x, y - 1)
+    if not (0 <= r < rows and 0 <= c < cols and passable[r][c]):
+        return True
+    return not any(
+        (c + dc, r + dr) in covered for dc, dr in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1))
+    )
+
+
+def _enemy_unseen(
+    level: "Level",
+    passable: list[list[bool]],
+    heads: list[tuple[int, int]],
+    x: float,
+    y: float,
+) -> bool:
+    ec, er = level.cell_of(x, y - 1)
+    return not any(
+        abs(hc - ec) + abs(hr - er) <= SIGHT and _clear(passable, hc, hr, ec, er)
+        for hc, hr in heads
+    )
+
+
+def check(level: "Level", catalog: "Catalog | None" = None, rise: int | None = None) -> Reach:
+    catalog = catalog or load_catalog()
+    if rise is None:
+        rise = max(1, round(RISE * 8 / level.cell))
+    passable, block, swim = _grid(level, catalog)
+    found = _search(level, passable, block, swim, rise)
+    if found is None:
+        return Reach(ok=False, unmet=["spawn"])
+    dist, _best, max_rise, reached = found
+    result = Reach(ok=True, reachable_cells=len(reached), max_rise=max_rise, reached=reached)
+    covered = set()
     for c, r in reached:
         covered.update(((c, r), (c, r - 1)))
+    _apply_needs(level, result, (dist, reached, covered), passable)
+    result.ok = not result.unmet
+    return result
 
+
+def _apply_needs(
+    level: "Level",
+    result: Reach,
+    found: tuple[list[list[int]], list[tuple[int, int]], set[tuple[int, int]]],
+    passable: list[list[bool]],
+) -> None:
+    dist, reached, covered = found
     for need in level.needs():
         if need == "reach_goal" and level.goal is not None:
-            hits = [dist[r][c] for c, r in reached
-                    if level.in_goal(*level.feet(c, r)) or level.in_goal(*level.center(c, r))]
-            if hits:
-                result.goal_steps = min(hits)
-            else:
-                result.unmet.append("reach_goal")
+            _mark_goal(level, result, dist, reached)
     gold = [e for e in level.entities if e.role == "gold"]
     for e in gold:
-        # The nugget must sit in open space the player's body reaches (or touches: one cell).
-        c, r = level.cell_of(e.x, e.y - 1)
-        if not (0 <= r < rows and 0 <= c < cols and passable[r][c]) or \
-                not any((c + dc, r + dr) in covered for dc, dr in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1))):
+        if _gold_blocked(level, passable, covered, e.x, e.y):
             result.unreachable_gold += 1
     if "collect_gold" in level.needs() and result.unreachable_gold:
         result.unmet.append("collect_gold")
     heads = [(c, r - 1) for c, r in reached]
     for e in (e for e in level.entities if e.role == "enemy"):
-        ec, er = level.cell_of(e.x, e.y - 1)
-        if not any(abs(hc - ec) + abs(hr - er) <= SIGHT and _clear(passable, hc, hr, ec, er) for hc, hr in heads):
+        if _enemy_unseen(level, passable, heads, e.x, e.y):
             result.unreachable_enemies += 1
     if "kill_all" in level.needs() and result.unreachable_enemies:
         result.unmet.append("kill_all")
-    result.ok = not result.unmet
-    return result
 
 
 def _clear(passable: list[list[bool]], c0: int, r0: int, c1: int, r1: int) -> bool:
-    """Line of sight between two cells (the cells in between are passable)."""
     steps = max(abs(c1 - c0), abs(r1 - r0))
     for i in range(1, steps):
         c = round(c0 + (c1 - c0) * i / steps)

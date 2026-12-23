@@ -1,48 +1,50 @@
-# PPO on generated skill levels (noita_rl.levels): the skill_ladder curriculum teaches one
-# skill at a time (jump, fly, hazard, descend, collect, evade), raising each skill's
-# difficulty as the agent passes it. As skills are mastered, it mixes their elements into
-# other skills' levels, makes the levels more cave-like (natural), and replays mastered skills.
-# Show levels with `noita-rl level show <skill> <difficulty>`. Override per run, e.g.:
-#   noita-rl train --config configs/ppo_skills.toml --set curriculum.order='["jump","hazard"]'
-#   EXTRA='--set curriculum.library=0.2' GPU=1 sbatch ... linux/rosie/train.sbatch
-# A resumed run (--resume) continues the ladder from curriculum.json in the checkpoint.
 agent = "ppo"
-env = "noita-headless"
-num_envs = 16
+num_envs = 8
 steps = 2000000
 seed = 0
 checkpoint_every = 50000
+name = "ladder-ppo"
 
-[agent_params]
-n_steps = 128
-batch_size = 256
-n_epochs = 5
-learning_rate = 3e-4
-ent_coef = 0.01
-
-[env_params]
-course = "flat"      # only the starting course; the curriculum loads every room
+[headless]
+course = "ladder"
+world = "skills"
 action_repeat = 4
+render_threads = 2
+gpu = "auto"
+fast = true
+
+[ppo]
+learning_rate = 3e-4
+gamma = 0.995
+hidden = 128
+entropy_coef = 0.01
+value_coef = 0.5
+gae_lambda = 0.95
+clip = 0.2
+epochs = 4
+num_steps = 128
+minibatch_size = 256
+max_grad_norm = 0.5
+skill_critic = false
 
 [curriculum]
 rule = "skill_ladder"
-order = ["jump", "fly", "hazard", "descend", "collect", "evade"]  # survive and combat: see README
-start = 0.0          # first difficulty of each skill
-step = 0.1           # difficulty change after a room (or a window)
-adapt = "attempts"   # after every room: solved in <= easy tries -> harder, never solved -> easier
-attempts = 5         # tries per room before giving up on it (and making the next one easier)
-easy = 2             # solved within this many tries: +step (+step/2 on the last of them)
-master = 3           # rooms in a row at difficulty 1.0 solved within easy tries: mastered
-# adapt = "window" instead decides every `window` episodes from the success rate:
+order = ["jump", "fly", "hazard", "descend", "collect", "evade"]
+start = 0.0
+step = 0.1
+adapt = "attempts"
+attempts = 5
+easy = 2
+master = 3
 window = 40
 promote = 0.75
 demote = 0.3
-unlock_at = 0.5      # a skill's difficulty that unlocks the next skill
-max_active = 2       # skills taught at once (mastered ones aside)
-mix_from = 0.6       # mixing starts once this share of all skill steps is done...
-mix_max = 0.6        # ...and rises to this chance of each extra element
-natural_from = 0.5   # same for naturalness (caves instead of boxes)
+unlock_at = 0.5
+max_active = 2
+mix_from = 0.6
+mix_max = 0.6
+natural_from = 0.5
 natural_max = 1.0
-replay = 0.15        # share of episodes that replay a mastered skill
-spread = 0.05        # difficulty jitter
-library = 0.0        # chance of using a hand-built room (rooms/library.toml)
+replay = 0.15
+spread = 0.05
+library = 0.0

@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Swarm view</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template: auto 1fr auto / 1fr 370px;
+    background: #1a1a19; color: #fff; font: 14px/1.4 system-ui, sans-serif; }
+  header { grid-column: 1 / 3; padding: 10px 14px; border-bottom: 1px solid #383835; display: flex;
+    gap: 4px 20px; flex-wrap: wrap; align-items: baseline; }
+  h1 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+  h2 { font-size: 14px; margin: 16px 0 6px; }
+  .quiet { color: #c3c2b7; }
+  #problem { color: #ffb0a8; }
+  #map { position: relative; min-width: 0; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  aside { border-left: 1px solid #383835; padding: 0 14px 14px; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 2px 6px; font-weight: normal; }
+  th { color: #c3c2b7; vertical-align: bottom; }
+  #agents tbody tr { cursor: pointer; }
+  #agents tbody tr:hover { background: #2c2c2a; }
+  #agents tbody tr.chosen { background: #5a3414; }
+  #agents button { all: unset; cursor: pointer; padding: 0 4px; }
+  #agents button:focus-visible { outline: 2px solid #fff; }
+  #detail td:first-child { text-align: left; color: #c3c2b7; }
+  footer { grid-column: 1 / 3; border-top: 1px solid #383835; padding: 8px 14px; display: flex;
+    gap: 10px; align-items: center; flex-wrap: wrap; }
+  #time { flex: 1; min-width: 160px; }
+  #legend { flex-basis: 100%; display: flex; gap: 4px 20px; flex-wrap: wrap; color: #c3c2b7; }
+  #ramp { display: inline-block; width: 80px; height: 10px; margin: 0 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="run">Loading</h1>
+  <span id="state" class="quiet"></span>
+  <span id="problem" role="status"></span>
+</header>
+<div id="map"><canvas id="canvas" aria-label="Map of agent positions"></canvas></div>
+<aside>
+  <h2>Agents</h2>
+  <table id="agents">
+    <thead><tr><th>Agent<th>Attempt<th>Depth now<th>Deepest y, this attempt<th>Deepest y, all attempts</tr></thead>
+    <tbody></tbody>
+  </table>
+  <h2>Finished attempts by deepest depth</h2>
+  <div id="summary"></div>
+  <h2 id="chosen">Click an agent to see its last decision</h2>
+  <table id="detail"></table>
+  <p id="missing" class="quiet"></p>
+</aside>
+<footer>
+  <button id="restart">Replay from start</button>
+  <button id="pause">Pause</button>
+  <button id="latest">Go to latest</button>
+  <label>Speed <select id="speed">
+    <option value="15">15 moves/s</option>
+    <option value="60">60 moves/s</option>
+    <option value="250" selected>250 moves/s</option>
+    <option value="1000">1,000 moves/s</option>
+    <option value="4000">4,000 moves/s</option>
+  </select></label>
+  <input id="time" type="range" min="0" max="0" value="0" aria-label="Position in the run">
+  <span id="step" class="quiet"></span>
+  <button id="fit">Fit map</button>
+  <div id="legend">
+    <span>Time spent in a spot: 1 move<span id="ramp"></span>1,000 or more</span>
+    <span>○ agent, with its trail</span>
+    <span><span style="color:#ff8a80">×</span> died</span>
+    <span>□ ended another way</span>
+    <span><span style="color:#fab219">▽</span> deepest point of a finished attempt</span>
+    <span id="spot"></span>
+  </div>
+</footer>
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $("canvas"), ctx = canvas.getContext("2d");
+const ROW = 20, TRAIL = 120, FULL = Math.log(1001);
+const asked = new URLSearchParams(location.hash.slice(1));
+
+let buffer = new ArrayBuffer(ROW << 16), u32, f32, u16, u8;
+let count = 0, now = 0, done = 0, mode = "follow", status = { reasons: [""], columns: [] };
+let agents = new Map(), ends = [], seen = new Set();
+let extent = [Infinity, Infinity, -Infinity, -Infinity], world = null, cell = 4, visits, heat = document.createElement("canvas"), image;
+let view = null, chosen = asked.has("agent") ? +asked.get("agent") : null, detailRow = -1, busy = false;
+
+const step = i => u32[i * 5], X = i => f32[i * 5 + 1], Y = i => f32[i * 5 + 2];
+const attempt = i => u32[i * 5 + 3], env = i => u16[i * 10 + 8], ending = i => u8[i * ROW + 18];
+const depth = y => Math.max(0, Math.floor(y / 512) + 1);
+const whole = n => Math.round(n).toLocaleString("en-US");
+
+function views() {
+  u32 = new Uint32Array(buffer); f32 = new Float32Array(buffer);
+  u16 = new Uint16Array(buffer); u8 = new Uint8Array(buffer);
+}
+views();
+
+function shade(t) {
+  return [30 + 175 * t, 62 + 164 * t, 110 + 141 * t];
+}
+
+function append(data) {
+  const added = data.byteLength / ROW;
+  if ((count + added) * ROW > buffer.byteLength) {
+    const old = u8;
+    buffer = new ArrayBuffer(Math.max(buffer.byteLength * 2, (count + added) * ROW));
+    views();
+    u8.set(old.subarray(0, count * ROW));
+  }
+  u8.set(new Uint8Array(data), count * ROW);
+  let [left, top, right, bottom] = extent;
+  for (let i = count; i < count + added; i++) {
+    seen.add(env(i));
+    left = Math.min(left, X(i)); right = Math.max(right, X(i));
+    top = Math.min(top, Y(i)); bottom = Math.max(bottom, Y(i));
+  }
+  count += added;
+  extent = [left, top, right, bottom];
+  const wider = [Math.floor(left / 256) * 256, Math.floor(top / 256) * 256,
+    Math.floor(right / 256) * 256 + 256, Math.floor(bottom / 256) * 256 + 256];
+  if (wider.some((edge, n) => edge !== world?.[n])) {
+    world = wider;
+    reset();
+  }
+}
+
+function reset() {
+  cell = Math.max(4, Math.ceil(Math.max(world[2] - world[0], world[3] - world[1]) / 2048));
+  heat.width = Math.ceil((world[2] - world[0]) / cell);
+  heat.height = Math.ceil((world[3] - world[1]) / cell);
+  visits = new Uint32Array(heat.width * heat.height);
+  image = new ImageData(heat.width, heat.height);
+  agents = new Map(); ends = []; done = 0;
+}
+
+function spot(x, y) {
+  const column = Math.floor((x - world[0]) / cell), line = Math.floor((y - world[1]) / cell);
+  return column < 0 || line < 0 || column >= heat.width || line >= heat.height ? -1 : line * heat.width + column;
+}
+
+function advance(to) {
+  if (to < done) reset();
+  if (to === done) return;
+  for (let i = done; i < to; i++) {
+    let agent = agents.get(env(i));
+    if (!agent) agents.set(env(i), agent = { attempt: 0, best: i });
+    if (agent.attempt !== attempt(i)) { agent.attempt = attempt(i); agent.deepest = i; }
+    if (Y(i) > Y(agent.deepest)) agent.deepest = i;
+    if (Y(i) > Y(agent.best)) agent.best = i;
+    agent.last = i;
+    if (ending(i)) ends.push([i, agent.deepest]);
+    const at = spot(X(i), Y(i)), t = Math.min(1, Math.log(1 + ++visits[at]) / FULL);
+    image.data.set(shade(t), at * 4);
+    image.data[at * 4 + 3] = 90 + 165 * t;
+  }
+  done = to;
+  heat.getContext("2d").putImageData(image, 0, 0);
+}
+
+function fit() {
+  if (!world || !canvas.clientWidth) return;
+  const width = world[2] - world[0], height = world[3] - world[1];
+  const scale = Math.min(canvas.clientWidth / width, canvas.clientHeight / height);
+  view = { scale, x: (canvas.clientWidth - width * scale) / 2 - world[0] * scale,
+    y: (canvas.clientHeight - height * scale) / 2 - world[1] * scale, fitted: true };
+}
+
+function draw() {
+  const ratio = devicePixelRatio, width = canvas.clientWidth, height = canvas.clientHeight;
+  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+  }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  if (!world) return;
+  if (!view || view.fitted) fit();
+  const px = x => x * view.scale + view.x, py = y => y * view.scale + view.y;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(heat, px(world[0]), py(world[1]), heat.width * cell * view.scale, heat.height * cell * view.scale);
+
+  ctx.font = "12px system-ui, sans-serif";
+  ctx.lineWidth = 1;
+  ctx.textAlign = "left";
+  for (let y = Math.max(0, Math.ceil(-view.y / view.scale / 512) * 512); py(y) < height; y += 512) {
+    ctx.strokeStyle = "#7a7970";
+    ctx.beginPath(); ctx.moveTo(0, py(y)); ctx.lineTo(width, py(y)); ctx.stroke();
+    ctx.fillStyle = "#c3c2b7";
+    ctx.fillText(`Depth ${depth(y)} starts, y ${y}`, 8, py(y) + 15);
+  }
+  ctx.textAlign = "center";
+  const every = 256 * 2 ** Math.max(0, Math.ceil(Math.log2(70 / 256 / view.scale)));
+  for (let x = Math.ceil(-view.x / view.scale / every) * every; px(x) < width; x += every) {
+    ctx.fillStyle = "#c3c2b7";
+    ctx.fillText(`x ${x}`, px(x), height - 6);
+  }
+
+  for (const [end, deepest] of ends) {
+    const x = px(X(end)), y = py(Y(end)), dx = px(X(deepest)), dy = py(Y(deepest));
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (status.reasons[ending(end)] === "died") {
+      ctx.strokeStyle = "#ff8a80";
+      ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4);
+    } else {
+      ctx.strokeStyle = "#fff";
+      ctx.rect(x - 4, y - 4, 8, 8);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = "#fab219";
+    ctx.beginPath();
+    ctx.moveTo(dx - 5, dy - 8); ctx.lineTo(dx + 5, dy - 8); ctx.lineTo(dx, dy); ctx.closePath();
+    ctx.stroke();
+  }
+
+  const trails = new Map([...agents.keys()].map(id => [id, []]));
+  for (let i = done - 1; i >= Math.max(0, done - TRAIL * seen.size); i--) {
+    if (attempt(i) === agents.get(env(i)).attempt) trails.get(env(i)).push(i);
+  }
+  const order = [...agents.keys()].sort((a, b) => (a === chosen) - (b === chosen) || a - b);
+  for (const id of order) {
+    const colour = id === chosen ? "#f28a3c" : "#fff";
+    ctx.strokeStyle = colour; ctx.lineWidth = 2; ctx.globalAlpha = 0.6;
+    ctx.beginPath();
+    for (const i of trails.get(id)) ctx.lineTo(px(X(i)), py(Y(i)));
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "11px system-ui, sans-serif";
+  for (const id of order) {
+    const { last } = agents.get(id);
+    ctx.beginPath(); ctx.arc(px(X(last)), py(Y(last)), 9, 0, 7);
+    ctx.fillStyle = id === chosen ? "#f28a3c" : "#fff"; ctx.fill();
+    ctx.strokeStyle = "#1a1a19"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#1a1a19"; ctx.fillText(id, px(X(last)), py(Y(last)) + 0.5);
+  }
+  ctx.textBaseline = "alphabetic";
+}
+
+function choose(id) {
+  chosen = id; detailRow = -1;
+}
+
+function panel() {
+  const body = $("agents").tBodies[0];
+  const ids = [...agents.keys()].sort((a, b) => a - b);
+  if (body.rows.length !== ids.length) {
+    body.replaceChildren(...ids.map(id => {
+      const row = document.createElement("tr"), button = document.createElement("button");
+      for (let n = 0; n < 5; n++) row.insertCell();
+      button.textContent = id;
+      row.cells[0].append(button);
+      row.onclick = () => choose(id);
+      return row;
+    }));
+  }
+  ids.forEach((id, n) => {
+    const agent = agents.get(id), row = body.rows[n];
+    row.classList.toggle("chosen", id === chosen);
+    [agent.attempt, depth(Y(agent.last)), whole(Y(agent.deepest)), whole(Y(agent.best))]
+      .forEach((value, column) => { row.cells[column + 1].textContent = value; });
+  });
+  const tally = {};
+  for (const [, deepest] of ends) tally[depth(Y(deepest))] = (tally[depth(Y(deepest))] ?? 0) + 1;
+  $("summary").textContent = ends.length
+    ? Object.entries(tally).map(([level, total]) => `Depth ${level}: ${total}`).join(", ") + ` (${ends.length} in total)`
+    : "None yet";
+  $("time").max = count; $("time").value = now;
+  $("step").textContent = done ? `Step ${whole(step(done - 1))} of ${whole(step(count - 1))}` : "";
+  $("pause").textContent = mode === "pause" ? "Resume" : "Pause";
+  detail();
+}
+
+const buttonNames = value => value ? value.replaceAll("_", "\u00a0").split("+").join(", ") : "nothing";
+const FIELDS = [
+  ["Buttons pressed", r => r.buttons, buttonNames],
+  ["Reward for this move", r => r.reward],
+  ["Reward so far this attempt", r => r.episode_return],
+  ["Value estimate", r => r.value],
+  ["Entropy", r => r.entropy],
+  ["Position", r => `x ${r.x}, y ${r.y}`],
+  ["Speed", r => r.vx && `x ${r.vx}, y ${r.vy}`],
+  ["Standing on ground", r => r.on_ground, v => v === "True" ? "yes" : "no"],
+  ["Health", r => r.hp && `${r.hp} of ${r.max_hp}`],
+  ["Mana", r => r.mana && `${r.mana} of ${r.mana_max}`],
+  ["Gold", r => r.gold],
+  ["Enemies alive nearby", r => r.enemies_alive],
+  ["Nearest enemy", r => r.enemy_dx && `${r.enemy_dx} across, ${r.enemy_dy} down`],
+  ["Free space right", r => r.ray_right],
+  ["Free space left", r => r.ray_left],
+  ["Free space down", r => r.ray_down],
+];
+
+async function detail() {
+  const last = agents.get(chosen)?.last;
+  if (last === undefined || last === detailRow || busy) return;
+  busy = true;
+  const id = chosen;
+  try {
+    const row = await (await fetch(`/row?i=${last}`)).json();
+    if (id !== chosen) return;
+    $("chosen").textContent = `Agent ${id}: last decision and what it saw`;
+    $("detail").replaceChildren(...FIELDS.flatMap(([label, get, show = v => v]) => {
+      const value = get(row);
+      if (value === undefined || (value === "" && label !== "Buttons pressed")) return [];
+      const line = document.createElement("tr");
+      line.insertCell().textContent = label;
+      line.insertCell().textContent = show(value);
+      return [line];
+    }));
+    detailRow = last;
+    const absent = ["value", "entropy"].filter(name => !status.columns.includes(name));
+    $("missing").textContent = absent.length
+      ? `This log does not record the agent's ${absent.join(" or ")} at each move, so how sure it was is not shown.` : "";
+  } catch {
+    detailRow = -1;
+  } finally {
+    busy = false;
+  }
+}
+
+function age(seconds) {
+  if (seconds < 90) return `${Math.max(0, seconds)} s ago`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min ago`;
+  return `${Math.round(seconds / 3600)} h ago`;
+}
+
+async function poll() {
+  try {
+    status = await (await fetch("/status")).json();
+    $("run").textContent = status.run;
+    document.title = `Swarm view: ${status.run.split("/").pop()}`;
+    while (count < status.rows) append(await (await fetch(`/rows?from=${count}`)).arrayBuffer());
+    if (asked.has("step") && status.read >= status.size) {
+      let low = 0, high = count;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (step(middle) <= +asked.get("step")) low = middle + 1; else high = middle;
+      }
+      now = low; mode = "pause"; asked.delete("step");
+    }
+    const loading = status.size - status.read > 4 << 20;
+    $("state").textContent = loading ? `Loading, ${Math.floor(100 * status.read / status.size)}%`
+      : count ? `Log last written ${age(status.age)}` : status.columns.length ? "trace.csv has no rows yet" : "";
+    $("problem").textContent = status.problem
+      || (status.skipped ? `Rows or blocks that could not be read: ${status.skipped}` : "");
+  } catch {
+    $("problem").textContent = "The viewer is not running. Start it again.";
+  }
+  setTimeout(poll, 1000);
+}
+
+let before = performance.now(), panelAt = 0;
+function frame(time) {
+  const seconds = Math.min(0.25, (time - before) / 1000);
+  before = time;
+  if (mode === "play") {
+    now += seconds * $("speed").value * seen.size;
+    if (now >= count) { now = count; mode = "follow"; }
+  } else if (mode === "follow") {
+    const behind = count - now;
+    now = behind > 500 * seen.size ? count : Math.min(count, now + Math.ceil(behind * seconds / 3));
+  }
+  if (world) advance(Math.floor(now));
+  draw();
+  if (time - panelAt > 150 && world) { panel(); panelAt = time; }
+  requestAnimationFrame(frame);
+}
+
+$("ramp").style.background = `linear-gradient(90deg, ${[0.1, 0.4, 0.7, 1].map(t => `rgb(${shade(t)})`)})`;
+$("restart").onclick = () => { now = 0; mode = "play"; };
+$("pause").onclick = () => { mode = mode === "pause" ? "play" : "pause"; };
+$("latest").onclick = () => { now = count; mode = "follow"; };
+$("time").oninput = event => { now = +event.target.value; mode = "pause"; };
+$("fit").onclick = fit;
+
+canvas.addEventListener("wheel", event => {
+  event.preventDefault();
+  if (!view) return;
+  const scale = Math.min(40, Math.max(0.02, view.scale * Math.exp(-event.deltaY / 500)));
+  const x = (event.offsetX - view.x) / view.scale, y = (event.offsetY - view.y) / view.scale;
+  view = { scale, x: event.offsetX - x * scale, y: event.offsetY - y * scale };
+}, { passive: false });
+let drag = null;
+canvas.onpointerdown = event => {
+  drag = { x: event.offsetX, y: event.offsetY, moved: false };
+  canvas.setPointerCapture(event.pointerId);
+};
+canvas.onpointermove = event => {
+  if (!view) return;
+  if (drag) {
+    const dx = event.offsetX - drag.x, dy = event.offsetY - drag.y;
+    if (drag.moved || Math.hypot(dx, dy) > 4) {
+      view = { scale: view.scale, x: view.x + dx, y: view.y + dy };
+      drag = { x: event.offsetX, y: event.offsetY, moved: true };
+    }
+    return;
+  }
+  const x = (event.offsetX - view.x) / view.scale, y = (event.offsetY - view.y) / view.scale;
+  const at = spot(x, y);
+  $("spot").textContent = at < 0 ? "" : `Pointer at x ${Math.round(x)}, y ${Math.round(y)}: ${whole(visits[at])} moves spent here`;
+};
+canvas.onpointerup = event => {
+  if (drag && !drag.moved) {
+    let near = 14, hit = null;
+    for (const [id, { last }] of agents) {
+      const away = Math.hypot(X(last) * view.scale + view.x - event.offsetX, Y(last) * view.scale + view.y - event.offsetY);
+      if (away < near) { near = away; hit = id; }
+    }
+    if (hit !== null) choose(hit);
+  }
+  drag = null;
+};
+canvas.onpointercancel = () => { drag = null; };
+
+poll();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

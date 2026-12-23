@@ -1,0 +1,41 @@
+---
+description: Delete-first quality bar — thin layers, typed shapes, no wrappers or silent catch
+alwaysApply: true
+---
+
+# No slop
+
+Delete first. Extra fields, tables, classes, files, and shims “just in case” are slop. Migrate and drop the old path.
+
+Stay in the named change. No drive-by docs or neighbor packages.
+
+Copy the cleanest sibling before inventing a parser, settings group, CLI verb, or health path.
+
+## Class shape
+
+Types read as the domain. Behavior lives on the object. No forwarding methods, empty subclasses, or stringly dispatch when a property, `StrEnum`, or the agent registry fits. `Agent` exists because random and ppo are real implementors — do not add a third base for one caller.
+
+## Fail closed
+
+Do not re-validate what `Settings`, cyclopts, or Pydantic already typed. Do not catch an error you raised so you can re-parse it. Unknown config keys are errors, not dropped fields.
+
+## Do not wrap ugliness
+
+Fix the shape. Required constructor deps, not optional `None` factories. No function whose whole body delegates — inline it. Exception: `cli.py` cyclopts bindings may call one adapter function.
+
+## Seams
+
+| Layer | Owns |
+| --- | --- |
+| `cli.py` | Parse args, print, exit code |
+| `adapters/cli` | CLI workflows |
+| `settings.py` | `NOITA_RL_` pydantic-settings |
+| `adapters/catalog` | Room/course JSON |
+| `adapters/game` | Process, file channel, `modsettings.bin` |
+| `adapters/gym` | Gymnasium `reset`/`step` |
+| `agents` | Policy; register by name |
+| `training` | Loop |
+| `game/mod` | Rewards, events, rooms — amounts stay in the Lua `agents.md` names |
+| verify | `noita-rl verify` manufactured checks; assert return or error |
+
+`try` only at process, file, and game-binary boundaries. Noise: [no-comments](../../.claude/skills/no-comments/SKILL.md).

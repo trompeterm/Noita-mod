@@ -1,32 +1,26 @@
 [project]
 name = "noita-rl"
 version = "0.1.0"
-description = "Noita room and course editor mod, live-game Gymnasium environment, and plug-in RL agents."
+description = "Noita room editor mod, headless Gymnasium training on Rosie, and plug-in RL agents."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "gymnasium>=1.0",
     "numpy>=1.26",
-    "pillow>=10",
     "pydantic>=2.14",
     "pydantic-settings>=2.16",
-    "pywin32>=306; sys_platform == 'win32'",
-    "mss>=9.0; sys_platform == 'win32'",
+    "cyclopts>=5.8.1",
 ]
 
 [project.scripts]
 noita-rl = "noita_rl.cli:main"
 
 [project.optional-dependencies]
-training = ["stable-baselines3>=2.7,<3", "imageio>=2.34", "imageio-ffmpeg>=0.5"]
+training = ["torch>=2.2"]
 tracking = ["mlflow>=2.14", "matplotlib>=3.8"]
 
 [dependency-groups]
-dev = [
-    "lupa>=2.8",
-    "pytest>=8",
-    "ruff>=0.8",
-]
+dev = ["ruff>=0.8", "pillow>=10.0"]
 
 [build-system]
 requires = ["hatchling"]
@@ -38,15 +32,31 @@ packages = ["src/noita_rl"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
-ignore = ["E501"]
+select = ["ALL"]
+ignore = ["D", "DOC", "COM812", "ISC001", "CPY001", "T20"]
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-markers = [
-    "game: requires a local Noita install and launches the game",
-]
-addopts = "-m 'not game'"
+[tool.ruff.lint.per-file-ignores]
+"src/noita_rl/agents/base.py" = ["B027"]
+"src/noita_rl/catalog/*.py" = ["S311"]
+"src/noita_rl/generator.py" = ["S311"]
+"src/noita_rl/agents/*.py" = ["S311"]
+"src/noita_rl/verify.py" = ["S311", "SLF001"]
+"src/noita_rl/env.py" = ["S311", "PLR0913"]
+"src/noita_rl/catalog/cave.py" = ["PLR0913", "PLR0917"]
+"src/noita_rl/cli/*.py" = ["TC003", "PLR0913", "S603"]
+"src/noita_rl/levels/cli.py" = ["PLR0913"]
+"src/noita_rl/game/headless_instance.py" = ["S603", "PLW1509"]
+"src/noita_rl/game/x11_video.py" = ["S603"]
+"scripts/watch_swarm.py" = ["INP001", "PLR2004", "S101", "S603", "SIM115"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"future".msg = "Use normal annotations with quote-annotations"
+
+[tool.ruff.lint.flake8-type-checking]
+quote-annotations = true

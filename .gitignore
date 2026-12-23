@@ -12,3 +12,7 @@ build/
 mlruns/
 outputs/
 runs/
+output/
+game/rooms/editor/
+game/rooms/room-*.json
+game/courses/

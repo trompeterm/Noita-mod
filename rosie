@@ -1,0 +1,407 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=noita-rl
+#SBATCH --partition=batch
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=32
+#SBATCH --mem=48G
+#SBATCH --gres=gpu:1
+#SBATCH --time=12:00:00
+#SBATCH --output=output/jobs/%j.out
+#SBATCH --signal=B:TERM@120
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")" && pwd)
+CMD="${1:-train}"
+[ $# -gt 0 ] && shift
+
+checksum() { sha256sum "$1" | awk '{print $1}'; }
+
+find_noita() {
+  if [ -n "${NOITA:-}" ] && [ -d "$NOITA" ]; then
+    echo "$NOITA"
+    return
+  fi
+  local d
+  for d in \
+    "/c/Program Files (x86)/Steam/steamapps/common/Noita" \
+    "$HOME/.steam/steam/steamapps/common/Noita" \
+    "$HOME/noita/game"; do
+    if [ -d "$d" ]; then
+      echo "$d"
+      return
+    fi
+  done
+  echo "Set NOITA to your Noita install directory" >&2
+  exit 1
+}
+
+find_game() {
+  NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
+  if [ -n "${GAME:-}" ] && [ -f "$GAME/noita.exe" ]; then
+    echo "$GAME"
+    return
+  fi
+  local d
+  for d in "$HOME/noita/game" "$NOITA_SHARED/game"; do
+    if [ -f "$d/noita.exe" ]; then
+      echo "$d"
+      return
+    fi
+  done
+  echo "No Noita with noita.exe under ~/noita/game or $NOITA_SHARED/game." >&2
+  echo "Place noita-game.tar.gz there and run: bash rosie setup-game" >&2
+  exit 1
+}
+
+unpack_game_tar() {
+  local tar=$1 dest=$2 stamp=$3
+  local sum
+  sum=$(checksum "$tar")
+  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$sum" ] && [ -f "$dest/noita.exe" ]; then
+    echo "Game up to date: $dest"
+    return 0
+  fi
+  rm -rf "$dest" && mkdir -p "$dest"
+  tar -xzf "$tar" -C "$dest"
+  echo "$sum" > "$stamp"
+  echo "Game ready: $dest"
+}
+
+nvidia32_dir() {
+  local VERSION OUT WORK RUN lib shared
+  VERSION=${VERSION:-$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)}
+  shared=$NOITA_SHARED
+  OUT=$shared/nvidia32/$VERSION
+  if [ -f "$OUT/10_nvidia.json" ]; then
+    echo "$OUT"
+    return
+  fi
+  mkdir -p "$shared/nvidia32" 2>/dev/null || true
+  if [ ! -w "$shared/nvidia32" ]; then
+    shared=$HOME/noita
+    OUT=$shared/nvidia32/$VERSION
+    if [ -f "$OUT/10_nvidia.json" ]; then
+      echo "$OUT"
+      return
+    fi
+    mkdir -p "$shared/nvidia32"
+  fi
+  exec 9>"$shared/nvidia32/.$VERSION.lock"
+  flock 9
+  if [ -f "$OUT/10_nvidia.json" ]; then
+    echo "$OUT"
+    return
+  fi
+  echo "Unpacking 32-bit NVIDIA driver $VERSION libraries into $OUT" >&2
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/nvidia32.XXXXXX")
+  trap 'rm -rf "$WORK"' RETURN
+  RUN=NVIDIA-Linux-x86_64-$VERSION.run
+  curl -fsSL -o "$WORK/$RUN" "https://us.download.nvidia.com/XFree86/Linux-x86_64/$VERSION/$RUN"
+  sh "$WORK/$RUN" --extract-only --target "$WORK/nv" >/dev/null
+  mkdir -p "$OUT"
+  for lib in libEGL_nvidia libGLX_nvidia libnvidia-eglcore libnvidia-glcore libnvidia-glsi libnvidia-tls \
+             libnvidia-gpucomp libnvidia-glvkspirv; do
+    [ -f "$WORK/nv/32/$lib.so.$VERSION" ] && cp "$WORK/nv/32/$lib.so.$VERSION" "$OUT/"
+  done
+  ln -sf "libEGL_nvidia.so.$VERSION" "$OUT/libEGL_nvidia.so.0"
+  ln -sf "libGLX_nvidia.so.$VERSION" "$OUT/libGLX_nvidia.so.0"
+  echo '{"file_format_version":"1.0.0","ICD":{"library_path":"libEGL_nvidia.so.0"}}' > "$OUT/10_nvidia.json"
+  echo "$OUT"
+}
+
+rosie_default_gpu() {
+  if [ -n "${GPU+set}" ]; then
+    return
+  fi
+  if [ -n "${SLURM_JOB_GPUS:-}${CUDA_VISIBLE_DEVICES:-}" ] && command -v nvidia-smi >/dev/null 2>&1; then
+    GPU=1
+  elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+    GPU=1
+  else
+    GPU=0
+  fi
+}
+
+_rosie_job() {
+  export NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
+  umask 000
+  SIF=${SIF:-$NOITA_SHARED/noita-headless.sif}
+  GAME=${GAME:-}
+  if [ "${REQUIRE_GAME:-1}" = 1 ]; then
+    GAME=$(find_game)
+  fi
+  REPO=${REPO:-${SLURM_SUBMIT_DIR:-$ROOT}}
+  [ -f "$REPO/src/noita_rl/cli/__init__.py" ] || {
+    echo "Submit from your repo clone (or set REPO); missing $REPO/src/noita_rl/cli/__init__.py"
+    exit 1
+  }
+  mkdir -p "$REPO/output/jobs" "$REPO/output/runs"
+  WHO=${USER%%@*}
+  RUNS=$NOITA_SHARED/runs/$WHO
+  RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-${SLURM_JOB_ID:-local}
+  LOCAL_RUN=$REPO/output/runs/$RUN
+  SHARED_RUN=$RUNS/$RUN
+  mkdir -p "$LOCAL_RUN" "$RUNS"
+  if [ -z "${MLFLOW_TRACKING_URI+set}" ]; then
+    mkdir -p "$NOITA_SHARED/mlflow" "$NOITA_SHARED/backups"
+    MLFLOW_TRACKING_URI="sqlite:///$NOITA_SHARED/mlflow/mlflow.db?timeout=60"
+    if [ ! -s "$NOITA_SHARED/mlflow/mlflow.db" ]; then
+      (flock 9
+        touch "$NOITA_SHARED/mlflow/mlflow.db"
+        chmod a+rw "$NOITA_SHARED/mlflow/mlflow.db"
+        singularity exec --cleanenv --bind "$NOITA_SHARED:$NOITA_SHARED" "$SIF" \
+          mlflow db upgrade "$MLFLOW_TRACKING_URI"
+      ) 9>"$NOITA_SHARED/mlflow/.lock" || echo "Could not create MLflow database; training anyway"
+    fi
+    BACKUP=$NOITA_SHARED/backups/mlflow-$(date +%Y%m%d).db
+    if [ -w "$NOITA_SHARED/backups" ] && [ ! -e "$BACKUP" ]; then
+      python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1], timeout=60).backup(sqlite3.connect(sys.argv[2]))' \
+        "$NOITA_SHARED/mlflow/mlflow.db" "$BACKUP" || echo "Could not back up the MLflow database; training anyway"
+    fi
+  fi
+  COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || true)
+  [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] || COMMIT=$COMMIT-modified
+  SCRATCH=${SCRATCH:-${TMPDIR:-/tmp}/noita-$USER-${SLURM_JOB_ID:-local}}
+  mkdir -p "$SCRATCH"
+  trap 'rm -rf "$SCRATCH"' EXIT
+  mkdir -p "$SCRATCH/home"
+  BINDS="$REPO:/repo,$SCRATCH:/scratch,$NOITA_SHARED:$NOITA_SHARED"
+  if [ -n "$GAME" ]; then
+    BINDS="$GAME:/game:ro,$BINDS"
+  fi
+  NV=()
+  NOITA_GPU=
+  if [ "${GPU:-0}" = 1 ]; then
+    NV32=$(nvidia32_dir)
+    BINDS="$BINDS,$NV32:/nvidia32:ro"
+    NV=(--nv)
+    NOITA_GPU=auto
+    export SINGULARITYENV_LD_LIBRARY_PATH=/nvidia32
+    export SINGULARITYENV___EGL_VENDOR_LIBRARY_FILENAMES=/nvidia32/10_nvidia.json
+    export SINGULARITYENV_CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-}
+  fi
+  render=$([ "${GPU:-0}" = 1 ] && echo VirtualGL || echo llvmpipe)
+  echo "run $LOCAL_RUN  shared $SHARED_RUN  code ${COMMIT:-unknown}"
+  echo "node $(hostname)  cpus ${SLURM_CPUS_PER_TASK:-?}  gpus ${CUDA_VISIBLE_DEVICES:-none}  render $render  scratch $SCRATCH"
+  GAME_ENV=()
+  [ -n "$GAME" ] && GAME_ENV=(NOITA_GAME_DIR=/game)
+  PYDEPS=/scratch/home/.local/lib/python3.12/site-packages
+  OUT_ARGS=()
+  case "${1:-}" in
+    train|play|dump-obs|dump-obs-all|verify|evaluate|record)
+      OUT_ARGS=(--output "output/runs/$RUN")
+      ;;
+  esac
+  singularity exec --cleanenv "${NV[@]}" \
+    --bind "$BINDS" --pwd /repo "$SIF" \
+    env PIP_CACHE_DIR=/scratch/pip-cache HOME=/scratch/home \
+    /opt/venv/bin/pip install --user -q \
+      "cyclopts>=5.8.1" "pydantic>=2.14" "pydantic-settings>=2.16" "gymnasium>=1.0"
+  singularity exec --cleanenv "${NV[@]}" \
+    --bind "$BINDS" --pwd /repo "$SIF" \
+    env PYTHONPATH="$PYDEPS:/repo/src" "${GAME_ENV[@]}" NOITA_WORKDIR=/scratch/envs \
+      HOME=/scratch/home NOITA_GPU="$NOITA_GPU" MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
+      NOITA_USER="$WHO" NOITA_GIT="$COMMIT" NOITA_JOB="${SLURM_JOB_ID:-}" NOITA_RUN_DIR="$LOCAL_RUN" \
+      /opt/venv/bin/python -m noita_rl.cli "$@" "${OUT_ARGS[@]}" &
+  TRAINING=$!
+  trap 'kill -TERM $TRAINING 2>/dev/null || true' TERM INT
+  STATUS=0
+  while true; do
+    STATUS=0
+    wait $TRAINING || STATUS=$?
+    kill -0 $TRAINING 2>/dev/null || break
+  done
+  if [ -d "$LOCAL_RUN" ]; then
+    mkdir -p "$SHARED_RUN"
+    cp -a "$LOCAL_RUN"/. "$SHARED_RUN"/ || echo "Could not copy run to $SHARED_RUN"
+  fi
+  if [ -n "${SLURM_JOB_ID:-}" ]; then
+    [ -d "$LOCAL_RUN" ] && ln -sfn "$REPO/output/jobs/${SLURM_JOB_ID}.out" "$LOCAL_RUN/job.out"
+    [ -d "$SHARED_RUN" ] && ln -sfn "$REPO/output/jobs/${SLURM_JOB_ID}.out" "$SHARED_RUN/job.out"
+  fi
+  exit $STATUS
+}
+
+case "$CMD" in
+package)
+  cd "$ROOT"
+  BUILD_IMAGE=0
+  for arg in "$@"; do
+    [ "$arg" = --image ] && BUILD_IMAGE=1
+  done
+  NOITA_DIR=$(find_noita)
+  DIST=$ROOT/output/dist
+  mkdir -p "$DIST"
+  GAME_TAR=$DIST/noita-game.tar.gz
+  if [ ! -f "$GAME_TAR" ] || [ "$NOITA_DIR" -nt "$GAME_TAR" ]; then
+    tar -C "$NOITA_DIR" --exclude=./mods/noita_rl --exclude=./logger.txt --exclude='./crashes/*' \
+      -czf "$GAME_TAR" .
+    echo "Wrote $GAME_TAR"
+  else
+    echo "Up to date: $GAME_TAR"
+  fi
+  if [ "$BUILD_IMAGE" = 1 ]; then
+    ID_FILE=$DIST/.image-id
+    NEW_ID=$(docker build -q -t noita-headless:latest - < "$ROOT/Dockerfile")
+    if [ ! -f "$ID_FILE" ] || [ "$(cat "$ID_FILE")" != "$NEW_ID" ]; then
+      docker save noita-headless:latest | gzip -1 > "$DIST/noita-headless.tar.gz"
+      echo "$NEW_ID" > "$ID_FILE"
+      echo "Wrote $DIST/noita-headless.tar.gz"
+    else
+      echo "Up to date: $DIST/noita-headless.tar.gz"
+    fi
+  fi
+  ls -lh "$DIST"
+  echo "Next: scp $DIST/* <you>@dh-mgmt1.hpc.msoe.edu:~/noita/   (see docs/rosie.md)"
+  ;;
+
+setup-game)
+  NOITA_HOME=${NOITA_HOME:-$HOME/noita}
+  NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
+  umask 000
+  if [ -f "$NOITA_SHARED/noita-game.tar.gz" ]; then
+    unpack_game_tar "$NOITA_SHARED/noita-game.tar.gz" "$NOITA_SHARED/game" "$NOITA_SHARED/game/.from"
+    exit 0
+  fi
+  if [ -f "$NOITA_HOME/noita-game.tar.gz" ]; then
+    unpack_game_tar "$NOITA_HOME/noita-game.tar.gz" "$NOITA_HOME/game" "$NOITA_HOME/game/.from"
+    exit 0
+  fi
+  echo "Missing noita-game.tar.gz in $NOITA_SHARED or $NOITA_HOME" >&2
+  exit 1
+  ;;
+
+setup)
+  NOITA_HOME=${NOITA_HOME:-$HOME/noita}
+  NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
+  umask 000
+  cd "$NOITA_HOME"
+  GAME_TAR=noita-game.tar.gz
+  STAMP=game/.from
+  if [ -f "$GAME_TAR" ]; then
+    unpack_game_tar "$NOITA_HOME/$GAME_TAR" "$NOITA_HOME/game" "$NOITA_HOME/game/.from"
+  fi
+  TAR=""
+  [ -f noita-headless.tar.gz ] && TAR=noita-headless.tar.gz
+  [ -f noita-headless.tar ] && TAR=noita-headless.tar
+  if [ -z "$TAR" ]; then
+    echo "No container archive; using team image at $NOITA_SHARED/noita-headless.sif"
+    exit 0
+  fi
+  SUM=$(checksum "$TAR")
+  ID_FILE=$NOITA_SHARED/noita-headless.sif.id
+  if [ -f "$NOITA_SHARED/noita-headless.sif" ] && [ -f "$ID_FILE" ] && [ "$(cat "$ID_FILE")" = "$SUM" ]; then
+    echo "SIF up to date: $NOITA_SHARED/noita-headless.sif"
+    [ "${CLEAN:-0}" = 1 ] && rm -f noita-headless.tar noita-headless.tar.gz "$GAME_TAR"
+    exit 0
+  fi
+  [ "$TAR" = noita-headless.tar.gz ] && gunzip -f noita-headless.tar.gz && TAR=noita-headless.tar
+  export SINGULARITY_TMPDIR=${SINGULARITY_TMPDIR:-$NOITA_HOME/.singularity/tmp}
+  export SINGULARITY_CACHEDIR=${SINGULARITY_CACHEDIR:-$NOITA_HOME/.singularity/cache}
+  mkdir -p "$SINGULARITY_TMPDIR" "$SINGULARITY_CACHEDIR"
+  singularity build --force "$SINGULARITY_TMPDIR/new.sif" "docker-archive://$NOITA_HOME/noita-headless.tar"
+  singularity exec "$SINGULARITY_TMPDIR/new.sif" sh -c 'wine --version && python -c "import torch, mlflow"'
+  cp "$SINGULARITY_TMPDIR/new.sif" "$NOITA_SHARED/.new-$$.sif"
+  mv -f "$NOITA_SHARED/.new-$$.sif" "$NOITA_SHARED/noita-headless.sif"
+  echo "$SUM" > "$ID_FILE"
+  rm -rf "$SINGULARITY_TMPDIR"
+  [ "${CLEAN:-0}" = 1 ] && rm -f noita-headless.tar "$GAME_TAR"
+  echo "Ready: $NOITA_SHARED/noita-headless.sif"
+  ;;
+
+mlflow)
+  NOITA_SHARED=${NOITA_SHARED:-/data/ai_club/noita-rl}
+  umask 000
+  PORT=${PORT:-$((20000 + $(id -u) % 20000))}
+  echo "On your laptop:  ssh -N -L 5000:127.0.0.1:$PORT $(hostname -f)     then open http://localhost:5000"
+  exec singularity exec --cleanenv --bind "$NOITA_SHARED:$NOITA_SHARED" "$NOITA_SHARED/noita-headless.sif" \
+    mlflow server --host 127.0.0.1 --port "$PORT" --workers 1 \
+    --backend-store-uri "sqlite:///$NOITA_SHARED/mlflow/mlflow.db?timeout=60" \
+    --default-artifact-root "$NOITA_SHARED/mlflow/artifacts"
+  ;;
+
+train)
+  rosie_default_gpu
+  NAME=${NAME:-rosie}
+  _rosie_job train --config "${CONFIG:-configs/ppo_mines.toml}" \
+    --num-envs "${NUM_ENVS:-14}" \
+    ${STEPS:+--steps "$STEPS"} ${SEED:+--seed "$SEED"} ${EXTRA:-}
+  ;;
+
+dump)
+  rosie_default_gpu
+  NAME=${NAME:-dump-obs}
+  _rosie_job dump-obs --course "${COURSE:-flat}" --room "${ROOM:-1}" \
+    --world "${WORLD:-skills}" ${EXTRA:-}
+  ;;
+
+dump-all)
+  rosie_default_gpu
+  NAME=${NAME:-dump-all}
+  _rosie_job dump-obs-all --room "${ROOM:-1}" ${EXTRA:-}
+  ;;
+
+verify)
+  HEADLESS=${HEADLESS:-1}
+  if [ "$HEADLESS" = 1 ]; then
+    rosie_default_gpu
+    REQUIRE_GAME=1 _rosie_job verify --headless
+  else
+    GPU=${GPU:-0}
+    REQUIRE_GAME=0 _rosie_job verify
+  fi
+  ;;
+
+evaluate)
+  rosie_default_gpu
+  NAME=${NAME:-evaluate}
+  if [ -z "${CHECKPOINT:-}" ] && [ -z "${AGENT:-}" ]; then
+    echo "set CHECKPOINT to a run checkpoint directory (e.g. latest) or AGENT=prior|random" >&2
+    exit 1
+  fi
+  _rosie_job evaluate ${CHECKPOINT:+"$CHECKPOINT"} ${AGENT:+--agent "$AGENT"} \
+    ${EPISODES:+--episodes "$EPISODES"} ${EXTRA:-}
+  ;;
+
+record)
+  rosie_default_gpu
+  NAME=${NAME:-record}
+  if [ -n "${CHECKPOINT:-}" ]; then
+    _rosie_job record "$CHECKPOINT" ${COURSE:+--course "$COURSE"} ${ROOM:+--room "$ROOM"} \
+      ${WORLD:+--world "$WORLD"} ${STEPS:+--steps "$STEPS"} ${EXTRA:-}
+  else
+    _rosie_job record --agent "${AGENT:-random}" --world "${WORLD:-skills}" \
+      ${COURSE:+--course "$COURSE"} ${ROOM:+--room "$ROOM"} \
+      ${STEPS:+--steps "$STEPS"} ${EXTRA:-}
+  fi
+  ;;
+
+play)
+  rosie_default_gpu
+  NAME=${NAME:-play}
+  _rosie_job play ${CHECKPOINT:+"$CHECKPOINT"} --world "${WORLD:-mines}" \
+    --agent "${AGENT:-random}" --video ${EPISODES:+--episodes "$EPISODES"} \
+    ${STEPS:+--steps "$STEPS"} ${SEED:+--seed "$SEED"} ${EXTRA:-}
+  ;;
+
+build-image)
+  exec bash "$ROOT/scripts/rebuild-headless-sif.sh"
+  ;;
+
+*)
+  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record|play]" >&2
+  echo "  sbatch rosie          train (default)" >&2
+  echo "  sbatch rosie dump       live dump-obs one course (COURSE=flat|lava|water|enemies)" >&2
+  echo "  WORLD=mines sbatch rosie dump EXTRA='--video'  vanilla mines spawn" >&2
+  echo "  sbatch rosie dump-all   all builtins + combat buttons + polar (GPU)" >&2
+  echo "  sbatch rosie verify   manufactured verify + live dump (HEADLESS=0 for Python only)" >&2
+  echo "  sbatch rosie evaluate CHECKPOINT=.../latest  evaluation on cluster" >&2
+  echo "  CHECKPOINT=.../latest EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate" >&2
+  echo "  AGENT=random EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate" >&2
+  echo "  CHECKPOINT=.../latest COURSE=flat EXTRA='--video' sbatch rosie record  MP4 of trained agent" >&2
+  echo "  WORLD=mines STEPS=200 sbatch rosie play   random in vanilla mines (video)" >&2
+  echo "  CONFIG=configs/ppo_mines.toml NAME=mines-ppo SEED=0 sbatch rosie train" >&2
+  exit 1
+  ;;
+esac

@@ -1,0 +1,8 @@
+---
+description: Ground agent/reward/train edits in docs/index (technique, situation, Sutton)
+globs: src/noita_rl/agents/**,src/noita_rl/training/**,game/mod/files/env/**,configs/**/*.toml
+---
+
+# RL index
+
+Before changing a learner, reward, discount, GAE, observation packing, action heads, or episode rule, read [docs/index/README.md](../../docs/index/README.md) and the matching page. State the technique, the situation it was shown in, and the Sutton handle. The index is facts, not Take/Leave. Amounts stay in the Lua [agents.md](../../agents.md) names.

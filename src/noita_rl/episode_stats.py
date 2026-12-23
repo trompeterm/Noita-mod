@@ -1,7 +1,3 @@
-"""Per-episode HP, damage and gold tracking for terminal info and episodes.csv."""
-
-from __future__ import annotations
-
 from dataclasses import dataclass
 
 
