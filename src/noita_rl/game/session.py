@@ -49,10 +49,9 @@ def open_headless(
         world=params.world,
         gpu="" if params.fast else gpu_device(resolve_gpu(params), index),
         fast=params.fast,
-        draw=params.draw,
     )
     return CourseEnv(
-        HeadlessGame(instance, step_timeout_s=10.0 if params.fast and not params.draw else 60.0),
+        HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0),
         curriculum=curriculum,
         room=params.room,
         action_repeat=params.action_repeat,

@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+TEXT_ADDRESS = 0x400C00
+
 PATCHES = {
     "nowait": [("66 0f 2f d0 76 67 8b 07", "66 0f 2f d0 eb 67 8b 07")],
     "noswap": [
@@ -190,3 +192,12 @@ def patch_exe(exe: bytes, names: "Iterable[str]") -> bytes:
                 raise ValueError(msg)
             exe = exe.replace(old, new)
     return exe
+
+
+def undo_edits(exe: bytes, names: "Iterable[str]") -> list[tuple[int, bytes, bytes]]:
+    edits = []
+    for name in names:
+        for texts in PATCHES[name]:
+            old, new = map(bytes.fromhex, texts)
+            edits.append((TEXT_ADDRESS + exe.index(old), new, old))
+    return edits

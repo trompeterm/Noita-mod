@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
     from noita_rl.game.modsettings import Value
 
-from noita_rl.game.exe_patch import PATCHES, patch_exe
+from noita_rl.game.exe_patch import PATCHES, patch_exe, undo_edits
 from noita_rl.game.provision import provision
 
 MOD_SOURCE = Path(__file__).resolve().parents[3] / "game" / "mod"
@@ -40,7 +40,6 @@ class NoitaInstance:
         prefix_template: Path | None = None,
         gpu: str = "",
         fast: bool = False,
-        draw: bool = False,
         log: "Callable[[str], None]" = print,
     ) -> None:
         self.game_dir = Path(game_dir)
@@ -53,7 +52,6 @@ class NoitaInstance:
         self.world_seed: int | None = None
         self.gpu = gpu
         self.fast = fast
-        self.draw = draw
         self.mod_source = Path(mod_source)
         self.shared = self.workdir.parent / "noita_rl_shared"
         self.prefix_template = Path(prefix_template or self.shared / "wine_prefix_template")
@@ -129,8 +127,7 @@ class NoitaInstance:
         if self.fast:
             exe = self.game / "noita.exe"
             exe.unlink()
-            names = [name for name in PATCHES if not self.draw or name not in DRAW_OFF]
-            exe.write_bytes(patch_exe((self.game_dir / "noita.exe").read_bytes(), names))
+            exe.write_bytes(patch_exe((self.game_dir / "noita.exe").read_bytes(), PATCHES))
         mod = self.game / "mods" / "noita_rl"
         shutil.copytree(self.mod_source, mod)
         xml = (mod / "mod.xml").read_text(encoding="utf-8")
@@ -225,6 +222,26 @@ class NoitaInstance:
 
     def running(self) -> bool:
         return self._wine is not None and self._wine.poll() is None
+
+    def _noita_pid(self) -> int:
+        for comm in Path("/proc").glob("[0-9]*/comm"):
+            with contextlib.suppress(OSError):
+                process = comm.parent
+                if comm.read_text() == "noita.exe\n" and (process / "cwd").samefile(self.game):
+                    return int(process.name)
+        msg = f"No running noita.exe in {self.game}"
+        raise RuntimeError(msg)
+
+    def start_drawing(self) -> None:
+        edits = undo_edits((self.game_dir / "noita.exe").read_bytes(), DRAW_OFF)
+        with Path(f"/proc/{self._noita_pid()}/mem").open("r+b", buffering=0) as memory:
+            for address, old, new in edits:
+                memory.seek(address)
+                if memory.read(len(old)) != old:
+                    msg = f"Can't switch drawing on: unexpected code at {address:#x}"
+                    raise RuntimeError(msg)
+                memory.seek(address)
+                memory.write(new)
 
     def close(self) -> None:
         if self._wine is not None:

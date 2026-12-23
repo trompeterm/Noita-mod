@@ -1,4 +1,5 @@
 import csv
+import ctypes
 import json
 import random
 import time
@@ -18,6 +19,8 @@ if TYPE_CHECKING:
 
 HEADS = ("move", "vert", "aim_bin", "aim_r", "fire", "alt", "wand", "shop")
 FRAMES_PER_S = 60
+WARM_UP_MOVES = 30
+PR_SET_CHILD_SUBREAPER = 36
 
 
 class Move(NamedTuple):
@@ -71,13 +74,15 @@ def attempt_world(attempt: Attempt) -> int:
 
 
 def play_moves(
-    env: "CourseEnv", moves: list[Move], first: int, last: int, video: Path | None
+    env: "CourseEnv", moves: list[Move], first: int, last: int, video: Path
 ) -> int | None:
     recorder: X11Recorder | None = None
     due = 0.0
     try:
         for index, move in enumerate(moves[: last + 1]):
-            if index == first and video is not None:
+            if index == max(0, first - WARM_UP_MOVES):
+                env.game.start_drawing()
+            if index == first:
                 recorder = X11Recorder(*env.game.capture, video)
                 recorder.start()
                 due = time.monotonic()
@@ -109,7 +114,7 @@ def replay(
     if params.world != "mines" or not params.fast:
         print("Only fast Mines runs can be played again")
         return 1
-    params.draw = True
+    params.render_threads = 8
     attempt = find_attempt(run / "trace.csv", step)
     target = next(i for i, move in enumerate(attempt.moves) if move.step == step)
     first, last = max(0, target - before), min(len(attempt.moves) - 1, target + after)
@@ -122,6 +127,7 @@ def replay(
         f"playing {last + 1} moves, filming from move {first}",
         flush=True,
     )
+    ctypes.CDLL("libc.so.6").prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
     env = open_headless(*resolve_headless_paths(game_dir, workdir), params)
     try:
         env.reset(options={"world_seed": seed})
