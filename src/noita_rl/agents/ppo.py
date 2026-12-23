@@ -109,7 +109,7 @@ class CombatEncoder(nn.Module):
         self.body = mlp([PREFIX_SIZE, hidden, hidden])
         self.enemy = mlp([4, hidden, hidden])
         self.gold = mlp([3, hidden, hidden])
-        self.terrain = mlp([RAYS * 3, hidden, hidden])
+        self.terrain = mlp([RAYS * 2, hidden, hidden])
         self.fuse = mlp([hidden * 4, hidden, hidden])
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:

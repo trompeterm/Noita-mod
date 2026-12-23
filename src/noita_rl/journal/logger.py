@@ -14,7 +14,7 @@ _RAY_RIGHT = 0
 _RAY_DOWN_RIGHT = 3
 _RAY_DOWN = 4
 _RAY_LEFT = 8
-_STAIN_BITS = (Stain.WET, Stain.OIL, Stain.ACID, Stain.FIRE)
+_STAIN_BITS = (Stain.WET, Stain.OIL, Stain.TOXIC, Stain.FIRE)
 
 TRACE_FIELDS = [
     "step",
@@ -37,6 +37,8 @@ TRACE_FIELDS = [
     "held_kind",
     "wand_spells",
     "stains",
+    "air",
+    "flight",
     "on_ground",
     "in_workshop",
     "enemies_alive",
@@ -276,6 +278,8 @@ class RunLogger:
                 "held_kind": packet.held_kind.name,
                 "wand_spells": ",".join(str(spell) for spell in packet.wand_spells if spell),
                 "stains": _stain_names(packet.stains),
+                "air": round(packet.air, 3),
+                "flight": round(packet.flight, 3),
                 "on_ground": packet.on_ground,
                 "in_workshop": packet.in_workshop,
                 "enemies_alive": packet.enemies_alive,

@@ -144,6 +144,9 @@ def test_sensor_and_spaces() -> None:
     vec = sensor_vector(packet)
     check("sensor.dim", vec.shape == (SENSOR_VECTOR_SIZE,))
     check("sensor.finite", bool(np.all(np.isfinite(vec))))
+    for name in ("air", "flight", "y"):
+        changed = sensor_vector(replace(packet, **{name: getattr(packet, name) / 2})) != vec
+        check(f"sensor.{name}", changed.sum() == 1)
     combat = replace(
         packet_from_fixture(),
         objective=Objective.KILL_ALL,

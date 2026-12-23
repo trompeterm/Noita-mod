@@ -2,7 +2,7 @@
 
 Sutton: \(S_t\) must be Markov for \(v_\pi(s)\) to be well-defined as a function of \(s\). Pixels, RAM, rays, and entity lists are different feature maps of the same physics.
 
-**Here.** Structured packet, not RGB. `sensor_vector`: body (hp, gold, velocities, on_ground, mana, workshop, depth, …), padded enemy slots (dx, dy, hp, …), gold slots, two 16-ray fans (distance + material class), 5×5 `material_patch`. Mines `depth` is 0 for `y < 0` and `1 + floor(y / 512)` underground; skills still `floor(y / 512)`. `biome_id` is the first `EditorModel.biome_keys` match on `BiomeMapGetName` (0 if none). Loadout is applied in Lua (`LIGHT_BULLET`). Editor paints 8 material classes on 32×20 for skills. Mines fills the same 5×5 from live `RaytraceSurfaces` (air / rock / liquid at 16 px), not editor tiles.
+**Here.** Structured packet, not RGB. `sensor_vector`: body (hp, gold, velocities, on_ground, mana, workshop, depth, …), padded enemy slots (dx, dy, hp, …), gold slots, air and flight energy, exact `y`, two 16-ray fans (distance to rock and to liquid, up to 512), 5×5 `material_patch`. Mines `depth` is 0 for `y < 0` and `1 + floor(y / 512)` underground; skills still `floor(y / 512)`. `biome_id` is the first `EditorModel.biome_keys` match on `BiomeMapGetName` (0 if none). Loadout is applied in Lua (`LIGHT_BULLET`). Editor paints 8 material classes on 32×20 for skills. Mines fills the same 5×5 from live `RaytraceSurfaces` (air / rock / liquid at 16 px), not editor tiles.
 
 ## Digital / complete-enough state vs pixels
 
@@ -96,7 +96,7 @@ Source: Noita Entangled Worlds `world_ffi` / `ChunkMap`, [IntQuant/noita_entangl
 
 **Works when.** You need class identity on a neighborhood, not a hit distance. `RaytraceSurfaces` does not yield a 24-class crop at 4 px. Unrestricted Lua is the same privilege the file channel already uses.
 
-**Here.** Rays + material on hit. Mines 5×5 occupancy is `RaytraceSurfaces` / `RaytraceSurfacesAndLiquiform`, not FFI `ChunkMap`.
+**Here.** Rays give distances only. Mines 5×5 occupancy is `RaytraceSurfaces` / `RaytraceSurfacesAndLiquiform`, not FFI `ChunkMap`.
 
 ## Memory / frame stack
 

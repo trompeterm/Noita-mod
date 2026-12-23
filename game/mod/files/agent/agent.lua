@@ -2,7 +2,9 @@ NoitaAgent = {}
 local A = NoitaAgent
 local bit = bit
 
-A.VERSION = 5
+dofile_once("data/scripts/status_effects/status_list.lua")
+
+A.VERSION = 6
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
@@ -11,7 +13,8 @@ A.CELL = 2
 A.COLS = 96
 A.ORIGIN_X, A.ORIGIN_Y = 1, 1
 A.RAYS = 16
-A.RAY_RANGE = 160
+A.RAY_RANGE = 512
+A.TARGET_RANGE = 160
 A.ENEMY_SLOTS = 8
 A.GOLD_SLOTS = 4
 A.FLY_LEAD = 20
@@ -120,7 +123,7 @@ function A.pack(s)
     w:u8(A.RAYS)
     for i = 1, A.RAYS do w:u16(s.rays[i] * 10) end
     for i = 1, A.RAYS do w:u16(s.liquid_rays[i] * 10) end
-    for i = 1, A.RAYS do w:u8((s.ray_materials or {})[i] or 1) end
+    w:u8(s.air * 255); w:u8(s.flight * 255)
     w:u8(s.echo_aim_bin or 0)
     w:u8(s.echo_aim_r or 0)
     w:u8(s.in_workshop and 1 or 0)
@@ -200,16 +203,27 @@ function A.select_slot(player, slot)
     end
 end
 
+local STAINS = {WET = 1, OILED = 2, RADIOACTIVE = 4}
+local ON_FIRE = 8
+
 function A.stain_flags(player)
-    local stains = EntityGetComponent(player, "CharacterStainEffectsComponent")
-    if not stains then return 0 end
     local flags = 0
-    local function on(name, bit) if ComponentGetValue2(stains[1], name) then flags = flags + bit end end
-    on("m_stains_water", 1)
-    on("m_stains_oil", 2)
-    on("m_stains_acid", 4)
-    on("m_stains_fire", 8)
+    local damage = first(player, "DamageModelComponent")
+    if damage and ComponentGetValue2(damage, "is_on_fire") then flags = ON_FIRE end
+    local status = first(player, "StatusEffectDataComponent")
+    if not status then return flags end
+    local amounts = ComponentGetValue2(status, "stain_effects")
+    for i, effect in ipairs(status_effects) do
+        local bit = STAINS[effect.id]
+        if bit and (amounts[i + 1] or 0) > 0 then flags = flags + bit end
+    end
     return flags
+end
+
+function A.air(player)
+    local damage = first(player, "DamageModelComponent")
+    if not damage then return 1 end
+    return ComponentGetValue2(damage, "air_in_lungs") / ComponentGetValue2(damage, "air_in_lungs_max")
 end
 
 local function world_patch(wx, wy)
@@ -281,22 +295,11 @@ function A.quick_kinds(player)
     return out
 end
 
-local function ray_material(fn, x, y, dx, dy)
-    local ex, ey = x + dx * A.RAY_RANGE, y + dy * A.RAY_RANGE
-    local hit, hx, hy = fn(x, y, ex, ey)
-    if not hit then return 1 end
-    local mat = CellFactory_GetType(hx, hy)
-    if mat == 0 then return 1 end
-    local name = CellFactory_GetName(mat) or ""
-    if string.find(name, "lava") then return 6
-    elseif string.find(name, "water") or string.find(name, "liquid") then return 5
-    elseif string.find(name, "rock") or string.find(name, "ground") then return 2
-    elseif string.find(name, "wood") then return 3
-    elseif string.find(name, "steel") or string.find(name, "metal") then return 4
-    elseif string.find(name, "snow") or string.find(name, "ice") then return 7
-    elseif string.find(name, "gold") then return 8
-    end
-    return 2
+local ENEMY_MELEE, ENEMY_RANGED = 1, 2
+
+local function enemy_kind(entity)
+    local animal = first(entity, "AnimalAIComponent")
+    return animal and ComponentGetValue2(animal, "attack_ranged_enabled") and ENEMY_RANGED or ENEMY_MELEE
 end
 
 function A.live_targets(player, radius)
@@ -305,7 +308,7 @@ function A.live_targets(player, radius)
     for _, ent in ipairs(EntityGetInRadiusWithTag(wx, wy, radius, "enemy") or {}) do
         if ent ~= player and EntityGetIsAlive(ent) and EntityGetRootEntity(ent) ~= player then
             local ex, ey = EntityGetTransform(ent)
-            local entry = {dx = ex - wx, dy = ey - wy, kind = 1}
+            local entry = {dx = ex - wx, dy = ey - wy, kind = enemy_kind(ent)}
             entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
             entry.hp = entity_hp(ent)
             table.insert(enemies, entry)
@@ -341,12 +344,13 @@ function A.sense(ctx)
     local wx, wy = EntityGetTransform(player)
 
     local cx, cy = wx, wy - 4
-    local s = {x = wx - ctx.ox, y = wy - ctx.oy, vx = 0, vy = 0, on_ground = false}
+    local s = {x = wx - ctx.ox, y = wy - ctx.oy, vx = 0, vy = 0, on_ground = false, flight = 0}
     local character = first(player, "CharacterDataComponent")
     if character then
         s.vx, s.vy = ComponentGetValue2(character, "mVelocity")
         s.vx, s.vy = s.vx or 0, s.vy or 0
         s.on_ground = ComponentGetValue2(character, "is_on_ground") and true or false
+        s.flight = ComponentGetValue2(character, "mFlyingTimeLeft") / ComponentGetValue2(character, "fly_time_max")
     end
     s.hp, s.max_hp = entity_hp(player)
     local wallet = first(player, "WalletComponent")
@@ -364,7 +368,7 @@ function A.sense(ctx)
         s.goal_dist = math.sqrt(s.goal_dx ^ 2 + s.goal_dy ^ 2)
     end
 
-    local enemies, golds = A.live_targets(player, A.RAY_RANGE)
+    local enemies, golds = A.live_targets(player, A.TARGET_RANGE)
     if #enemies == 0 and #golds == 0 then
         for _, spawned in ipairs(ctx.spawned) do
             if EntityGetIsAlive(spawned.entity) then
@@ -373,7 +377,7 @@ function A.sense(ctx)
                 entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
                 local info = M.entities[spawned.kind]
                 if info.enemy then
-                    entry.hp = entity_hp(spawned.entity)
+                    entry.hp, entry.kind = entity_hp(spawned.entity), enemy_kind(spawned.entity)
                     table.insert(enemies, entry)
                 elseif info.gold then
                     table.insert(golds, entry)
@@ -385,18 +389,18 @@ function A.sense(ctx)
     s.enemies, s.golds = nearest(enemies, A.ENEMY_SLOTS), nearest(golds, A.GOLD_SLOTS)
     s.enemy_kinds = {}
     for i = 1, math.min(A.ENEMY_SLOTS, #s.enemies) do
-        s.enemy_kinds[i] = (enemies[i] and enemies[i].kind) or 0
+        s.enemy_kinds[i] = s.enemies[i].kind
     end
 
-    s.rays, s.liquid_rays, s.ray_materials = {}, {}, {}
+    s.rays, s.liquid_rays = {}, {}
     for i = 1, A.RAYS do
         local dx, dy = A.ray_direction(i)
         s.rays[i] = cast(RaytraceSurfaces, cx, cy, dx, dy)
         s.liquid_rays[i] = cast(RaytraceSurfacesAndLiquiform, cx, cy, dx, dy)
-        s.ray_materials[i] = ray_material(RaytraceSurfaces, cx, cy, dx, dy)
     end
     s.held_slot, s.held_kind = A.held_state(player)
     s.stains = A.stain_flags(player)
+    s.air = A.air(player)
     s.materials = A.material_patch(room, ctx.ox, ctx.oy, wx, wy, M)
     s.quick_kinds = A.quick_kinds(player)
     s.wand_spells = A.wand_spells(player)
@@ -562,9 +566,11 @@ local function write_observation(ch, bytes)
     file:close()
 end
 
-function A.exchange(ch, bytes, frame, ended_now)
-    local due = ch.lost or ch.next_frame == nil or frame >= ch.next_frame or ended_now
-    if not due then return nil end
+function A.due(ch, frame, ended_now)
+    return ch.lost or ch.next_frame == nil or frame >= ch.next_frame or ended_now
+end
+
+function A.exchange(ch, bytes, frame)
     write_observation(ch, bytes)
     local action, waited = read_action(ch), 0
     while not action and not ch.lost do

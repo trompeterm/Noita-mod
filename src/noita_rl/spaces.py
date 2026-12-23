@@ -4,14 +4,15 @@ from enum import IntEnum, StrEnum
 
 import numpy as np
 
-AGENT_VERSION = 5
+AGENT_VERSION = 6
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
 QUICK_SLOTS = 4
 WAND_SPELLS = 6
 SPELL_VOCAB = 512
-RAY_RANGE = 160.0
+RAY_RANGE = 512.0
+TARGET_RANGE = 160.0
 MATERIAL_PATCH = 5
 LOCATOR = (78, 82, AGENT_VERSION)
 
@@ -21,7 +22,7 @@ _BODY = (
     + "hh" * GOLD_SLOTS
     + "B"
     + "H" * RAYS * 2
-    + "16B3BHHB"
+    + "2B3BHHB"
     + "4B"
     + f"{'H' * WAND_SPELLS}"
     + f"{'B' * ENEMY_SLOTS}"
@@ -70,11 +71,17 @@ class HeldKind(IntEnum):
     OTHER = 3
 
 
+class EnemyKind(IntEnum):
+    NONE = 0
+    MELEE = 1
+    RANGED = 2
+
+
 class Stain(IntEnum):
     NONE = 0
     WET = 1
     OIL = 2
-    ACID = 4
+    TOXIC = 4
     FIRE = 8
 
 
@@ -157,7 +164,8 @@ class AgentPacket:
     golds: list[Target] = field(default_factory=list)
     rays: list[float] = field(default_factory=list)
     liquid_rays: list[float] = field(default_factory=list)
-    ray_materials: tuple[int, ...] = field(default_factory=tuple)
+    air: float = 1.0
+    flight: float = 1.0
     echo_aim_bin: int = 0
     echo_aim_r: int = 0
     in_workshop: bool = False
@@ -249,8 +257,8 @@ def parse_packet(data: bytes) -> AgentPacket:
     rays = [d / 10 for d in body_values[i : i + ray_count]]
     liquid = [d / 10 for d in body_values[i + ray_count : i + 2 * ray_count]]
     i += 2 * ray_count
-    ray_mats = tuple(int(v) for v in body_values[i : i + RAYS])
-    i += RAYS
+    air, flight = (v / 255 for v in body_values[i : i + 2])
+    i += 2
     echo_aim_bin = int(body_values[i])
     echo_aim_r = int(body_values[i + 1])
     meta = int(body_values[i + 2])
@@ -307,7 +315,8 @@ def parse_packet(data: bytes) -> AgentPacket:
         golds=golds,
         rays=rays,
         liquid_rays=liquid,
-        ray_materials=ray_mats,
+        air=air,
+        flight=flight,
         echo_aim_bin=echo_aim_bin,
         echo_aim_r=echo_aim_r,
         in_workshop=bool(meta & 1),
@@ -335,7 +344,7 @@ def packet_legend() -> dict[str, object]:
     }
 
 
-BODY_SIZE = 12
+BODY_SIZE = 15
 STAIN_SIZE = 4
 MATERIAL_SIZE = MATERIAL_PATCH * MATERIAL_PATCH
 META_SIZE = 5
@@ -346,12 +355,11 @@ ENEMY_START = PREFIX_SIZE
 GOLD_START = ENEMY_START + 4 * ENEMY_SLOTS
 RAY_START = GOLD_START + 3 * GOLD_SLOTS
 LIQUID_START = RAY_START + RAYS
-RAY_MAT_START = LIQUID_START + RAYS
-SENSOR_VECTOR_SIZE = RAY_MAT_START + RAYS
+SENSOR_VECTOR_SIZE = LIQUID_START + RAYS
 
 
 def sensor_vector(packet: AgentPacket) -> np.ndarray:
-    scale = RAY_RANGE
+    scale = TARGET_RANGE
     values = [
         packet.vx / 200,
         packet.vy / 200,
@@ -365,9 +373,12 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
         packet.aim_y,
         packet.held_slot / 4.0,
         float(packet.held_kind) / float(HeldKind.OTHER),
+        packet.air,
+        packet.flight,
+        packet.y / 512,
     ]
     values.extend(
-        float(packet.stains & bit != 0) for bit in (Stain.WET, Stain.OIL, Stain.ACID, Stain.FIRE)
+        float(packet.stains & bit != 0) for bit in (Stain.WET, Stain.OIL, Stain.TOXIC, Stain.FIRE)
     )
     values += [m / float(Material.GOLD) for m in packet.materials]
     values += [
@@ -389,16 +400,12 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
         e = packet.enemies[slot] if slot < len(packet.enemies) else None
         kind = packet.enemy_kinds[slot] if slot < len(packet.enemy_kinds) else 0
         if e:
-            values += [e.dx / scale, e.dy / scale, e.hp, kind / 255.0]
+            values += [e.dx / scale, e.dy / scale, e.hp, float(kind == EnemyKind.RANGED)]
         else:
             values += [0.0, 0.0, 0.0, 0.0]
     for slot in range(GOLD_SLOTS):
         g = packet.golds[slot] if slot < len(packet.golds) else None
         values += [g.dx / scale, g.dy / scale, 1.0] if g else [0.0, 0.0, 0.0]
-    values += [d / RAY_RANGE for d in packet.rays]
-    values += [d / RAY_RANGE for d in packet.liquid_rays]
-    for mat_id in packet.ray_materials[:RAYS]:
-        values.append(mat_id / float(Material.GOLD))
-    for _ in range(max(0, RAYS - len(packet.ray_materials))):
-        values.append(0.0)
+    values += [(d / RAY_RANGE) ** 0.5 for d in packet.rays]
+    values += [(d / RAY_RANGE) ** 0.5 for d in packet.liquid_rays]
     return np.asarray(values, dtype=np.float32)
