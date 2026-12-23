@@ -1,5 +1,4 @@
 import csv
-import random
 import shutil
 import sys
 import tempfile
@@ -12,29 +11,21 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from noita_rl.achievements import Achievement, Life, PathRank
 from noita_rl.agents.base import Transition
 from noita_rl.agents.ppo import _mean_present, mlp
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import agent_class
-from noita_rl.catalog.cave import (
-    SKILLS,
-    Skill,
-    air_ratio,
-    build_cave,
-    build_workshop_drill,
-    steel_ratio,
-)
-from noita_rl.catalog.curriculum import Curriculum, MixKind, Outcome, StartKind
-from noita_rl.catalog.load import load_course
-from noita_rl.catalog.nre3 import decode, encode, problem
-from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
+from noita_rl.cli.compare_cmd import reason_stats
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
     FIRE_OFF,
     FIRE_ON,
+    MOVE_LEFT,
     MOVE_RIGHT,
     MOVEMENT_ACTIONS,
     SHOP_HEAD_INDEX,
+    aim_legal_obs,
     combat_from_buttons,
     combat_to_wire,
     idle_combat_action,
@@ -44,13 +35,10 @@ from noita_rl.env import CourseEnv
 from noita_rl.episode import CourseProgress, step_from_packets
 from noita_rl.game.channel import ACT_FILE, OBS_FILE, FileChannel, button_mask
 from noita_rl.game.dump import (
-    ProbeTrace,
     aim_echo_checks,
     button_echo_checks,
     button_state_checks,
-    flat_room_checks,
-    probe_findings,
-    probe_run_checks,
+    mines_reset_checks,
 )
 from noita_rl.game.exe_patch import PATCHES, patch_exe
 from noita_rl.game.fixture import build_packet_bytes, self_check
@@ -58,12 +46,15 @@ from noita_rl.game.sim import SimGame
 from noita_rl.game.step import StepCommand
 from noita_rl.settings import Settings
 from noita_rl.spaces import (
+    BODY_SIZE,
     BUTTONS,
     CHUNK_PX,
+    MATERIAL_PATCH,
     PACKET_BYTES,
     SENSOR_VECTOR_SIZE,
     SHOP_LEGAL_INDEX,
     AgentPacket,
+    Material,
     Objective,
     Reason,
     Target,
@@ -75,19 +66,9 @@ from noita_rl.training.trainer import Trainer
 
 _REWARD_EPS = 1e-6
 _RETURN_EPS = 1e-9
-_AIR_RATIO_LO = 0.04
-_AIR_RATIO_HI = 0.55
-_CATALOG_SEEDS = 4
-_CURRICULUM_ROUNDS = 60
 _SIM_LOOP_STEPS = 400
 _SIM_MIN_STEPS = 200
-_CAVE_BIG_WIDTH = 128
-_LAVA_MATERIAL = 6
-_HELDOUT_SAMPLES = 200
 _LEFT_ROOM_COUNT = 2
-_GAP_SKILL_TOTAL = 3
-_GAP_SKILL_WINS = 1
-_COURSE_PAIR_LEN = 2
 _CHANNEL_PARTS_MIN = 4
 _PACKET_FIXTURE_X = 24.0
 _TRAIN_NUM_ENVS = 8
@@ -142,6 +123,30 @@ def test_fixture() -> None:
     check("fixture.parse_round_trip", parse_packet(raw).has_goal)
 
 
+def test_config() -> None:
+    repo = Path(__file__).resolve().parents[2]
+    cfg = Settings.from_toml(repo / "configs" / "ppo_mines.toml")
+    check("config.num_envs", cfg.num_envs == _TRAIN_NUM_ENVS)
+    check("config.fast", cfg.headless.fast)
+    check("config.elite_mix", cfg.ppo.elite_mix == 1)
+
+
+def test_mines_reset() -> None:
+    cells = MATERIAL_PATCH * MATERIAL_PATCH
+    spawn = packet_from_fixture(
+        y=-79.0,
+        depth=0,
+        biome_id=0,
+        fly=1.0,
+        air=1.0,
+        x=227.0,
+        materials=tuple([Material.AIR] * (cells // 2) + [Material.ROCK] * (cells - cells // 2)),
+    )
+    check("mines.reset_ok", not mines_reset_checks(spawn))
+    check("mines.reset_y", bool(mines_reset_checks(replace(spawn, y=10.0))))
+    check("mines.reset_depth", bool(mines_reset_checks(replace(spawn, depth=1))))
+
+
 def test_sensor_and_spaces() -> None:
     packet = packet_from_fixture()
     vec = sensor_vector(packet)
@@ -155,6 +160,12 @@ def test_sensor_and_spaces() -> None:
     check(
         "sensor.shop_legal",
         abs(float(vec[SHOP_LEGAL_INDEX] - packet.shop_legal)) < _REWARD_EPS,
+    )
+    check("sensor.fly", abs(float(vec[BODY_SIZE - 2] - packet.fly)) < _REWARD_EPS)
+    check("sensor.air", abs(float(vec[BODY_SIZE - 1] - packet.air)) < _REWARD_EPS)
+    check(
+        "sensor.patch",
+        packet.materials is not None and len(packet.materials) == MATERIAL_PATCH * MATERIAL_PATCH,
     )
     combat = replace(
         packet_from_fixture(),
@@ -178,7 +189,7 @@ def test_sensor_and_spaces() -> None:
         )
     )
     check("sensor.no_goal_or_objective", bool(np.allclose(vec, leaked)))
-    env = CourseEnv(SimGame(_scratch / "sim"), room=1, action_repeat=4)
+    env = CourseEnv(SimGame(_scratch / "sim"), action_repeat=4)
     check(
         "env.action_heads",
         len(env.action_space.nvec) == len(ACTION_HEAD_SIZES),
@@ -219,46 +230,6 @@ def test_reason_stats() -> None:
     check("compare.left_count", stats["left_room"].count == _LEFT_ROOM_COUNT)
     check("compare.fail_fast", stats["left_room"].mean_return > stats["timeout"].mean_return)
     check("compare.success_return", abs(stats["success"].mean_return - 6.0) < _RETURN_EPS)
-    skill_rows = [
-        {**rows[0], "skill": "gap", "is_success": "False"},
-        {**rows[1], "skill": "gap", "is_success": "False"},
-        {**rows[2], "skill": "lava", "is_success": "False"},
-        {**rows[3], "skill": "gap", "is_success": "True"},
-    ]
-    skills = {row.reason: row for row in grouped_stats(skill_rows, "skill")}
-    check(
-        "compare.gap_success",
-        skills["gap"].successes == _GAP_SKILL_WINS and skills["gap"].count == _GAP_SKILL_TOTAL,
-    )
-
-
-def test_probe_findings() -> None:
-    traces = {
-        "idle_short": ProbeTrace(
-            "idle_short", "none", -0.03, 30, 2.0, 20.0, 100.0, 4.0, 0, 0, 0, 0
-        ),
-        "idle_long": ProbeTrace("idle_long", "none", -0.09, 90, 6.0, 20.0, 100.0, 4.0, 0, 0, 0, 0),
-        "right_short": ProbeTrace(
-            "right_short", "none", 0.12, 30, 2.0, 50.0, 100.0, 4.0, 0, 0, 0, 0
-        ),
-        "left": ProbeTrace("left", "left_room", -0.04, 12, 0.8, -10.0, 100.0, 4.0, 0, 0, 0, 0),
-        "right": ProbeTrace("right", "success", 6.2, 80, 5.3, 240.0, 100.0, 4.0, 0, 0, 0, 0),
-    }
-    held = {row.name: row.held for row in probe_findings(traces)}
-    check("probe.living_cost", held["living_cost"])
-    check("probe.fail_fast", held["fail_fast"])
-    check("probe.success_ranks", held["success_ranks"])
-    check("probe.goal_shaping", held["goal_shaping"])
-    check("probe.run_ok", not probe_run_checks(traces))
-    broken = dict(traces)
-    broken["left"] = ProbeTrace("left", "timeout", -0.09, 90, 6.0, 20.0, 100.0, 4.0, 0, 0, 0, 0)
-    lava = dict(traces)
-    lava["right_short"] = ProbeTrace(
-        "right_short", "none", -0.2, 30, 2.0, 50.0, 100.0, 3.5, 0, 0, 0, 0
-    )
-    lava_held = {row.name: row.held for row in probe_findings(lava, course="lava")}
-    check("probe.lava_hurts", lava_held["lava_hurts"])
-    check("probe.run_catches_left", bool(probe_run_checks(broken)))
 
 
 def test_course_env_loop() -> None:
@@ -319,128 +290,16 @@ def test_aim_echo_checks() -> None:
     check("aim.echo_fail", bool(aim_echo_checks(action, bad)))
 
 
-def test_flat_room_checks() -> None:
-    good = packet_from_fixture()
-    check("flat.checks_ok", not flat_room_checks(good))
-    bad_pkt = replace(good, enemies_alive=1)
-    check("flat.checks_catch", bool(flat_room_checks(bad_pkt)))
-
-
 def test_agents() -> None:
     packet = packet_from_fixture()
     obs = sensor_vector(packet)
-    env_stub = CourseEnv(SimGame(_scratch / "agents"), room=1)
+    env_stub = CourseEnv(SimGame(_scratch / "agents"))
     rnd = RandomAgent(env_stub.observation_space, env_stub.action_space, seed=0)
     a = rnd.act(obs)
     check("random_agent.act", env_stub.action_space.contains(a))
     agent = agent_class("ppo")(env_stub.observation_space, env_stub.action_space, {}, 0)
     b = agent.act(obs)
     check("ppo.act", env_stub.action_space.contains(b))
-
-
-def test_load_course_and_config() -> None:
-    rooms = load_course("flat,step")
-    check("course.flat_step", len(rooms) == _COURSE_PAIR_LEN)
-    check("course.room_tokens", all(r.startswith("NRE") for r in rooms))
-    skills = load_course("skills")
-    check("course.skills_boot", len(skills) == 1 and skills[0].startswith("NRE"))
-    repo = Path(__file__).resolve().parents[2]
-    cfg = Settings.from_toml(repo / "configs" / "ppo_mines.toml")
-    check("config.num_envs", cfg.num_envs == _TRAIN_NUM_ENVS)
-    check("config.world", cfg.headless.world == "mines")
-    check("config.fast", cfg.headless.fast)
-
-
-def test_catalog() -> None:
-    for skill in SKILLS:
-        for d in (0, 3):
-            for seed in range(_CATALOG_SEEDS):
-                room = build_cave(skill=skill, difficulty=d, seed=seed)
-                check(
-                    f"cave.{skill.value}.d{d}.s{seed}.legal",
-                    problem(room) is None,
-                    problem(room) or "",
-                )
-                check(
-                    f"cave.{skill.value}.d{d}.s{seed}.cave",
-                    steel_ratio(room.tiles) == 0.0
-                    and _AIR_RATIO_LO <= air_ratio(room.tiles) <= _AIR_RATIO_HI,
-                    f"steel={steel_ratio(room.tiles):.3f} air={air_ratio(room.tiles):.3f}",
-                )
-    big = build_cave(skill=Skill.GAP, difficulty=3, seed=42)
-    check("cave.nre3", big.width == _CAVE_BIG_WIDTH and encode(big).startswith("NRE3:"))
-    a = build_cave(skill=Skill.LAVA, difficulty=2, seed=1)
-    b = build_cave(skill=Skill.LAVA, difficulty=2, seed=2)
-    check("cave.jitter", a.tiles != b.tiles)
-    compose = build_cave(skill=Skill.GAP, difficulty=2, seed=9, second=Skill.LAVA)
-    check("cave.compose_lava", _LAVA_MATERIAL in compose.tiles and problem(compose) is None)
-    workshop = build_workshop_drill(difficulty=0, seed=7)
-    check(
-        "cave.workshop_drill",
-        workshop.name.startswith("workshop_") and problem(workshop) is None,
-        problem(workshop) or "",
-    )
-    curr = Curriculum(failure_p=0.0)
-    rng = random.Random(1)
-    seen: set[Skill] = set()
-    mixes: set[MixKind] = set()
-    for _ in range(_CURRICULUM_ROUNDS):
-        assign = curr.sample(rng)
-        seen.add(assign.skill)
-        mixes.add(assign.mix)
-        curr.observe(
-            Outcome(
-                skill=assign.skill,
-                difficulty=assign.difficulty,
-                seed=assign.seed,
-                mix=assign.mix,
-                success=True,
-                reason="success",
-                blueprint=assign.blueprint,
-            )
-        )
-    check("curriculum.all_skills", seen == set(SKILLS))
-    check("curriculum.has_rehearsal", MixKind.REHEARSAL in mixes)
-    hold = Curriculum(failure_p=0.0)
-    seeds = {hold.sample(random.Random(0)).seed for _ in range(_HELDOUT_SAMPLES)}
-    check("curriculum.heldout", seeds.isdisjoint(hold.evaluate_seeds()))
-    c0, c1 = Curriculum(failure_p=0.0), Curriculum(failure_p=0.0)
-    r0, r1 = random.Random(0), random.Random(1)
-    stream0 = [c0.sample(r0).seed for _ in range(8)]
-    stream1 = [c1.sample(r1).seed for _ in range(8)]
-    check("curriculum.worker_streams", stream0 != stream1, f"{stream0} vs {stream1}")
-    fail = Curriculum(failure_p=1.0, workshop_p=0.0)
-    snap_room = build_cave(skill=Skill.ENEMIES, difficulty=1, seed=3)
-    snap_bp = encode(snap_room)
-    for skill in SKILLS:
-        if skill is Skill.ENEMIES:
-            continue
-        fail.observe(
-            Outcome(
-                skill=skill,
-                difficulty=0,
-                seed=0,
-                mix=MixKind.FRONTIER,
-                success=True,
-                reason="success",
-                blueprint=snap_bp,
-            )
-        )
-    fail.observe(
-        Outcome(
-            skill=Skill.ENEMIES,
-            difficulty=1,
-            seed=3,
-            mix=MixKind.FRONTIER,
-            success=False,
-            reason="died",
-            blueprint=snap_bp,
-            snap_text="player:8.00,40.00,3.00",
-        )
-    )
-    starts = {fail.sample(random.Random(i)).start for i in range(20)}
-    check("curriculum.failure_restart", StartKind.FAILURE in starts)
-    check("catalog.roundtrip", decode(encode(big)).spawn == big.spawn)
 
 
 def test_gym_space_contains() -> None:
@@ -471,7 +330,7 @@ def test_workshop_step() -> None:
 
 
 def test_ppo_update() -> None:
-    env = CourseEnv(SimGame(_scratch / "ppo"), room=1)
+    env = CourseEnv(SimGame(_scratch / "ppo"))
     agent = agent_class("ppo")(
         env.observation_space,
         env.action_space,
@@ -489,7 +348,7 @@ def test_ppo_update() -> None:
                 next_obs=obs,
                 terminated=i == _PPO_ROLLOUT - 1,
                 truncated=False,
-                info={"depth": 0, "room": 1, "room_count": 1, "skill": "gap", "difficulty": 0},
+                info={"depth": 0, "room": 1, "room_count": 1},
             )
         )
     check("ppo.ready", agent.ready_to_update())
@@ -499,37 +358,12 @@ def test_ppo_update() -> None:
         "policy_loss" in metrics
         and "batch_steps" in metrics
         and "explained_var" in metrics
-        and "clipfrac" in metrics,
+        and "clipfrac" in metrics
+        and "elite_y" in metrics
+        and "elite_achievement" in metrics
+        and "elite_unlocks" in metrics,
     )
-    critic = agent_class("ppo")(
-        env.observation_space,
-        env.action_space,
-        {
-            "hidden": 32,
-            "num_steps": _PPO_ROLLOUT,
-            "epochs": 1,
-            "minibatch_size": 4,
-            "skill_critic": True,
-        },
-        0,
-    )
-    for i in range(_PPO_ROLLOUT):
-        action = critic.act(obs, explore=False)
-        critic.observe(
-            Transition(
-                obs=obs,
-                action=action,
-                reward=0.05,
-                next_obs=obs,
-                terminated=i == _PPO_ROLLOUT - 1,
-                truncated=False,
-                info={"depth": 0, "skill": "lava", "difficulty": 2},
-            )
-        )
-    check("ppo.skill_critic.ready", critic.ready_to_update())
-    skill_metrics = critic.update()
-    check("ppo.skill_critic.metrics", "explained_var" in skill_metrics)
-    info = {"depth": 0, "room": 1, "room_count": 1, "skill": "gap", "difficulty": 0}
+    info = {"depth": 0, "room": 1, "room_count": 1}
     action = agent.act(obs, explore=False)
     shared = {"obs": obs, "action": action, "reward": 1.0, "next_obs": obs, "info": info}
     _, ret_term = agent._gae([Transition(**shared, terminated=True, truncated=False)])
@@ -559,8 +393,6 @@ def test_ppo_update() -> None:
         "depth": 1,
         "room": 1,
         "room_count": 1,
-        "skill": "gap",
-        "difficulty": 0,
     }
     count_action = counted.act(obs, explore=False)
     counted.observe(
@@ -588,7 +420,154 @@ def test_ppo_update() -> None:
     count_rewards = [step.reward for step in counted._rollout[0]]
     check("ppo.count.first", abs(count_rewards[0] - 1.0) < _REWARD_EPS)
     check("ppo.count.second", abs(count_rewards[1] - 0.5**0.5) < _REWARD_EPS)
+    elite = agent_class("ppo")(
+        env.observation_space,
+        env.action_space,
+        {
+            "hidden": 32,
+            "num_steps": _PPO_ROLLOUT,
+            "epochs": 1,
+            "minibatch_size": 4,
+            "elite_mix": 1,
+        },
+        0,
+    )
+
+    def fill(agent, payload, last=None) -> None:  # noqa: ANN001
+        rows = [payload] * (_PPO_ROLLOUT - 1) + [last or payload]
+        for i, row in enumerate(rows):
+            action = agent.act(obs, explore=False)
+            agent.observe(
+                Transition(
+                    obs=obs,
+                    action=action,
+                    reward=0.05,
+                    next_obs=obs,
+                    terminated=i == _PPO_ROLLOUT - 1,
+                    truncated=False,
+                    info=row,
+                )
+            )
+
+    desert = {
+        **info,
+        "y": 1100.0,
+        "x": 2154.0,
+        "biome_id": 0,
+        "gold": 200,
+        "buttons": frozenset({"fire", "kick"}),
+        "depth": 2,
+    }
+    fill(elite, desert)
+    skipped = elite.update()
+    check("ppo.elite.desert_ignored", skipped["elite_y"] == 0.0)
+    check("ppo.elite.desert_unmixed", skipped["batch_steps"] == _PPO_ROLLOUT)
+    mines = {**info, "y": 400.0, "x": 400.0, "biome_id": 12, "depth": 1}
+    fill(elite, mines)
+    first = elite.update()
+    check("ppo.elite.stored", abs(first["elite_y"] - 400.0) < _REWARD_EPS)
+    check("ppo.elite.rank", first["elite_achievement"] == float(PathRank.ENTER_MINES))
+    check("ppo.elite.mixed", first["batch_steps"] == 2 * _PPO_ROLLOUT)
+    fill(elite, desert)
+    still = elite.update()
+    check("ppo.elite.kept", abs(still["elite_y"] - 400.0) < _REWARD_EPS)
+    edited = {
+        **mines,
+        "y": 300.0,
+        "gold": 50,
+        "in_workshop": True,
+        "held_kind": "WAND",
+        "held_slot": 1,
+        "wand_spells": (1, 2),
+    }
+    fill(elite, {**edited, "wand_spells": (1,)}, last=edited)
+    richer = elite.update()
+    check("ppo.elite.wand_beats_depth", abs(richer["elite_y"] - 300.0) < _REWARD_EPS)
+    check("ppo.elite.unlocks", richer["elite_unlocks"] > first["elite_unlocks"])
+    check("ppo.elite.mixed_again", richer["batch_steps"] == 2 * _PPO_ROLLOUT)
+    halted = agent_class("ppo")(
+        env.observation_space,
+        env.action_space,
+        {
+            "hidden": 32,
+            "num_steps": _PPO_ROLLOUT,
+            "epochs": 4,
+            "minibatch_size": 4,
+            "elite_mix": 1,
+            "target_kl": 0.015,
+            "learning_rate": 1e-8,
+        },
+        0,
+    )
+    kl_obs = sensor_vector(packet_from_fixture())
+    for i in range(_PPO_ROLLOUT):
+        action = halted.act(kl_obs, explore=False)
+        halted.observe(
+            Transition(
+                obs=kl_obs,
+                action=action,
+                reward=0.05,
+                next_obs=kl_obs,
+                terminated=i == _PPO_ROLLOUT - 1,
+                truncated=False,
+                info={"depth": 0, "room": 1, "room_count": 1},
+            )
+        )
+    flipped = []
+    for step in halted._rollout[0]:
+        act = np.array(step.action, copy=True)
+        act[0] = MOVE_LEFT if int(act[0]) != MOVE_LEFT else MOVE_RIGHT
+        flipped.append(replace(step, action=act))
+    halted._elite = flipped
+    batch = halted._flatten(halted._take_windows())
+    check("ppo.kl_live.mask", int(batch.live.sum()) == _PPO_ROLLOUT)
+    *_, halt = halted._epoch(batch)
+    check("ppo.kl_live", not halt)
     env.close()
+
+
+def test_achievements() -> None:
+    hall = Life()
+    hall.observe({"biome_id": 0, "x": 400.0, "y": -80.0})
+    check("ach.east_hall", Achievement.EAST_HALL in hall.unlocked)
+    check("ach.hall_not_mines", Achievement.ENTER_MINES not in hall.unlocked)
+    mines = Life()
+    mines.observe({"biome_id": 12, "x": 400.0, "y": 100.0})
+    check("ach.enter_mines", mines.ready())
+    check(
+        "ach.mines_rank",
+        mines.key(100.0)[0] == int(PathRank.ENTER_MINES),
+    )
+    desert = Life()
+    desert.observe(
+        {
+            "biome_id": 0,
+            "x": 2154.0,
+            "y": 1100.0,
+            "gold": 200,
+            "buttons": frozenset({"fire", "kick"}),
+        }
+    )
+    check("ach.desert_not_ready", not desert.ready())
+    check("ach.desert_below_mines", desert.key(1100.0) < mines.key(100.0))
+    shop = Life()
+    shop.observe({"biome_id": 12, "y": 400.0, "gold": 50, "in_workshop": True, "wand_spells": (1,)})
+    shop.observe(
+        {
+            "biome_id": 12,
+            "y": 400.0,
+            "gold": 50,
+            "in_workshop": True,
+            "wand_spells": (1, 2),
+        }
+    )
+    check("ach.wand_edit", Achievement.WAND_EDIT in shop.unlocked)
+    check("ach.shop_beats_mines", shop.key(400.0)[1] > mines.key(400.0)[1])
+    kill = Life()
+    kill.observe({"biome_id": 12, "gold": 0, "enemy_hp": 1.0, "buttons": frozenset({"fire"})})
+    kill.observe({"biome_id": 12, "gold": 10, "enemy_hp": None, "buttons": frozenset({"fire"})})
+    check("ach.first_kill", Achievement.FIRST_KILL in kill.unlocked)
+    check("ach.kill_not_path", kill.key(10.0)[0] == int(PathRank.ENTER_MINES))
 
 
 def _sim_env(workdir: Path, action_repeat: int) -> CourseEnv:
@@ -628,6 +607,20 @@ def test_ppo_batch() -> None:
         "ppo.shop_mask",
         not np.isin(shop_masked[:, SHOP_HEAD_INDEX], [1, 2, 3, 4, 5, 6, 7]).any(),
     )
+    right = sensor_vector(
+        replace(packet_from_fixture(), enemies_alive=1, enemies=[Target(80.0, 0.0, 1.0)])
+    )
+    down = sensor_vector(
+        replace(packet_from_fixture(), enemies_alive=1, enemies=[Target(0.0, 80.0, 1.0)])
+    )
+    empty = sensor_vector(replace(packet_from_fixture(), enemies_alive=0, enemies=[]))
+    check("aim.legal_right", list(np.flatnonzero(aim_legal_obs(right))) == [0, 1, 23])
+    check("aim.legal_down", list(np.flatnonzero(aim_legal_obs(down))) == [5, 6, 7])
+    check("aim.legal_empty", bool(np.all(aim_legal_obs(empty))))
+    aimed = np.stack([right] * _BATCH_ROWS)
+    fired = agent.act_batch(aimed)
+    on_target = fired[fired[:, 4] == FIRE_ON]
+    check("ppo.aim_mask", len(on_target) > 0 and np.isin(on_target[:, 2], [0, 1, 23]).all())
     env.close()
 
 
@@ -787,19 +780,18 @@ def test_exe_patch() -> None:
 def main() -> int:
     print("=== RL verification (Python + manufactured events) ===\n")
     test_fixture()
-    test_load_course_and_config()
-    test_catalog()
+    test_config()
+    test_mines_reset()
     test_sensor_and_spaces()
     test_manufactured_episodes()
     test_reason_stats()
-    test_probe_findings()
     test_action_echo_masks()
     test_button_state_checks()
     test_aim_echo_checks()
-    test_flat_room_checks()
     test_course_env_loop()
     test_agents()
     test_ppo_update()
+    test_achievements()
     test_ppo_batch()
     test_ppo_empty_slots()
     test_ppo_uneven_games()

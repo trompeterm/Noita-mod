@@ -12,7 +12,7 @@ description: >
 Read [agents.md](../../../agents.md) first. Match the log to an event in that
 file before editing.
 
-1. Open the run directory (`config.json` `kind` says train, play, dump-obs, dump-all, verify, evaluate, or record). Cluster jobs also have `job.out`. Read the last rows of `episodes.csv`: `room`, `reason`, `is_success`, `return`, `length`, `game_seconds`.
+1. Open the run directory (`config.json` `kind` says train, play, dump-obs, verify, evaluate, or record). Cluster jobs also have `job.out`. Read the last rows of `episodes.csv`: `room`, `reason`, `is_success`, `return`, `length`, `game_seconds`.
 2. State which event fired (`none`, `success`, `died`, `left_room`, `timeout`) and whether that matches the room's objective.
 3. If there is no episode row, run `uv run noita-rl mod-settings show`. The trace is `noita_rl.debug_trace`; the stages are listed in `agents.md`.
 4. Change one cause. Do not edit a reward, a spawn, and a network in the same diff.

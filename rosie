@@ -189,7 +189,7 @@ _rosie_job() {
   PYDEPS=/scratch/home/.local/lib/python3.12/site-packages
   OUT_ARGS=()
   case "${1:-}" in
-    train|play|dump-obs|dump-obs-all|verify|evaluate|record)
+    train|play|dump-obs|verify|evaluate|record)
       OUT_ARGS=(--output "output/runs/$RUN")
       ;;
   esac
@@ -332,14 +332,7 @@ train)
 dump)
   rosie_default_gpu
   NAME=${NAME:-dump-obs}
-  _rosie_job dump-obs --course "${COURSE:-flat}" --room "${ROOM:-1}" \
-    --world "${WORLD:-skills}" ${EXTRA:-}
-  ;;
-
-dump-all)
-  rosie_default_gpu
-  NAME=${NAME:-dump-all}
-  _rosie_job dump-obs-all --room "${ROOM:-1}" ${EXTRA:-}
+  _rosie_job dump-obs ${EXTRA:-}
   ;;
 
 verify)
@@ -368,11 +361,9 @@ record)
   rosie_default_gpu
   NAME=${NAME:-record}
   if [ -n "${CHECKPOINT:-}" ]; then
-    _rosie_job record "$CHECKPOINT" ${COURSE:+--course "$COURSE"} ${ROOM:+--room "$ROOM"} \
-      ${WORLD:+--world "$WORLD"} ${STEPS:+--steps "$STEPS"} ${EXTRA:-}
+    _rosie_job record "$CHECKPOINT" ${STEPS:+--steps "$STEPS"} ${EXTRA:-}
   else
-    _rosie_job record --agent "${AGENT:-random}" --world "${WORLD:-skills}" \
-      ${COURSE:+--course "$COURSE"} ${ROOM:+--room "$ROOM"} \
+    _rosie_job record --agent "${AGENT:-random}" \
       ${STEPS:+--steps "$STEPS"} ${EXTRA:-}
   fi
   ;;
@@ -380,7 +371,7 @@ record)
 play)
   rosie_default_gpu
   NAME=${NAME:-play}
-  _rosie_job play ${CHECKPOINT:+"$CHECKPOINT"} --world "${WORLD:-mines}" \
+  _rosie_job play ${CHECKPOINT:+"$CHECKPOINT"} \
     --agent "${AGENT:-random}" --video ${EPISODES:+--episodes "$EPISODES"} \
     ${STEPS:+--steps "$STEPS"} ${SEED:+--seed "$SEED"} ${EXTRA:-}
   ;;
@@ -390,17 +381,16 @@ build-image)
   ;;
 
 *)
-  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record|play]" >&2
+  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|verify|evaluate|record|play]" >&2
   echo "  sbatch rosie          train (default)" >&2
-  echo "  sbatch rosie dump       live dump-obs one course (COURSE=flat|lava|water|enemies)" >&2
-  echo "  WORLD=mines sbatch rosie dump EXTRA='--video'  vanilla mines spawn" >&2
-  echo "  sbatch rosie dump-all   all builtins + combat buttons + polar (GPU)" >&2
-  echo "  sbatch rosie verify   manufactured verify + live dump (HEADLESS=0 for Python only)" >&2
+  echo "  sbatch rosie dump       live mines spawn dump-obs" >&2
+  echo "  sbatch rosie dump EXTRA='--video'  mines spawn with MP4" >&2
+  echo "  sbatch rosie verify   manufactured verify + live spawn dump (HEADLESS=0 for Python only)" >&2
   echo "  sbatch rosie evaluate CHECKPOINT=.../latest  evaluation on cluster" >&2
-  echo "  CHECKPOINT=.../latest EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate" >&2
-  echo "  AGENT=random EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate" >&2
-  echo "  CHECKPOINT=.../latest COURSE=flat EXTRA='--video' sbatch rosie record  MP4 of trained agent" >&2
-  echo "  WORLD=mines STEPS=200 sbatch rosie play   random in vanilla mines (video)" >&2
+  echo "  CHECKPOINT=.../latest EPISODES=50 sbatch rosie evaluate" >&2
+  echo "  AGENT=random EPISODES=50 sbatch rosie evaluate" >&2
+  echo "  CHECKPOINT=.../latest EXTRA='--video' sbatch rosie record  MP4 of trained agent" >&2
+  echo "  STEPS=200 sbatch rosie play   random in vanilla mines (video)" >&2
   echo "  CONFIG=configs/ppo_mines.toml NAME=mines-ppo SEED=0 sbatch rosie train" >&2
   exit 1
   ;;

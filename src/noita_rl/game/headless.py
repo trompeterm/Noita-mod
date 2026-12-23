@@ -4,11 +4,10 @@ from noita_rl.game.channel import NO_COMMAND, RESTART, FileChannel
 from noita_rl.game.step import StepCommand
 
 if TYPE_CHECKING:
-    from noita_rl.catalog.curriculum import Assignment
     from noita_rl.game.headless_instance import NoitaInstance
     from noita_rl.spaces import AgentPacket
 
-ROOM_START_FRAMES = 40
+SPAWN_FRAMES = 40
 
 
 class HeadlessGame:
@@ -26,15 +25,10 @@ class HeadlessGame:
         self.max_restarts = max_restarts
         self.restarts = 0
         self.channel: FileChannel | None = None
-        self._last_assignment: Assignment | None = None
 
     @property
     def workdir(self) -> str:
         return str(self._instance.workdir)
-
-    @property
-    def last_assignment(self) -> "Assignment | None":
-        return self._last_assignment
 
     @property
     def capture(self) -> tuple[int, int, int]:
@@ -90,51 +84,28 @@ class HeadlessGame:
             raise RuntimeError(msg)
         return self.channel
 
-    def reset(
-        self,
-        assignment: "Assignment | None" = None,
-        *,
-        room: int = 1,
-        world_seed: int | None = None,
-    ) -> "AgentPacket":
+    def reset(self, *, world_seed: int | None = None) -> "AgentPacket":
         self._instance.world_seed = world_seed
-        self._last_assignment = assignment
         for _ in range(3):
             try:
-                if self._instance.world == "mines" and self.channel is not None and self._alive():
+                if self.channel is not None and self._alive():
                     self._connect(restart=True, count_crash=False)
                 channel = self._ensure_channel()
                 before = channel.read(channel.seq, self.step_timeout_s, alive=self._alive)[1]
-                if assignment is not None:
-                    channel.write_room(assignment.blueprint)
-                    channel.write_snapshot(assignment.snap_text)
-                    packet = self._act(StepCommand(repeat=1), RESTART)
-                elif 1 <= room <= len(self._instance.rooms):
-                    packet = self._act(StepCommand(repeat=1), room)
-                else:
-                    msg = (
-                        f"room {room} out of range for {len(self._instance.rooms)} "
-                        "provisioned room(s)"
-                    )
-                    raise ValueError(msg)
-                for _ in range(ROOM_START_FRAMES):
-                    ready = packet.episode != before.episode and not packet.terminal
-                    if assignment is None:
-                        ready = ready and packet.room_index == room
-                    if ready:
-                        break
+                packet = self._act(StepCommand(repeat=1), RESTART)
+                for _ in range(SPAWN_FRAMES):
+                    if packet.episode != before.episode and not packet.terminal:
+                        return packet
                     packet = self._act(StepCommand(repeat=1))
-                else:
-                    msg = (
-                        f"Noita did not start room {room} "
-                        f"(last: room {packet.room_index}, ep {packet.episode})"
-                    )
-                    raise RuntimeError(msg)
+                if not packet.terminal:
+                    return packet
+                msg = (
+                    f"Noita did not spawn (last: ep {packet.episode}, reason {packet.reason.name})"
+                )
+                raise RuntimeError(msg)
             except TimeoutError as error:
                 print(f"Noita stopped answering during reset: {error}", flush=True)
                 self._connect(restart=True)
-            else:
-                return packet
         msg = f"Could not reset Noita in {self._instance.workdir}"
         raise RuntimeError(msg)
 

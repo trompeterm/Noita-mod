@@ -2,8 +2,6 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from noita_rl.catalog.curriculum import curriculum_named
-from noita_rl.catalog.load import load_course
 from noita_rl.env import CourseEnv
 from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.headless_instance import NoitaInstance
@@ -38,25 +36,19 @@ def open_headless(
     *,
     index: int = 0,
 ) -> CourseEnv:
-    curriculum = curriculum_named(params.course) if isinstance(params.course, str) else None
-    rooms = load_course(params.course)
     instance = NoitaInstance(
         game_dir,
         workdir / f"env{index}",
-        rooms,
         render_threads=params.render_threads,
         overlay=params.overlay,
-        world=params.world,
         gpu="" if params.fast else gpu_device(resolve_gpu(params), index),
         fast=params.fast,
     )
     return CourseEnv(
         HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0),
-        curriculum=curriculum,
-        room=params.room,
         action_repeat=params.action_repeat,
         rng_seed=index,
-        random_world=params.world == "mines",
+        random_world=True,
     )
 
 

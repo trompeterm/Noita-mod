@@ -4,11 +4,8 @@ from typing import Any, Self
 
 @dataclass
 class HeadlessEnvParams:
-    course: str | list[str] = "flat"
-    world: str = "skills"
     action_repeat: int = 4
     render_threads: int = 2
-    room: int = 1
     overlay: bool = False
     gpu: str = ""
     fast: bool = False

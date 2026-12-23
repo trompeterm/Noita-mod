@@ -35,13 +35,13 @@ A claim names the technique, the situation it was measured in, and the column of
 
 | Seam | Fact |
 | --- | --- |
-| Packet | `AgentPacket` v5, `src/noita_rl/spaces.py` / `game/mod/files/agent/agent.lua` |
-| Obs | `sensor_vector`: body including `x/512` `y/512`, wand/spells, entity slots, ray distances + materials, depth, `shop_legal`, mines 5×5 live occupancy |
+| Packet | `AgentPacket` v7, `src/noita_rl/spaces.py` / `game/mod/files/agent/agent.lua` |
+| Obs | `sensor_vector`: body including `x/512` `y/512`, wallet gold, fly, air, wand/spells, entity slots, ray distances + materials, depth, `shop_legal`, mines 13×13 live occupancy |
 | Actions | `MultiDiscrete` combat heads + workshop atoms, `action_repeat = 4` |
 | Timing | File lockstep: `FileChannel` ↔ `NoitaAgent.exchange`. `GamePool` runs games that do not wait for each other. Fast mode skips draw / real-time waits. |
-| Learner | `PpoAgent`: clipped PPO, GAE(λ), combat encoder, optional skill-conditioned critic |
+| Learner | `PpoAgent`: clipped PPO, GAE(λ), combat encoder, combat / workshop value MLPs |
 | Rewards | Scalar from Lua `NoitaRules.agent_reward`. Python does not re-score. |
-| Rooms | Default train `world = mines`. Skills caves (`gap` `lava` `water` `enemies` `gold`) for dump/verify. Editor still 32×20 |
+| Rooms | Mines only. Reset restarts Noita and waits for a live spawn. Editor overlay still 32×20 |
 
 ## Technique map
 
@@ -79,6 +79,8 @@ A claim names the technique, the situation it was measured in, and the column of
 | RE3 | [exploration](exploration.md) | Seo 2021; random-encoder k-NN entropy, A2C MiniGrid |
 | Pseudo-counts | [exploration](exploration.md) | Bellemare 2016 CTS; Ostrovski 2017 PixelCNN |
 | HER | [exploration](exploration.md) | Andrychowicz et al. 2017; goal-conditioned off-policy |
+| Own elite trajectories | [exploration](exploration.md) | Oh et al. 2018 SIL situation; this tree mixes campaign-path lives into PPO |
+| Hierarchical achievements | [exploration](exploration.md) | Hafner Crafter 2021; Moon et al. 2023 distillation (aux not in this tree) |
 | Level-pool size | [curriculum](curriculum.md) | Cobbe Procgen 2019/2020; Stack More Levels 2026 |
 | Failure-state reset | [curriculum](curriculum.md) | Zero-Search STS2; AlphaDefect; CoGrow |
 | Options / macros | [action](action.md) | Sutton, Precup, Singh 1999; Bacon option-critic 2017 |

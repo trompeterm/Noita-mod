@@ -8,7 +8,6 @@ from noita_rl.spaces import BUTTONS, AgentPacket, Reason, parse_packet
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from noita_rl.catalog.curriculum import Assignment
     from noita_rl.game.step import StepCommand
 
 _GOAL_X = 148.0
@@ -45,19 +44,13 @@ class SimGame:
             buttons=frozenset(),
         )
 
-    def reset(
-        self,
-        _assignment: "Assignment | None" = None,
-        *,
-        room: int = 1,
-        world_seed: int | None = None,
-    ) -> AgentPacket:
+    def reset(self, *, world_seed: int | None = None) -> AgentPacket:
         self.world_seed = world_seed
         if self._new_episode_after_terminal:
             self._episode += 1
             self._new_episode_after_terminal = False
         self._frame += 1
-        self._room = room
+        self._room = 1
         self._x = 24.0
         self._steps = 0
         self._episode_return = 0.0

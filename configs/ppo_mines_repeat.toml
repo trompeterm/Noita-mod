@@ -6,11 +6,10 @@ checkpoint_every = 10000
 name = "mines-ppo-repeat"
 
 [headless]
-course = "flat"
-world = "mines"
 action_repeat = 2
 render_threads = 2
 gpu = "auto"
+fast = true
 
 [ppo]
 learning_rate = 3e-4
@@ -24,4 +23,4 @@ epochs = 4
 num_steps = 128
 minibatch_size = 256
 max_grad_norm = 0.5
-skill_critic = false
+count_coef = 0.05

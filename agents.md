@@ -13,28 +13,18 @@ mod actually puts on the wire. Green verify does not mean the game agrees.
 
 The real system check is headless **`dump-obs`**: live `noita.exe`, the mod
 channel in `game/mod/files/agent/agent.lua`, and Python `parse_packet` /
-`sensor_vector` on the same bytes. That is the gate for packet version, legal
-buttons, wand slots, materials, stains, and room-specific builtins.
+`sensor_vector` on the same bytes. That is the gate for packet version,
+materials, stains, forest spawn, and depth.
 
 | Check | Command | Proves |
 | --- | --- | --- |
 | Layout only | `uv run noita-rl dump-obs --self-check` | Python fixture matches `spaces.py` |
 | Manufactured stack | `uv run noita-rl verify` | Sim + fixture + channel math |
-| Real game | `uv run noita-rl dump-obs --course flat --workdir …` | End-to-end mod ↔ Python |
-| Real game video | `dump-obs --video`, or `dump-obs-all` / `verify --headless` (`{run}/dump.mp4` next to `dump.json` under `output/runs/`) | Same checks, playable Xvfb capture (`ffmpeg` required) |
-| Mines | `WORLD=mines sbatch rosie dump EXTRA='--video'` or `noita-rl play --world mines --steps 200 --video` | Vanilla biome spawn, +y depth in packet |
-| Cluster | `sbatch rosie dump` (`EXTRA='--video'` for one course), `dump-all`, `verify` | Same on Rosie (GPU by default); `dump-all` and `verify` record video by default |
+| Real game | `uv run noita-rl dump-obs --workdir …` | One mines spawn row + `mines_reset_checks` |
+| Real game video | `dump-obs --video` / `verify --headless` (`{run}/dump.mp4` next to `dump.json` under `output/runs/`) | Same spawn check, playable Xvfb capture (`ffmpeg` required) |
+| Cluster | `sbatch rosie dump` (`EXTRA='--video'`), `verify` | Same on Rosie (GPU by default) |
 
-`dump-obs` checks each combat-wire button in one episode: echo, polar aim when fired,
-combat-head sweeps, and position deltas vs the prior packet (`action/state_ok`).
-First step compares to reset (e.g. `left` moves x left on flat); `polar_aim` echoes bin/r.
-Aim is the polar heads (`aim_bin`, `aim_r`), not `aim_left` / `aim_right` buttons.
-
-After any change to the agent packet, loadout, env run/rules, builtins, or
-`src/noita_rl/spaces.py`, run live dump-obs on all builtins:
-`sbatch rosie dump-all` (flat, lava, water, enemies — 14 combat buttons + polar heads).
-Packet version must match: `NoitaAgent.VERSION` in `agent.lua` and `AGENT_VERSION` in
-`spaces.py` (v5: polar aim, ray materials, wand spells, depth).
+`dump-obs` writes the spawn packet and `mines_reset_checks` (`y<0`, `depth` 0, 13×13 patch). One `Started Noita`. Packet version must match: `NoitaAgent.VERSION` in `agent.lua` and `AGENT_VERSION` in `spaces.py` (v7: polar aim, ray materials, wand spells, depth, 13×13 patch, fly remaining, air remaining).
 
 `data/entities/...` files are not in this repository. Do not describe how a
 slime, zombie, or nugget moves, shoots, or pays.
@@ -43,7 +33,7 @@ slime, zombie, or nugget moves, shoots, or pays.
 
 `game/mod/init.lua` registers these callbacks and no others:
 
-- `OnMagicNumbersAndWorldSeedInitialized` calls `SetWorldSeed(1337)` and `AutosaveDisable()`.
+- `OnMagicNumbersAndWorldSeedInitialized` calls `SetWorldSeed` when `noita_rl.world_seed` is set, and `AutosaveDisable()`.
 - `OnWorldPreUpdate` calls `noita_editor_pre_update`.
 - `OnPlayerSpawned` calls `noita_editor_spawn`.
 - `OnWorldPostUpdate` calls `noita_editor_update`.
@@ -93,7 +83,7 @@ in `EditorModel.goal_distance`, scaled by `EditorModel.goal_progress_scale`.
 
 ## Mines
 
-Vanilla biomes, mountains, and the ending: [docs/noita/](docs/noita/README.md). `noita_rl.world = mines` keeps the vanilla biome map (`init.lua` does not replace biomes or freeze the world seed). The editor room is not stamped and the player is not teleported onto it. `left_room` is not used. Win is The Work: `GameHasFlagRun("ending_game_completed")` or `EditorModel.in_the_work` on `BiomeMapGetName` (`$biome_boss_victoryroom`). Holy mountains are states on the path, not terminals. Packet `biome_id` is the first match in `EditorModel.biome_keys`. Packet and `episodes.csv` `depth` is 0 for `y < 0` (forest) and `1 + floor(y / 512)` underground, so mines entry is `depth ≥ 1`. Shaping is potential-based: `Φ = mines_depth_scale × y / 512` (signed, so forest `y < 0` is below the mines door), `F = Φ(s′) − Φ(s)`. Death does not zero `Φ`. Mines `per_step` is 0; proximity is the potential, not a living-cost that fills a 40 min timeout. The 5×5 `material_patch` in mines is live `RaytraceSurfaces` occupancy (air / rock / liquid at 16 px), not editor tiles. The time cap stays in `EditorModel.mines_max_steps` and `mines_rewards` in `model.lua`. Live episode reset starts a new Noita process (fresh biome, forest spawn). `NoitaRl.heal` restores `max_hp` and `hp` to 4. The headless instance copies `game/mod` onto each env; the container SIF is not rebuilt for Lua.
+Vanilla biomes, mountains, and the ending: [docs/noita/](docs/noita/README.md). Named first-unlocks (wand, flask, gold, kill, floors) used as the elite mix key: [docs/noita/achievements.md](docs/noita/achievements.md). `noita_rl.world = mines` keeps the vanilla biome map (`init.lua` does not replace biomes or freeze the world seed). The editor room is not stamped and the player is not teleported onto it. `left_room` is not used. Win is The Work: `GameHasFlagRun("ending_game_completed")` or `EditorModel.in_the_work` on `BiomeMapGetName` (`$biome_boss_victoryroom`). Holy mountains are states on the path, not terminals. Packet `biome_id` is the first match in `EditorModel.biome_keys`. Packet and `episodes.csv` `depth` is 0 for `y < 0` (forest) and `1 + floor(y / 512)` underground, so mines entry is `depth ≥ 1`. Shaping is potential-based: `Φ = mines_depth_scale × y / 512 + mines_east_scale × max(0, x − mines_east_origin) / 512` (signed y, so forest `y < 0` is below the mines door), `F = Φ(s′) − Φ(s)`. Death does not zero `Φ`. Mines `per_step` is 0; proximity is the potential, not a living-cost that fills a 40 min timeout. The 13×13 `material_patch` in mines is live `RaytraceSurfaces` occupancy (air / rock / liquid at 16 px), not editor tiles. Packet `fly` is `mFlyingTimeLeft / fly_time_max`. Packet `air` is `air_in_lungs / air_in_lungs_max` (`DamageModelComponent`). Wallet gold is on `sensor_vector`. Live enemy `kind` is a hash of `EntityGetFilename`. The time cap stays in `EditorModel.mines_max_steps` and `mines_rewards` in `model.lua`. Live episode reset starts a new Noita process (fresh biome, forest spawn). `NoitaRl.heal` restores `max_hp` and `hp` to 4. The headless instance copies `game/mod` onto each env; the container SIF is not rebuilt for Lua.
 
 While a result is on screen, `noita_editor_pre_update` releases the controls.
 `NoitaAgent.HOLD_FRAMES` is how long that hold lasts.

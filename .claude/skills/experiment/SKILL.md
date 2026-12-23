@@ -30,6 +30,6 @@ entities, observations, actions, the learner, or episode rules:
 A claim says whether the hypothesis held, including when it did not. Do not
 pick a metric after looking at the curves.
 
-`runs/<ts>-<kind>-…/config.json` is the resolved config (`kind` is train, play, dump-obs, dump-all, verify, evaluate, or record). Compare runs
+`runs/<ts>-<kind>-…/config.json` is the resolved config (`kind` is train, play, dump-obs, verify, evaluate, or record). Compare runs
 with `uv run noita-rl compare`. Evaluate a checkpoint with `uv run noita-rl evaluate`;
 that command does not train.

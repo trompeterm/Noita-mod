@@ -2,7 +2,7 @@
 
 Sutton: \(A_t\) is what the agent can issue. Temporally extended actions are options (Sutton, Precup, Singh 1999; book ch. 17). The physics clock and the decision clock need not match.
 
-**Here.** `MultiDiscrete` combat heads (move, vertical, aim_bin, aim_r, fire, alt, wand, shop). `action_repeat = 4` holds the set. `FileChannel` / `NoitaAgent.exchange`: the game writes the observation and waits for the matching action seq. Aim is polar heads, not `aim_left`/`aim_right`.
+**Here.** `MultiDiscrete` combat heads (move, vertical, aim_bin, aim_r, fire, alt, wand, shop). `action_repeat = 4` holds the set. `FileChannel` / `NoitaAgent.exchange`: the game writes the observation and waits for the matching action seq. Aim is polar heads, not `aim_left`/`aim_right`. Agent play leaves `ControlsComponent.enabled` true and writes `mButtonDownFire` / `mButtonFrameFire` each hold frame (plus `mButtonDownLeftClick`); slot change sets `mForceRefresh`. Through e26 the agent wrote fire with `enabled=false`, and live traces never dropped mana.
 
 ## Lockstep vs wall-clock
 
@@ -58,7 +58,7 @@ Source: [Revisiting Action Factorization for Complex Action Spaces](https://arxi
 
 **Sutton.** The action in the PG theorem is the issued tuple. Factoring is a parameterization of \(\pi(a|s)\). Autoregressive \(\pi(a_1|s)\pi(a_2|s,a_1)\) is still a policy over the joint.
 
-**Here.** Independent heads except aim is sampled after fire and inactive when fire is off. Post-sample zeroing of aim when fire is off remains in `act()`.
+**Here.** Independent heads except aim is sampled after fire and inactive when fire is off. Post-sample zeroing of aim when fire is off remains in `act()`. When fire is on and slot-0 enemy hp > 0, `aim_bin` logits are masked to the three bins nearest `atan2(dy, dx)` (Huang mask at sample and log-prob).
 
 ## Invalid-action masking
 
@@ -68,7 +68,7 @@ Source: Huang & Ontañón 2020, [arXiv:2006.14171](https://arxiv.org/abs/2006.14
 
 **Works when.** Legal action set is state-dependent and large (RTS, card games, workshop-only atoms). Masking at sample *and* at log-prob time must match, or PPO’s ratio is wrong.
 
-**Here.** Workshop vs combat heads. Shop logits masked from packet `shop_legal` at sample and log-prob. Shop head off in combat and vice versa.
+**Here.** Workshop vs combat heads. Shop logits masked from packet `shop_legal` at sample and log-prob. Shop head off in combat and vice versa. Combat `aim_bin` masked toward the nearest packed enemy while firing (`aim_legal_obs`).
 
 ## Continuous vs discrete
 

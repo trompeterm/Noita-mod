@@ -15,6 +15,7 @@ Facts are from the [Noita Wiki](https://noita.wiki.gg/) (CC BY-NC-SA 3.0) and wa
 | Shop, heal, perks, collapse, “angered the gods” | [mountain.md](mountain.md) |
 | Sampo, Kolmisilmä, The Work, `ending_game_completed` | [ending.md](ending.md) |
 | Fly, wands, flasks, kick, stains vs our heads | [play.md](play.md) |
+| Crafter-style first-unlock DAG (elite key, swarm viewer) | [achievements.md](achievements.md) |
 
 ## Packet `biome_id`
 

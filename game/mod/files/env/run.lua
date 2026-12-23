@@ -1,8 +1,5 @@
 NoitaRun = {}
 
-local ROOM_FILE = "noita_rl_room.txt"
-local SNAP_FILE = "noita_rl_snap.txt"
-
 local function run_origin(run)
     local E = NoitaRl.E
     if E.agent and #run.rooms == 1 then return 0, 0 end
@@ -70,148 +67,21 @@ local function enter_workshop(room)
     end
 end
 
-local function channel_path(filename)
-    local E = NoitaRl.E
-    if not E.channel then return nil end
-    local path = string.gsub(E.channel.obs, "noita_rl_obs%.bin$", filename)
-    if path == E.channel.obs then return nil end
-    return path
-end
-
-local function read_channel_text(filename)
-    local path = channel_path(filename)
-    if not path then return nil end
-    local file = io.open(path, "rb")
-    if not file then return nil end
-    local text = file:read("*a")
-    file:close()
-    if not text or text == "" then return nil end
-    return text
-end
-
-function NoitaRun.load_agent_room()
-    local M, E = NoitaRl.M, NoitaRl.E
-    local text = read_channel_text(ROOM_FILE)
-    if not text then return nil, "missing room sidecar" end
-    local room = M.decode(string.gsub(text, "%s+$", ""))
-    if not room then return nil, "bad room sidecar" end
-    local problem = M.problem(room)
-    if problem then return nil, problem end
-    return room, nil
-end
-
-function NoitaRun.replace_run_room(room)
-    local E = NoitaRl.E
-    E.run = E.run or {}
-    E.run.rooms = {room}
-    E.run.ids = {room.name}
-    E.run.index = 1
-    E.run.attempts = 0
-    E.run.course = false
-end
-
-local function parse_snap(lines)
-    local player, entities, loadout = nil, {}, nil
-    for line in string.gmatch(lines, "[^\r\n]+") do
-        if string.sub(line, 1, 7) == "player:" then
-            local x, y, hp = string.match(line, "^player:([%d%.%-]+),([%d%.%-]+),([%d%.%-]+)")
-            if x then player = {x = tonumber(x), y = tonumber(y), hp = tonumber(hp)} end
-        elseif string.sub(line, 1, 8) == "loadout:" then
-            loadout = line
-        elseif string.sub(line, 1, 7) == "entity:" then
-            local kind, x, y, hp = string.match(line, "^entity:(%d+):([%d%.%-]+),([%d%.%-]+),([%d%.%-]+)")
-            if kind then
-                table.insert(entities, {kind = tonumber(kind), x = tonumber(x), y = tonumber(y), hp = tonumber(hp)})
-            end
-        end
-    end
-    return player, entities, loadout
-end
-
-function NoitaRun.write_snapshot(ox, oy)
-    local E, M = NoitaRl.E, NoitaRl.M
-    local path = channel_path(SNAP_FILE)
-    if not path then return end
-    local px, py = EntityGetTransform(E.player)
-    local damage = NoitaRl.component("DamageModelComponent")
-    local hp = damage and ComponentGetValue2(damage, "hp") or 0
-    local wallet = NoitaRl.component("WalletComponent")
-    local gold = wallet and ComponentGetValue2(wallet, "money") or 0
-    local lines = {
-        string.format("player:%.2f,%.2f,%.2f", px, py, hp),
-        string.format("loadout:hp=%.2f,gold=%d", hp, gold),
-    }
-    for _, spawned in ipairs(E.spawned) do
-        if EntityGetIsAlive(spawned.entity) then
-            local ex, ey = EntityGetTransform(spawned.entity)
-            local ehp = 0
-            local comp = EntityGetFirstComponentIncludingDisabled(spawned.entity, "DamageModelComponent")
-            if comp then ehp = ComponentGetValue2(comp, "hp") or 0 end
-            table.insert(lines, string.format("entity:%d:%.2f,%.2f,%.2f", spawned.kind, ex, ey, ehp))
-        end
-    end
-    local file = io.open(path, "wb")
-    if file then file:write(table.concat(lines, "\n")); file:close() end
-end
-
-function NoitaRun.start_room(from_snapshot)
+function NoitaRun.start_room()
     local E, M = NoitaRl.E, NoitaRl.M
     local run = E.run
     local room = run.rooms[run.index]
     local ox, oy = run_origin(run)
-    local mines = NoitaRl.world_mines()
     NoitaRl.clear_spawned()
-    if not mines then
-        NoitaRun.build_room(room, ox, oy)
-    end
-    local snap = from_snapshot and read_channel_text(SNAP_FILE) or nil
-    local snap_player, snap_entities, snap_loadout = nil, {}, nil
-    if snap then snap_player, snap_entities, snap_loadout = parse_snap(snap) end
-    if snap_loadout then
-        local hp, gold = string.match(snap_loadout, "hp=([%d%.%-]+),gold=(%d+)")
-        noita_rl_apply_loadout(E.player, {player = {
-            hp = hp and tonumber(hp) or 4,
-            gold = gold and tonumber(gold) or 0,
-            inventory = {
-                {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
-                {entity = "data/entities/items/wand_level_01.xml", spells = {"BOMB"}},
-                {entity = "data/entities/items/potion_water.xml", spells = {}},
-            },
-        }})
-    else
-        apply_loadout(room)
-    end
+    apply_loadout(room)
     enter_workshop(room)
-    if mines then
-        local x, y = EntityGetTransform(E.player)
-        if not E.mines_spawn then
-            E.mines_spawn = {x = x, y = y}
-        end
-        EntitySetTransform(E.player, E.mines_spawn.x, E.mines_spawn.y)
-        local character = NoitaRl.component("CharacterDataComponent")
-        if character then ComponentSetValue2(character, "mVelocity", 0, 0) end
-    elseif from_snapshot then
-        local player, entities = snap_player, snap_entities
-        if player then
-            EntitySetTransform(E.player, player.x, player.y)
-            local damage = NoitaRl.component("DamageModelComponent")
-            if damage then ComponentSetValue2(damage, "hp", math.max(0.05, player.hp)) end
-            for _, ent in ipairs(entities) do
-                local entity = EntityLoad(M.entities[ent.kind].path, ent.x, ent.y)
-                if entity and entity ~= 0 then
-                    local comp = EntityGetFirstComponentIncludingDisabled(entity, "DamageModelComponent")
-                    if comp and ent.hp then ComponentSetValue2(comp, "hp", math.max(0.05, ent.hp)) end
-                    table.insert(E.spawned, {entity = entity, kind = ent.kind})
-                end
-            end
-        else
-            NoitaRl.teleport(room, ox, oy)
-            spawn_objects(room, ox, oy)
-        end
-    else
-        NoitaRl.teleport(room, ox, oy)
-        spawn_objects(room, ox, oy)
+    local x, y = EntityGetTransform(E.player)
+    if not E.mines_spawn then
+        E.mines_spawn = {x = x, y = y}
     end
+    EntitySetTransform(E.player, E.mines_spawn.x, E.mines_spawn.y)
+    local character = NoitaRl.component("CharacterDataComponent")
+    if character then ComponentSetValue2(character, "mVelocity", 0, 0) end
     run.attempts = run.attempts + 1
     run.done = nil
     E.episode = E.episode + 1
@@ -224,7 +94,7 @@ function NoitaRun.start_room(from_snapshot)
     run.kills, run.episode_return, run.workshop_reward = 0, 0, 0
     local x, y = EntityGetTransform(E.player)
     run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
-    run.last_phi = M.mines_phi(y)
+    run.last_phi = M.mines_phi(x, y)
     NoitaRl.controls(false)
     NoitaRl.heal(60)
     GameSetCameraFree(false)
@@ -235,13 +105,7 @@ function NoitaRun.start_run(rooms, ids, course)
     E.editing = false
     E.run = {rooms = rooms, ids = ids, index = 1, attempts = 0, course = course,
              started = GameGetFrameNum(), note = ""}
-    if course and not NoitaRl.world_mines() then
-        for position, room in ipairs(rooms) do
-            local ox, oy = M.room_origin(position)
-            NoitaRun.build_room(room, ox, oy)
-        end
-    end
-    NoitaRun.start_room(false)
+    NoitaRun.start_room()
     NoitaRl.persist()
 end
 
@@ -278,11 +142,11 @@ function NoitaRun.update_run(gui)
             (success and ". Edit, Play test again, or Save for courses." or ". Your blueprint is intact."))
     elseif not success then
         run.note = "Room " .. run.index .. " failed (" .. detail .. "): restarting it."
-        NoitaRun.start_room(false)
+        NoitaRun.start_room()
     elseif run.index < #run.rooms then
         run.note = "Room " .. run.index .. " cleared: " .. detail .. ". Teleported to the next room."
         run.index, run.attempts = run.index + 1, 0
-        NoitaRun.start_room(false)
+        NoitaRun.start_room()
     else
         local total = string.format("%.1f s", (GameGetFrameNum() - run.started) / 60)
         local done = "COURSE COMPLETE: " .. #run.rooms .. " rooms in " .. total .. "."
@@ -294,7 +158,7 @@ end
 function NoitaRun.restart_course(note)
     local run = NoitaRl.E.run
     run.index, run.attempts, run.started, run.note = 1, 0, GameGetFrameNum(), note
-    NoitaRun.start_room(false)
+    NoitaRun.start_room()
 end
 
 local REASON_LABELS = {[0] = "", "success", "died", "left the room", "timed out", "won"}
@@ -319,18 +183,11 @@ function NoitaRun.update_agent(gui)
             run.index = command.room
             run.attempts = 0
         end
-        NoitaRun.start_room(false)
+        NoitaRun.start_room()
     end
     if E.agent_reload then
         E.agent_reload = false
-        local room, err = NoitaRun.load_agent_room()
-        if room then
-            NoitaRun.replace_run_room(room)
-            NoitaRun.start_room(E.use_snapshot == true)
-            E.use_snapshot = false
-        else
-            run.note = err or "reload failed"
-        end
+        NoitaRun.start_room()
     end
     local room = run.rooms[run.index]
     local ox, oy = run_origin(run)
@@ -342,13 +199,12 @@ function NoitaRun.update_agent(gui)
         run.episode_return = run.episode_return + reward
         if success ~= nil then
             run.done = {reason = reason, frame = now, steps = now - E.play_frame}
-            if reason == 2 then NoitaRun.write_snapshot(ox, oy) end
         end
     elseif now - run.done.frame >= A.HOLD_FRAMES then
         if run.done.reason == A.REASON.success then
             run.index, run.attempts = run.index % #run.rooms + 1, 0
         end
-        NoitaRun.start_room(false)
+        NoitaRun.start_room()
         room, run.done = run.rooms[run.index], nil
     end
 
@@ -359,7 +215,7 @@ function NoitaRun.update_agent(gui)
     s.room_index, s.room_count, s.attempt, s.objective = run.index, #run.rooms, run.attempts, room.objective
     s.terminal, s.reason = run.done ~= nil, run.done and run.done.reason or 0
     s.steps = run.done and run.done.steps or (now - E.play_frame)
-    s.max_steps = NoitaRl.world_mines() and M.mines_max_steps or M.max_steps(room)
+    s.max_steps = M.mines_max_steps
     s.reward, s.episode_return, s.overlay = reward, run.episode_return, E.overlay
     s.buttons, s.aim_x, s.aim_y = E.buttons or 0, E.aim_x or 0, E.aim_y or 0
     local bytes = A.pack(s)
@@ -385,7 +241,6 @@ function NoitaRun.update_agent(gui)
             end
             if action.command == 0 then
                 E.agent_reload = true
-                E.use_snapshot = read_channel_text(SNAP_FILE) ~= nil
             elseif action.command > 0 then
                 E.channel_command = {room = action.command}
             end

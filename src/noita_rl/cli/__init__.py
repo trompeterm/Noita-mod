@@ -6,7 +6,7 @@ from cyclopts import App
 
 from noita_rl.agents import agent_class, available_agents
 from noita_rl.cli.compare_cmd import compare
-from noita_rl.cli.debug import dump_obs, dump_obs_all, headless, mlflow_import, record
+from noita_rl.cli.debug import dump_obs, headless, mlflow_import, record
 from noita_rl.cli.evaluate_cmd import evaluate
 from noita_rl.cli.ops import (
     mod_settings_export,
@@ -16,22 +16,15 @@ from noita_rl.cli.ops import (
     settings_show,
 )
 from noita_rl.cli.play_cmd import play
-from noita_rl.cli.rooms import ENCODE_NAMES
-from noita_rl.cli.rooms import bank_cmd as room_bank
-from noita_rl.cli.rooms import encode_room as room_encode
-from noita_rl.cli.rooms import preview_cmd as room_preview
-from noita_rl.cli.rooms import show as room_show
 from noita_rl.cli.train_cmd import train
 from noita_rl.cli.verify_cmd import verify
 
 app = App(name="noita-rl", help="Noita RL toolkit")
 settings_app = App(name="settings", help="Toolkit paths and training defaults (NOITA_RL_*)")
 mod_app = App(name="mod-settings", help="In-game mod_settings.bin")
-room_app = App(name="room", help="Cave blueprints and the skills curriculum bank")
 
 app.command(settings_app)
 app.command(mod_app)
-app.command(room_app)
 
 
 @settings_app.command(name="show", help="Print resolved Settings (env + defaults).")
@@ -79,40 +72,11 @@ def sync(
     )
 
 
-@room_app.command(help="Write a room script as course JSON.")
-def encode(builtin: str, out: Path | None = None, seed: int = 0) -> int:
-    if builtin not in ENCODE_NAMES:
-        print(f"name must be one of: {', '.join(ENCODE_NAMES)}")
-        return 1
-    return room_encode(builtin, out=out, seed=seed)
-
-
-@room_app.command(help="PNG previews of generated caves under output/catalog/.")
-def preview(
-    curriculum: str = "skills",
-    out: Path | None = None,
-    seeds: int = 4,
-    difficulties: int = 4,
-) -> int:
-    return room_preview(curriculum=curriculum, out=out, seeds=seeds, difficulties=difficulties)
-
-
-@room_app.command(help="Write a large challenging cave bank under output/catalog/bank/.")
-def bank(out: Path | None = None, seeds: int = 32) -> int:
-    return room_bank(out=out, seeds=seeds)
-
-
-@room_app.command(name="show", help="Summarize an NRE blueprint string.")
-def room_show_cmd(blueprint: str) -> int:
-    return room_show(blueprint)
-
-
 app.command(train)
 app.command(evaluate)
 app.command(play)
 app.command(compare)
 app.command(dump_obs)
-app.command(dump_obs_all)
 app.command(record)
 app.command(verify)
 app.command(headless)

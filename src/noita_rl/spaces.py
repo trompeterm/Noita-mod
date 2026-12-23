@@ -4,7 +4,7 @@ from enum import IntEnum, StrEnum
 
 import numpy as np
 
-AGENT_VERSION = 5
+AGENT_VERSION = 7
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
@@ -12,16 +12,17 @@ QUICK_SLOTS = 4
 WAND_SPELLS = 6
 SPELL_VOCAB = 512
 RAY_RANGE = 160.0
-MATERIAL_PATCH = 5
+MATERIAL_PATCH = 13
+WALLET_GOLD_SCALE = 200.0
 LOCATOR = (78, 82, AGENT_VERSION)
 
-_HEAD = "<2sBHIIBBBHBBBIIiihhhhHHIBIhhHHhhHBBBBH25B"
+_HEAD = f"<2sBHIIBBBHBBBIIiihhhhHHIBIhhHHhhHBBBBH{MATERIAL_PATCH * MATERIAL_PATCH}B"
 _BODY = (
     "hhH" * ENEMY_SLOTS
     + "hh" * GOLD_SLOTS
     + "B"
     + "H" * RAYS * 2
-    + "16B3BHHB"
+    + "16B3BHHBHH"
     + "4B"
     + f"{'H' * WAND_SPELLS}"
     + f"{'B' * ENEMY_SLOTS}"
@@ -167,6 +168,8 @@ class AgentPacket:
     quick_kinds: tuple[int, ...] = field(default_factory=tuple)
     wand_spells: tuple[int, ...] = field(default_factory=tuple)
     enemy_kinds: tuple[int, ...] = field(default_factory=tuple)
+    fly: float = 1.0
+    air: float = 1.0
 
 
 def _buttons_from_mask(mask: int) -> frozenset[str]:
@@ -257,7 +260,8 @@ def parse_packet(data: bytes) -> AgentPacket:
     depth = int(body_values[i + 3])
     biome_id = int(body_values[i + 4])
     shop_legal = int(body_values[i + 5])
-    i += 6
+    fly_pm, air_pm = int(body_values[i + 6]), int(body_values[i + 7])
+    i += 8
     quick_kinds = tuple(int(v) for v in body_values[i : i + QUICK_SLOTS])
     i += QUICK_SLOTS
     wand_spells = tuple(int(v) for v in body_values[i : i + WAND_SPELLS])
@@ -317,6 +321,8 @@ def parse_packet(data: bytes) -> AgentPacket:
         quick_kinds=quick_kinds,
         wand_spells=wand_spells,
         enemy_kinds=enemy_kinds,
+        fly=fly_pm / 1000,
+        air=air_pm / 1000,
     )
 
 
@@ -335,12 +341,14 @@ def packet_legend() -> dict[str, object]:
     }
 
 
-BODY_SIZE = 14
+BODY_SIZE = 17
 STAIN_SIZE = 4
 MATERIAL_SIZE = MATERIAL_PATCH * MATERIAL_PATCH
 META_SIZE = 6
 CHUNK_PX = 512.0
-IN_WORKSHOP_INDEX = BODY_SIZE + STAIN_SIZE + MATERIAL_SIZE
+PATCH_START = BODY_SIZE + STAIN_SIZE
+PATCH_END = PATCH_START + MATERIAL_SIZE
+IN_WORKSHOP_INDEX = PATCH_END
 DEPTH_INDEX = IN_WORKSHOP_INDEX + 1
 SHOP_LEGAL_INDEX = IN_WORKSHOP_INDEX + 5
 PREFIX_SIZE = IN_WORKSHOP_INDEX + META_SIZE + QUICK_SLOTS + WAND_SPELLS
@@ -369,6 +377,9 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
         packet.aim_y,
         packet.held_slot / 4.0,
         float(packet.held_kind) / float(HeldKind.OTHER),
+        min(packet.gold / WALLET_GOLD_SCALE, 1.0),
+        float(packet.fly),
+        float(packet.air),
     ]
     values.extend(
         float(packet.stains & bit != 0) for bit in (Stain.WET, Stain.OIL, Stain.ACID, Stain.FIRE)

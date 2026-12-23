@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from noita_rl.game.modsettings import Value
 
@@ -27,14 +27,12 @@ class NoitaInstance:
         self,
         game_dir: Path,
         workdir: Path,
-        rooms: "Sequence[str]",
         *,
         width: int = 1280,
         height: int = 720,
         internal_size: tuple[int, int] | None = None,
         render_threads: int = 2,
         overlay: bool = False,
-        world: str = "skills",
         mod_source: Path = MOD_SOURCE,
         prefix_template: Path | None = None,
         gpu: str = "",
@@ -43,11 +41,9 @@ class NoitaInstance:
     ) -> None:
         self.game_dir = Path(game_dir)
         self.workdir = Path(workdir)
-        self.rooms = list(rooms)
         self.width, self.height, self.internal_size = width, height, internal_size
         self.render_threads = render_threads
         self.overlay = overlay
-        self.world = world
         self.world_seed: int | None = None
         self.gpu = gpu
         self.fast = fast
@@ -137,12 +133,11 @@ class NoitaInstance:
             msg = f"Can't enable the file channel: no request_no_api_restrictions in {mod}"
             raise RuntimeError(msg)
         (mod / "mod.xml").write_text(unrestricted, encoding="utf-8")
-        extra: dict[str, Value] = {"noita_rl.channel": ".", "noita_rl.world": self.world}
+        extra: dict[str, Value] = {"noita_rl.channel": ".", "noita_rl.world": "mines"}
         if self.world_seed is not None:
             extra["noita_rl.world_seed"] = float(self.world_seed)
         provision(
             self.game,
-            self.rooms,
             overlay=self.overlay,
             width=self.width,
             height=self.height,

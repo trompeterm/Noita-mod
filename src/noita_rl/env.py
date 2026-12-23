@@ -4,17 +4,13 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import gymnasium as gym
 import numpy as np
 
-from noita_rl.catalog.curriculum import Assignment, Curriculum, Outcome
 from noita_rl.combat import SHOP_HEAD_INDEX, combat_action_space
 from noita_rl.episode import CourseProgress, episode_info, step_from_packets
-from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.step import StepCommand
-from noita_rl.spaces import SENSOR_VECTOR_SIZE, AgentPacket, Reason, sensor_vector
+from noita_rl.spaces import SENSOR_VECTOR_SIZE, AgentPacket, sensor_vector
 
 if TYPE_CHECKING:
     from noita_rl.game.protocol import Game
-
-MAX_COURSE_ROOM = 999
 
 
 class CourseEnv(gym.Env):
@@ -24,24 +20,20 @@ class CourseEnv(gym.Env):
         self,
         game: "Game",
         *,
-        curriculum: Curriculum | None = None,
-        room: int = 1,
         action_repeat: int = 4,
         rng_seed: int = 0,
-        random_world: bool = False,
+        random_world: bool = True,
     ) -> None:
         super().__init__()
         if action_repeat < 1:
             msg = "action_repeat must be at least one game frame"
             raise ValueError(msg)
         self.game = game
-        self.curriculum = curriculum
         self._rng = random.Random(rng_seed)
         self.action_repeat = action_repeat
         self.random_world = random_world
         self._world_seed: int | None = None
-        self._progress = CourseProgress(room=room)
-        self._assignment: Assignment | None = None
+        self._progress = CourseProgress()
         self.action_space = combat_action_space()
         self.observation_space = gym.spaces.Box(
             -np.inf,
@@ -52,75 +44,30 @@ class CourseEnv(gym.Env):
         self._packet: AgentPacket | None = None
         self._needs_reset = True
 
-    @property
-    def room(self) -> int:
-        return self._progress.room
-
-    @property
-    def completed_courses(self) -> int:
-        return self._progress.completed_courses
-
-    @property
-    def assignment(self) -> Assignment | None:
-        return self._assignment
-
-    @staticmethod
-    def _validate_room(room: int) -> None:
-        if (
-            isinstance(room, bool)
-            or not isinstance(room, (int, np.integer))
-            or not 1 <= room <= MAX_COURSE_ROOM
-        ):
-            msg = "room must be a 1-based course room number (1..999)"
-            raise ValueError(msg)
-
     def reset(
-        self, *, seed: int | None = None, options: dict[str, Any] | None = None
+        self,
+        *,
+        seed: int | None = None,
+        options: dict[str, Any] | None = None,  # noqa: ARG002
     ) -> tuple[np.ndarray, dict[str, Any]]:
         gym.Env.reset(self, seed=seed)
         if seed is not None:
             self._rng.seed(seed)
-        room = (options or {}).get("room", self._progress.room)
-        self._validate_room(room)
         self._needs_reset = True
         self._world_seed = self._rng.randrange(1, 2**31) if self.random_world else None
-        if self.curriculum is not None:
-            self._assignment = self.curriculum.sample(self._rng)
-            packet = self.game.reset(self._assignment, world_seed=self._world_seed)
-        else:
-            self._assignment = None
-            packet = self.game.reset(room=room, world_seed=self._world_seed)
+        packet = self.game.reset(world_seed=self._world_seed)
         self._packet = packet
-        self._progress.room = room
         self._needs_reset = False
         extra = self._extra_info(packet)
         return sensor_vector(packet), episode_info(packet, self._progress, extra=extra)
 
-    def _read_snap(self) -> str | None:
-        if isinstance(self.game, HeadlessGame) and self.game.channel is not None:
-            return self.game.channel.read_snapshot()
-        return None
-
-    def _observe_terminal(self, packet: AgentPacket) -> None:
-        if self.curriculum is None or self._assignment is None or not packet.terminal:
-            return
-        reason = packet.reason.name.lower()
-        snap = self._read_snap() if packet.reason == Reason.DIED else None
-        self.curriculum.observe(
-            Outcome(
-                skill=self._assignment.skill,
-                difficulty=self._assignment.difficulty,
-                seed=self._assignment.seed,
-                mix=self._assignment.mix,
-                success=packet.reason in (Reason.SUCCESS, Reason.WON),
-                reason=reason,
-                blueprint=self._assignment.blueprint,
-                snap_text=snap,
-            )
-        )
-
     def _extra_info(self, packet: AgentPacket) -> dict[str, Any]:
-        info = _assignment_info(self._assignment, packet)
+        info: dict[str, Any] = {
+            "depth": packet.depth,
+            "biome_id": packet.biome_id,
+            "held_slot": packet.held_slot,
+            "in_workshop": packet.in_workshop,
+        }
         if self._world_seed is not None:
             info["seed"] = self._world_seed
         return info
@@ -162,38 +109,9 @@ class CourseEnv(gym.Env):
         self._packet = packet
         self._progress = result.progress
         self._needs_reset = result.needs_reset
-        if self._assignment is not None or self._world_seed is not None:
-            result.info.update(self._extra_info(packet))
-        if result.needs_reset:
-            self._observe_terminal(packet)
+        result.info.update(self._extra_info(packet))
         return result.obs, result.reward, result.terminated, result.truncated, result.info
 
     def close(self) -> None:
         self._needs_reset = True
         self.game.close()
-
-
-def _assignment_info(
-    assignment: Assignment | None,
-    packet: AgentPacket | None = None,
-) -> dict[str, Any]:
-    info: dict[str, Any] = {}
-    if assignment is not None:
-        info.update(
-            {
-                "room_name": assignment.room.name,
-                "skill": assignment.skill,
-                "difficulty": assignment.difficulty,
-                "seed": assignment.seed,
-                "mix": assignment.mix.value,
-                "start": assignment.start.value,
-            }
-        )
-    if packet is not None:
-        info.update(
-            depth=packet.depth,
-            biome_id=packet.biome_id,
-            held_slot=packet.held_slot,
-            in_workshop=packet.in_workshop,
-        )
-    return info

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+from noita_rl.achievements import from_bits
 from noita_rl.journal.tracking import episode_metrics, tracked_run
 from noita_rl.spaces import AgentPacket, Stain
 
@@ -36,7 +37,10 @@ TRACE_FIELDS = [
     "held_slot",
     "held_kind",
     "wand_spells",
+    "fly",
+    "air",
     "stains",
+    "achievements",
     "on_ground",
     "in_workshop",
     "enemies_alive",
@@ -66,6 +70,15 @@ TRACE_FIELDS = [
     "terminal",
 ]
 _TRACE_FLUSH = 256
+
+
+def _achievement_names(info: dict[str, Any]) -> str:
+    raw = info.get("achievements")
+    if raw in (None, ""):
+        return ""
+    if isinstance(raw, str):
+        return raw
+    return ",".join(item.value for item in from_bits(int(raw)))
 
 
 def _stain_names(stains: int) -> str:
@@ -128,8 +141,10 @@ EPISODE_FIELDS = [
     "x",
     "y",
     "hp",
+    "air",
     "gold",
     "stains",
+    "achievements",
 ]
 
 
@@ -209,8 +224,10 @@ class RunLogger:
             "x": round(float(info["x"]), 2) if "x" in info else "",
             "y": round(float(info["y"]), 2) if "y" in info else "",
             "hp": round(float(info["hp"]), 3) if "hp" in info else "",
+            "air": round(float(info["air"]), 3) if "air" in info else "",
             "gold": info.get("gold", ""),
             "stains": _stain_names(int(info["stains"])) if "stains" in info else "",
+            "achievements": _achievement_names(info),
         }
         packet = info.get("telemetry")
         if isinstance(packet, AgentPacket):
@@ -223,6 +240,7 @@ class RunLogger:
                     "x": round(packet.x, 2),
                     "y": round(packet.y, 2),
                     "hp": round(packet.hp, 3),
+                    "air": round(packet.air, 3),
                     "gold": packet.gold,
                     "stains": _stain_names(packet.stains),
                 }
@@ -275,7 +293,10 @@ class RunLogger:
                 "held_slot": packet.held_slot,
                 "held_kind": packet.held_kind.name,
                 "wand_spells": ",".join(str(spell) for spell in packet.wand_spells if spell),
+                "fly": round(packet.fly, 3),
+                "air": round(packet.air, 3),
                 "stains": _stain_names(packet.stains),
+                "achievements": _achievement_names(info),
                 "on_ground": packet.on_ground,
                 "in_workshop": packet.in_workshop,
                 "enemies_alive": packet.enemies_alive,

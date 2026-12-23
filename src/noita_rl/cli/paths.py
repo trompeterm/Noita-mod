@@ -5,7 +5,6 @@ from pathlib import Path
 OUTPUT_DIR = Path("output")
 RUNS_DIR = OUTPUT_DIR / "runs"
 JOBS_DIR = OUTPUT_DIR / "jobs"
-CATALOG_DIR = OUTPUT_DIR / "catalog"
 DIST_DIR = OUTPUT_DIR / "dist"
 
 
@@ -13,7 +12,6 @@ class RunKind(StrEnum):
     TRAIN = "train"
     PLAY = "play"
     DUMP_OBS = "dump-obs"
-    DUMP_ALL = "dump-all"
     VERIFY = "verify"
     EVALUATE = "evaluate"
     RECORD = "record"

@@ -86,10 +86,6 @@ NoitaRl.M = M
 NoitaRl.ROOM_PREFIX = ROOM_PREFIX
 NoitaRl.component = component
 
-function NoitaRl.world_mines()
-    return (ModSettingGet("noita_rl.world") or "skills") == "mines"
-end
-
 local function teleport(room, ox, oy)
     local x, y = M.position(room, room.spawn)
     EntitySetTransform(E.player, ox + x, oy + y)
@@ -250,16 +246,9 @@ local SETUP = {
             ComponentSetValue2(damage, "max_hp", 4)
         end
     end},
-    {"setup_room", function()
-        if not NoitaRl.world_mines() then NoitaRun.build_room(E.room, 0, 0) end
-    end},
     {"setup_controls", function() controls(false) end},
-    {"setup_position", function()
-        if not NoitaRl.world_mines() then teleport(E.room, 0, 0) end
-    end},
     {"setup_camera", function()
         GameSetCameraFree(true)
-        if not NoitaRl.world_mines() then GameSetCameraPos(128, 80) end
     end},
     {"setup_library", function() E.course = M.parse_course(ModSettingGet(COURSE_KEY)); refresh_library() end},
     {"setup_editor", function()
@@ -270,7 +259,13 @@ local SETUP = {
             E.input, E.control_state = NoitaAgent.new_input(), {}
             E.channel = NoitaAgent.open_channel(ModSettingGet("noita_rl.channel"))
         end
-        if E.human then start_human() else enter_editor() end
+        if E.agent then
+            NoitaRun.start_run({M.mines_stub()}, {"mines"}, true)
+        elseif E.human then
+            start_human()
+        else
+            enter_editor()
+        end
     end},
 }
 
@@ -297,9 +292,9 @@ function noita_editor_pre_update()
         teleport(E.room, 0, 0)
         heal(120)
     elseif E.agent then
-        controls(false)
         local control = component("ControlsComponent")
         if not control then return end
+        ComponentSetValue2(control, "enabled", true)
         local px, py = EntityGetTransform(E.player)
         GameSetCameraPos(px, py)
         if E.run and not E.run.done and GameGetFrameNum() > E.play_frame + 1 then

@@ -36,6 +36,7 @@ Book first, then papers by year. URLs are the usual arXiv/DOI landing pages. Cla
 - Pardo, Tavakoli, Levdik, Kormushev. Time limits in reinforcement learning. ICML 2018. https://arxiv.org/abs/1712.00378
 - Machado, Bellemare, Talvitie, Veness, Hausknecht, Bowling. Revisiting the Arcade Learning Environment. *JAIR* 2018. https://jair.org/index.php/jair/article/view/11182
 - Henderson, Islam, Bachman, Pineau, Precup, Meger. Deep reinforcement learning that matters. AAAI 2018. https://arxiv.org/abs/1709.06560
+- Oh, Guo, Singh, Lee. Self-imitation learning. ICML 2018. https://arxiv.org/abs/1806.05635
 - Burda, Edwards, Storkey, Klimov. Exploration by random network distillation. 2018. https://arxiv.org/abs/1810.12894
 - Badia et al. Never give up: learning directed exploration strategies. ICLR 2020. https://arxiv.org/abs/2002.06038
 - Badia et al. Agent57: outperforming the Atari human benchmark. ICML 2020. https://proceedings.mlr.press/v119/badia20a.html
@@ -57,6 +58,8 @@ Book first, then papers by year. URLs are the usual arXiv/DOI landing pages. Cla
 - Hafner, Pasukonis, Ba, Lillicrap. Mastering diverse domains through world models (DreamerV3). 2023 / *Nature* 2025. https://arxiv.org/abs/2301.04104
 - Gallici, Fellows, Ellis, et al. Simplifying deep temporal difference learning (PQN). ICLR 2025. https://arxiv.org/abs/2407.04811
 - Lee et al. SimBa: Simplicity bias for scaling up parameters in deep RL. ICLR 2025. https://arxiv.org/abs/2410.09754
+- Hafner. Benchmarking the spectrum of agent capabilities (Crafter). NeurIPS 2021. https://arxiv.org/abs/2109.06780
+- Moon, Yeom, Park, Song. Discovering hierarchical achievements in reinforcement learning via contrastive learning (achievement distillation). NeurIPS 2023. https://arxiv.org/abs/2307.03486
 - Matthews et al. Craftax. 2024.
 
 ## 2026 (game/obs papers already in this tree)

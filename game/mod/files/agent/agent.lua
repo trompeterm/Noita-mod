@@ -2,11 +2,11 @@ NoitaAgent = {}
 local A = NoitaAgent
 local bit = bit
 
-A.VERSION = 5
+A.VERSION = 7
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
-A.PATCH = 5
+A.PATCH = 13
 A.CELL = 2
 A.COLS = 96
 A.ORIGIN_X, A.ORIGIN_Y = 1, 1
@@ -127,6 +127,12 @@ function A.pack(s)
     w:u16(s.depth or 0)
     w:u16(s.biome_id or 0)
     w:u8(s.shop_legal or 0)
+    local fly_max = s.fly_max or 1
+    if fly_max < 0.01 then fly_max = 0.01 end
+    w:u16(clamp((s.fly or 0) / fly_max * 1000, 0, 1000))
+    local air_max = s.air_max or 1
+    if air_max < 0.01 then air_max = 0.01 end
+    w:u16(clamp((s.air or 0) / air_max * 1000, 0, 1000))
     for i = 1, A.QUICK_SLOTS do w:u8((s.quick_kinds or {})[i] or 0) end
     for i = 1, A.WAND_SPELLS do w:u16((s.wand_spells or {})[i] or 0) end
     for i = 1, A.ENEMY_SLOTS do w:u8((s.enemy_kinds or {})[i] or 0) end
@@ -197,14 +203,17 @@ function A.select_slot(player, slot)
     if ent and ent ~= 0 then
         ComponentSetValue2(inventory, "mActiveItem", ent)
         ComponentSetValue2(inventory, "mActualActiveItem", ent)
+        ComponentSetValue2(inventory, "mInitialized", true)
+        ComponentSetValue2(inventory, "mItemHolstered", false)
+        ComponentSetValue2(inventory, "mForceRefresh", true)
     end
 end
 
 function A.stain_flags(player)
-    local stains = EntityGetComponent(player, "CharacterStainEffectsComponent")
+    local stains = first(player, "CharacterStainEffectsComponent")
     if not stains then return 0 end
     local flags = 0
-    local function on(name, bit) if ComponentGetValue2(stains[1], name) then flags = flags + bit end end
+    local function on(name, bit) if ComponentGetValue2(stains, name) then flags = flags + bit end end
     on("m_stains_water", 1)
     on("m_stains_oil", 2)
     on("m_stains_acid", 4)
@@ -230,29 +239,19 @@ local function world_patch(wx, wy)
 end
 
 function A.material_patch(room, ox, oy, wx, wy, M)
-    if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
-        return world_patch(wx, wy)
-    end
-    local cx = math.floor((wx - ox) / M.cell)
-    local cy = math.floor((wy - oy) / M.cell)
-    local out, half = {}, math.floor(A.PATCH / 2)
-    for dy = -half, half do
-        for dx = -half, half do
-            local x, y = cx + dx, cy + dy
-            local rw, rh = room.width or M.width, room.height or M.height
-            if x >= 0 and y >= 0 and x < rw and y < rh then
-                out[#out + 1] = room.tiles[y * rw + x + 1] or 1
-            else
-                out[#out + 1] = 4
-            end
-        end
-    end
-    return out
+    return world_patch(wx, wy)
 end
 
 local function spell_vocab(action_id)
     local h = 0
     for i = 1, #action_id do h = (h * 31 + string.byte(action_id, i)) % 512 end
+    return h + 1
+end
+
+local function kind_id(ent)
+    local path = EntityGetFilename(ent) or EntityGetName(ent) or ""
+    local h = 0
+    for i = 1, #path do h = (h * 31 + string.byte(path, i)) % 255 end
     return h + 1
 end
 
@@ -305,7 +304,7 @@ function A.live_targets(player, radius)
     for _, ent in ipairs(EntityGetInRadiusWithTag(wx, wy, radius, "enemy") or {}) do
         if ent ~= player and EntityGetIsAlive(ent) and EntityGetRootEntity(ent) ~= player then
             local ex, ey = EntityGetTransform(ent)
-            local entry = {dx = ex - wx, dy = ey - wy, kind = 1}
+            local entry = {dx = ex - wx, dy = ey - wy, kind = kind_id(ent)}
             entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
             entry.hp = entity_hp(ent)
             table.insert(enemies, entry)
@@ -343,12 +342,21 @@ function A.sense(ctx)
     local cx, cy = wx, wy - 4
     local s = {x = wx - ctx.ox, y = wy - ctx.oy, vx = 0, vy = 0, on_ground = false}
     local character = first(player, "CharacterDataComponent")
+    s.fly, s.fly_max = 0, 1
     if character then
         s.vx, s.vy = ComponentGetValue2(character, "mVelocity")
         s.vx, s.vy = s.vx or 0, s.vy or 0
         s.on_ground = ComponentGetValue2(character, "is_on_ground") and true or false
+        s.fly = ComponentGetValue2(character, "mFlyingTimeLeft") or 0
+        s.fly_max = ComponentGetValue2(character, "fly_time_max") or 1
     end
     s.hp, s.max_hp = entity_hp(player)
+    s.air, s.air_max = 0, 1
+    local damage = first(player, "DamageModelComponent")
+    if damage then
+        s.air = ComponentGetValue2(damage, "air_in_lungs") or 0
+        s.air_max = ComponentGetValue2(damage, "air_in_lungs_max") or 1
+    end
     local wallet = first(player, "WalletComponent")
     s.gold = wallet and ComponentGetValue2(wallet, "money") or 0
     s.mana, s.mana_max = active_wand_mana(player)
@@ -400,12 +408,9 @@ function A.sense(ctx)
     s.materials = A.material_patch(room, ctx.ox, ctx.oy, wx, wy, M)
     s.quick_kinds = A.quick_kinds(player)
     s.wand_spells = A.wand_spells(player)
-    if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
-        s.depth = wy < 0 and 0 or (1 + math.max(0, math.floor(wy / 512)))
-    else
-        s.depth = math.max(0, math.floor(wy / 512))
-    end
-    s.biome_id = M.biome_id(BiomeMapGetName(wx, wy))
+    s.depth = wy < 0 and 0 or (1 + math.max(0, math.floor(wy / 512)))
+    s.biome_name = BiomeMapGetName(wx, wy) or ""
+    s.biome_id = M.biome_id(s.biome_name)
     s.in_workshop = ctx.in_workshop == true
     s.shop_legal = ctx.shop_legal or 0
     s.echo_aim_bin = ctx.echo_aim_bin or 0
@@ -461,7 +466,9 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     local function set(field, name, down)
         ComponentSetValue2(controls, field, down)
         local frame_field = PRESS_FRAME[name]
-        if frame_field and down and not state.down[name] then ComponentSetValue2(controls, frame_field, frame) end
+        if frame_field and down and (not state.down[name] or name == "fire") then
+            ComponentSetValue2(controls, frame_field, frame)
+        end
         state.down[name] = down
     end
     set("mButtonDownLeft", "left", held.left == true)
@@ -472,7 +479,14 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     local rise = held.jump == true or held.up == true
     set("mButtonDownJump", "jump", rise)
     set("mButtonDownFly", "fly", rise)
-    set("mButtonDownFire", "fire", held.fire == true)
+    local firing = held.fire == true
+    set("mButtonDownFire", "fire", firing)
+    ComponentSetValue2(controls, "mButtonDownLeftClick", firing)
+    if firing then
+        ComponentSetValue2(controls, "mButtonFrameLeftClick", frame)
+        ComponentSetValue2(controls, "mButtonLastFrameFire", frame - 1)
+        ComponentSetValue2(controls, "mButtonDownDelayLineFire", 0)
+    end
     set("mButtonDownKick", "kick", held.kick == true)
     set("mButtonDownInteract", "interact", held.interact == true)
     set("mButtonDownRightClick", "spray", held.spray == true)
@@ -494,8 +508,8 @@ end
 
 function A.release_controls(controls, state)
     for _, field in ipairs({"mButtonDownLeft", "mButtonDownRight", "mButtonDownUp", "mButtonDownDown",
-        "mButtonDownJump", "mButtonDownFly", "mButtonDownFire", "mButtonDownKick", "mButtonDownInteract",
-        "mButtonDownRightClick", "mButtonDownThrow"}) do
+        "mButtonDownJump", "mButtonDownFly", "mButtonDownFire", "mButtonDownLeftClick", "mButtonDownKick",
+        "mButtonDownInteract", "mButtonDownRightClick", "mButtonDownThrow"}) do
         ComponentSetValue2(controls, field, false)
     end
     state.down = {}
@@ -626,8 +640,10 @@ function A.draw_overlay(gui, s, wx, wy, top, labels)
         string.format("time %.1f / %.1f s   reward %+.3f   return %+.3f%s",
             s.steps / 60, s.max_steps / 60, s.reward, s.episode_return,
             s.terminal and ("   DONE: " .. labels.reason) or ""),
-        string.format("pos %.0f,%.0f  vel %.0f,%.0f  %s  hp %.2f/%.2f  gold %d  mana %.0f/%.0f",
-            s.x, s.y, s.vx, s.vy, s.on_ground and "ground" or "air", s.hp, s.max_hp, s.gold, s.mana, s.mana_max),
+        string.format("pos %.0f,%.0f  vel %.0f,%.0f  %s  hp %.2f/%.2f  gold %d  mana %.0f/%.0f  fly %.0f%%  air %.0f%%  biome %s id %d depth %d",
+            s.x, s.y, s.vx, s.vy, s.on_ground and "ground" or "air", s.hp, s.max_hp, s.gold, s.mana, s.mana_max,
+            (s.fly_max and s.fly_max > 0) and (100 * (s.fly or 0) / s.fly_max) or 0,
+            (s.air_max and s.air_max > 0) and (100 * (s.air or 0) / s.air_max) or 0, s.biome_name or "", s.biome_id or 0, s.depth or 0),
         string.format("goal %s  enemies %d  gold left %d   keys %s   [numpad: N Enter = room, . = restart, * = overlay]",
             s.has_goal and string.format("%.0f px (%+.0f,%+.0f)%s", s.goal_dist, s.goal_dx, s.goal_dy,
                 s.in_goal and " IN" or "") or "none", s.enemies_alive, s.gold_left, labels.buttons or ""),

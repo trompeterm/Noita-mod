@@ -69,7 +69,7 @@ with \(r_t = \pi_\theta(a_t|s_t)/\pi_{\text{old}}(a_t|s_t)\), plus a value loss 
 
 **Sutton.** On-policy GPI with a parameterized softmax (or Gaussian) policy, λ-advantage critic, and a trust-region *incentive* (the clip is not a hard KL constraint; Engstrom measured ratios leaving the band). Avoids the deadly triad by staying (near) on-policy. Multiple epochs on one batch are mild off-policy; the clip is the attempted correction.
 
-**Here.** `PpoAgent`: clip 0.2, 4 epochs, `num_steps` 128, minibatch 256, grad clip 0.5, entropy 0.01, tanh encoder, separate value MLPs (combat / workshop; optional per-skill heads). Running obs RMS + clip, value-loss clip, epoch-mean `target_kl=0.015` early stop, Adam LR anneal. No orthogonal init, no reward running-std.
+**Here.** `PpoAgent`: clip 0.2, 4 epochs, `num_steps` 128, minibatch 256, grad clip 0.5, entropy 0.01, tanh encoder, separate value MLPs (combat / workshop). Running obs RMS + clip, value-loss clip, epoch-mean `target_kl=0.015` early stop on **live** rows only (elite mix stays in the clipped loss), Adam LR anneal. No orthogonal init, no reward running-std.
 
 ## Action-value / off-policy discrete
 

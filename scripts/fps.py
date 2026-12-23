@@ -27,8 +27,6 @@ def worker(index: int, args, results, counting_now) -> None:
         os.environ.get("NOITA_WORKDIR"),
     )
     params = HeadlessEnvParams(
-        course="flat,step",
-        room=1,
         action_repeat=4,
         render_threads=args.render_threads,
         gpu=gpu or "auto",
