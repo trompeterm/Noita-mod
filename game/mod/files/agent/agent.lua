@@ -3,11 +3,13 @@ local A = NoitaAgent
 local bit = bit
 
 dofile_once("data/scripts/status_effects/status_list.lua")
+dofile_once("mods/noita_rl/files/agent/spells.lua")
 
-A.VERSION = 8
+A.VERSION = 9
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
+A.MAX_CASTS = 20
 A.PATCH = 5
 A.CELL = 2
 A.COLS = 96
@@ -134,6 +136,10 @@ function A.pack(s)
     for i = 1, A.WAND_SPELLS do w:u16((s.wand_spells or {})[i] or 0) end
     for i = 1, A.ENEMY_SLOTS do w:u8((s.enemy_kinds or {})[i] or 0) end
     w:u16(s.own_kills); w:u16(s.own_damage * 100)
+    for i = 1, A.QUICK_SLOTS do
+        local wand = s.wands[i] or {0, 0, 0, 0, 0}
+        w:u16(wand[1] * 100); w:u8(wand[2]); w:u8(wand[3]); w:u16(wand[4]); w:u8(wand[5])
+    end
     local length = #w.bytes
     w.bytes[4], w.bytes[5] = length % 256, math.floor(length / 256)
     w:u32(A.checksum(w.bytes, length))
@@ -284,6 +290,34 @@ function A.quick_kinds(player)
     return out
 end
 
+local function wand_powers(wand)
+    local ability = first(wand, "AbilityComponent")
+    local mana = ability and ComponentGetValue2(ability, "mana") or 0
+    local best = {0, 0, 0, 0, 0}
+    for _, card in ipairs(EntityGetAllChildren(wand) or {}) do
+        local action, item = first(card, "ItemActionComponent"), first(card, "ItemComponent")
+        local spell = action and NOITA_RL_SPELLS[ComponentGetValue2(action, "action_id") or ""]
+        local uses = item and ComponentGetValue2(item, "uses_remaining") or -1
+        if spell and uses ~= 0 then
+            local casts = spell[5] > 0 and math.floor(mana / spell[5]) or A.MAX_CASTS
+            if uses > 0 then casts = math.min(casts, uses) end
+            for i = 1, 4 do best[i] = math.max(best[i], spell[i]) end
+            best[5] = math.max(best[5], math.min(casts, A.MAX_CASTS))
+        end
+    end
+    return best
+end
+
+function A.wands(player)
+    local quick = quick_inventory(player)
+    local out = {}
+    if not quick then return out end
+    for i, item in ipairs(quick_items(quick)) do
+        if item_kind(item) == 1 then out[i] = wand_powers(item) end
+    end
+    return out
+end
+
 local ENEMY_MELEE, ENEMY_RANGED, ENEMY_IN_SIGHT = 1, 2, 4
 
 local function enemy_kind(entity)
@@ -380,6 +414,7 @@ function A.sense(ctx)
     s.materials = A.material_patch(wx, wy)
     s.quick_kinds = A.quick_kinds(player)
     s.wand_spells = A.wand_spells(player)
+    s.wands = A.wands(player)
     if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
         s.depth = wy < 0 and 0 or (1 + math.max(0, math.floor(wy / 512)))
     else
