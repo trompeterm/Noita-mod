@@ -128,7 +128,7 @@ class Curriculum:
         return None
 
     def _sample_held_out(self, rng: "random.Random") -> Assignment:
-        skill = rng.choice(list(SKILLS))
+        skill = rng.choice(self.skills)
         seed = rng.choice(self.evaluate_seeds())
         difficulty = rng.randint(0, MAX_DIFFICULTY)
         room = build_cave(skill=skill, difficulty=difficulty, seed=seed)
@@ -212,6 +212,6 @@ class Curriculum:
 def curriculum_named(name: str) -> Curriculum | None:
     if name == "skills":
         return Curriculum(workshop_p=0.0)
-    if name in (Skill.MINE, Skill.RANGE):
+    if name in (Skill.MINE, Skill.RANGE, Skill.WAND):
         return Curriculum(name=name, failure_p=0.0, workshop_p=0.0, skills=(Skill(name),))
     return None

@@ -7,6 +7,29 @@ local STARTING_ITEMS = {
     {entity = "data/entities/items/starting_bomb_wand.xml"},
     {entity = "data/entities/items/pickup/potion_water.xml"},
 }
+local WAND_KITS = {
+    {spells = {"LIGHT_BULLET", "LIGHT_BULLET"}, mana = 100, charge = 30},
+    {spells = {"BULLET"}, mana = 120, charge = 30},
+    {spells = {"RUBBER_BALL", "RUBBER_BALL"}, mana = 80, charge = 30},
+    {spells = {"LIGHT_BULLET"}, mana = 15, charge = 1},
+    {spells = {"BOMB"}, mana = 100, charge = 20},
+    {spells = {"DYNAMITE"}, mana = 150, charge = 30},
+    {spells = {"DIGGER"}, mana = 50, charge = 10},
+    {spells = {"POWERDIGGER"}, mana = 50, charge = 10},
+}
+
+local function room_items(room)
+    local kits = room and string.match(room.name, "^minewand_.*_k(%d+)$")
+    if not kits then return STARTING_ITEMS end
+    local items = {}
+    for digit in string.gmatch(kits, "%d") do
+        local kit = WAND_KITS[tonumber(digit)]
+        table.insert(items, {entity = "mods/noita_rl/files/editor/wand.xml", spells = kit.spells, mana = kit.mana,
+            charge = kit.charge})
+    end
+    table.insert(items, STARTING_ITEMS[3])
+    return items
+end
 
 local function run_origin(run)
     local E = NoitaRl.E
@@ -52,7 +75,7 @@ local function apply_loadout(room)
     local gold = room and room_is_workshop(room) and 320 or 0
     noita_rl_apply_loadout(E.player, {player = {
         hp = 4, gold = gold,
-        inventory = STARTING_ITEMS,
+        inventory = room_items(room),
     }})
     local wallet = NoitaRl.component("WalletComponent")
     if wallet then ComponentSetValue2(wallet, "money", gold) end
@@ -173,7 +196,7 @@ function NoitaRun.start_room(from_snapshot)
         noita_rl_apply_loadout(E.player, {player = {
             hp = hp and tonumber(hp) or 4,
             gold = gold and tonumber(gold) or 0,
-            inventory = STARTING_ITEMS,
+            inventory = room_items(room),
         }})
     else
         apply_loadout(room)

@@ -58,6 +58,11 @@ function noita_rl_apply_loadout(player_entity, scenario)
 		local ent = EntityLoad(item.entity, 0, 0)
 		if ent ~= nil then
 			noita_rl_add_spells_to_wand(ent, item.spells)
+			if item.mana then
+				edit_component(ent, "AbilityComponent", function(comp, vars)
+					vars.mana, vars.mana_max, vars.mana_charge_speed = item.mana, item.mana, item.charge
+				end)
+			end
 			GamePickUpInventoryItem(player_entity, ent, false)
 		end
 	end

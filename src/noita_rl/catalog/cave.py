@@ -37,6 +37,10 @@ MINE_TIME = (4, 5, 5, 6)
 RANGE_WIDTH = 48
 RANGE_HEIGHT = 26
 RANGE_TIME = (3, 3, 4, 4)
+WAND_SCENES = {"far": ("123", "78"), "group": ("56", "478"), "wall": ("5678", "123")}
+WAND_TIME = {"far": 2, "group": 2, "wall": 3}
+WAND_ROOF = 6
+WAND_FLOOR = 14
 _TUNNEL_ROUGH = 0.3
 _SURFACE_CHANCE = 0.4
 _SURFACE_ROUGH = 0.15
@@ -52,6 +56,7 @@ class Skill(StrEnum):
     GOLD = "gold"
     MINE = "mine"
     RANGE = "range"
+    WAND = "wand"
 
 
 SKILLS = (Skill.GAP, Skill.LAVA, Skill.WATER, Skill.ENEMIES, Skill.GOLD)
@@ -336,6 +341,8 @@ def build_cave(
         return build_mine(difficulty=difficulty, seed=seed, name=name)
     if skill is Skill.RANGE:
         return build_range(difficulty=difficulty, seed=seed, name=name)
+    if skill is Skill.WAND:
+        return build_wand(difficulty=difficulty, seed=seed)
     width, height = difficulty_size(difficulty)
     rng = random.Random(seed)
     salt = seed ^ (difficulty << 16) ^ (int.from_bytes(skill.value.encode(), "little") & 0xFFFF)
@@ -499,6 +506,57 @@ def build_range(*, difficulty: int, seed: int, name: str | None = None) -> Room:
         objective=Objective.KILL_ALL,
         time=RANGE_TIME[difficulty],
         name=name or f"minerange_d{difficulty}_s{seed % 10000}",
+    )
+    err = problem(room)
+    if err:
+        msg = f"{room.name}: {err}"
+        raise ValueError(msg)
+    return room
+
+
+def build_wand(*, difficulty: int, seed: int, scene: str | None = None) -> Room:
+    rng = random.Random(seed * 4 + difficulty)
+    scene = scene or rng.choice(tuple(WAND_SCENES))
+    kits = [rng.choice(pool) for pool in WAND_SCENES[scene]]
+    rng.shuffle(kits)
+    width, height = RANGE_WIDTH, RANGE_HEIGHT
+    tiles = [ROCK] * (width * height)
+    floor = WAND_FLOOR
+    floors = []
+    for x in range(4, width - 4):
+        if rng.random() < _TUNNEL_ROUGH:
+            floor = max(WAND_FLOOR - 1, min(WAND_FLOOR + 1, floor + rng.choice((-1, 1))))
+        floors.append(floor)
+        for y in range(WAND_ROOF, floor):
+            _set(tiles, width, height, x, y, AIR)
+    side = rng.choice((-1, 1))
+    spawn_x = width // 2 - side * rng.randint(8, 14)
+    spawn = _pocket(tiles, width, height, spawn_x, floors[spawn_x - 4] - 1)
+    objects: dict[int, int] = {}
+    goal = None
+    if scene == "wall":
+        top = WAND_FLOOR + 3 + difficulty
+        goal = Goal(4, top, width - 5, height - 3)
+        for y in range(goal.y0, goal.y1 + 1):
+            for x in range(goal.x0, goal.x1 + 1):
+                _set(tiles, width, height, x, y, AIR)
+    else:
+        kind = rng.choice((EntityKind.ZOMBIE, EntityKind.SLIME))
+        count, gap = (4 + difficulty, 1) if scene == "group" else (1 + difficulty, 2)
+        first = spawn_x + side * rng.randint(11, 14)
+        for i in range(count):
+            x = first + side * gap * i
+            objects[(floors[x - 4] - 1) * width + x + 1] = int(kind)
+    room = Room(
+        width=width,
+        height=height,
+        tiles=tiles,
+        objects=objects,
+        spawn=spawn,
+        objective=Objective.REACH_GOAL if goal else Objective.KILL_ALL,
+        time=WAND_TIME[scene],
+        name=f"minewand_{scene}_d{difficulty}_s{seed % 10000}_k{''.join(kits)}",
+        goal=goal,
     )
     err = problem(room)
     if err:

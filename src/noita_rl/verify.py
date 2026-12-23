@@ -23,6 +23,7 @@ from noita_rl.catalog.cave import (
     build_cave,
     build_mine,
     build_range,
+    build_wand,
     build_workshop_drill,
     steel_ratio,
 )
@@ -385,6 +386,10 @@ def test_catalog() -> None:
         ranges = [build_range(difficulty=d, seed=seed) for seed in range(100)]
         check(f"range.d{d}.legal", all(problem(room) is None for room in ranges))
         check(f"range.d{d}.enemies", all(len(room.objects) == d + 1 for room in ranges))
+        wands = [build_wand(difficulty=d, seed=seed) for seed in range(100)]
+        check(f"wand.d{d}.legal", all(problem(room) is None for room in wands))
+        first = {room.name[-2] in "123" for room in wands if "_far_" in room.name}
+        check(f"wand.d{d}.shuffled", first == {True, False})
     big = build_cave(skill=Skill.GAP, difficulty=3, seed=42)
     check("cave.nre3", big.width == _CAVE_BIG_WIDTH and encode(big).startswith("NRE3:"))
     a = build_cave(skill=Skill.LAVA, difficulty=2, seed=1)
