@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from noita_rl.game.modsettings import Value
+
 from noita_rl.game.exe_patch import PATCHES, patch_exe
 from noita_rl.game.provision import provision
 
@@ -46,6 +48,7 @@ class NoitaInstance:
         self.render_threads = render_threads
         self.overlay = overlay
         self.world = world
+        self.world_seed: int | None = None
         self.gpu = gpu
         self.fast = fast
         self.mod_source = Path(mod_source)
@@ -134,6 +137,9 @@ class NoitaInstance:
             msg = f"Can't enable the file channel: no request_no_api_restrictions in {mod}"
             raise RuntimeError(msg)
         (mod / "mod.xml").write_text(unrestricted, encoding="utf-8")
+        extra: dict[str, Value] = {"noita_rl.channel": ".", "noita_rl.world": self.world}
+        if self.world_seed is not None:
+            extra["noita_rl.world_seed"] = float(self.world_seed)
         provision(
             self.game,
             self.rooms,
@@ -142,7 +148,7 @@ class NoitaInstance:
             height=self.height,
             internal_size=self.internal_size,
             sandbox=False,
-            extra={"noita_rl.channel": ".", "noita_rl.world": self.world},
+            extra=extra,
         )
 
     def _start_xvfb(self) -> None:

@@ -10,6 +10,7 @@ Train a shared policy on many Noita rooms. The game waits for every action. Rewa
 | How-to | [rosie.md](rosie.md) Run, [rooms.md](rooms.md), [editor.md](editor.md) |
 | Explanation | [noita/](noita/README.md) (vanilla path), [index/](index/README.md) (Sutton + methods + reward + …), [agents.md](../agents.md) |
 | Runs | [experiments.md](experiments.md) (hypothesis, one variable, `episodes.csv` claim) |
+| Systems record | [systems.md](systems.md) (speed, bugs and repeatability, with job IDs) |
 | Reference | the code |
 
 ## C4

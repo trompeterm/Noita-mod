@@ -98,6 +98,14 @@ def mlp(sizes: list[int]) -> nn.Sequential:
     return nn.Sequential(*layers)
 
 
+def _mean_present(encoder: nn.Sequential, slots: torch.Tensor) -> torch.Tensor:
+    present = slots[:, :, 2] > 0
+    rows = present.nonzero()[:, 0]
+    encoded = encoder(slots[present])
+    total = encoded.new_zeros(len(slots), encoded.shape[1]).index_add(0, rows, encoded)
+    return total / present.sum(dim=1, keepdim=True).clamp(min=1)
+
+
 class CombatEncoder(nn.Module):
     def __init__(self, hidden: int) -> None:
         super().__init__()
@@ -115,14 +123,8 @@ class CombatEncoder(nn.Module):
         enemies = obs[:, ENEMY_START:GOLD_START].reshape(obs.shape[0], ENEMY_SLOTS, 4)
         golds = obs[:, GOLD_START:RAY_START].reshape(obs.shape[0], GOLD_SLOTS, 3)
         rays = obs[:, RAY_START:]
-        present_e = enemies[:, :, 2] > 0
-        encoded_e = self.enemy(enemies) * present_e.unsqueeze(-1).to(enemies.dtype)
-        denom_e = present_e.sum(dim=1, keepdim=True).clamp(min=1).to(encoded_e.dtype)
-        encoded_e = encoded_e.sum(dim=1) / denom_e
-        present_g = golds[:, :, 2] > 0
-        encoded_g = self.gold(golds) * present_g.unsqueeze(-1).to(golds.dtype)
-        denom_g = present_g.sum(dim=1, keepdim=True).clamp(min=1).to(encoded_g.dtype)
-        encoded_g = encoded_g.sum(dim=1) / denom_g
+        encoded_e = _mean_present(self.enemy, enemies)
+        encoded_g = _mean_present(self.gold, golds)
         fused = self.fuse(torch.cat([body, encoded_e, encoded_g, self.terrain(rays)], dim=-1))
         return fused[0] if squeezed else fused
 
@@ -211,7 +213,7 @@ class PpoAgent(Agent):
             head = logits[index]
             if index == SHOP_HEAD_INDEX:
                 head = self._mask_shop(head, workshop, legal)
-            dist = torch.distributions.Categorical(logits=head)
+            dist = torch.distributions.Categorical(logits=head, validate_args=False)
             if explore:
                 probs = torch.softmax(head, dim=-1)
                 choice = torch.multinomial(probs, 1, generator=self.generator).squeeze(-1)
@@ -318,7 +320,7 @@ class PpoAgent(Agent):
         fire_on = act[:, _FIRE_INDEX] == FIRE_ON
         for index, logit in enumerate(logits):
             head = self._mask_shop(logit, workshops, legal) if index == SHOP_HEAD_INDEX else logit
-            dist = torch.distributions.Categorical(logits=head)
+            dist = torch.distributions.Categorical(logits=head, validate_args=False)
             lp = dist.log_prob(act[:, index])
             ent = dist.entropy()
             if index < SHOP_HEAD_INDEX:

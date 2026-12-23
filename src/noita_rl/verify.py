@@ -10,8 +10,10 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
+import torch
 
 from noita_rl.agents.base import Transition
+from noita_rl.agents.ppo import _mean_present, mlp
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import agent_class
 from noita_rl.catalog.cave import (
@@ -28,6 +30,7 @@ from noita_rl.catalog.nre3 import decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
+    FIRE_OFF,
     FIRE_ON,
     MOVE_RIGHT,
     MOVEMENT_ACTIONS,
@@ -450,6 +453,15 @@ def test_gym_space_contains() -> None:
         env.close()
 
 
+def test_world_seed() -> None:
+    env = CourseEnv(SimGame(_scratch / "world"), random_world=True)
+    _obs, first = env.reset()
+    check("gym.world_seed_sent", env.game.world_seed == first["seed"])
+    *_, info = env.step(env.action_space.sample())
+    check("gym.world_seed_kept", info["seed"] == first["seed"])
+    check("gym.world_seed_new", env.reset()[1]["seed"] != first["seed"])
+
+
 def test_workshop_step() -> None:
     env = CourseEnv(SimGame(_scratch / "workshop"), action_repeat=4)
     env.reset(seed=0)
@@ -604,6 +616,7 @@ def test_ppo_batch() -> None:
     check("ppo.batch_legal", all(env.action_space.contains(row) for row in actions))
     check("ppo.batch_shop", not shop[:, :SHOP_HEAD_INDEX].any())
     check("ppo.batch_combat", not combat[:, SHOP_HEAD_INDEX].any())
+    check("ppo.batch_aim", not combat[combat[:, 4] == FIRE_OFF][:, 2:4].any())
     fire_off = combat[:, 4] != FIRE_ON
     check("ppo.aim_fire_off", not fire_off.any() or not combat[fire_off][:, 2:4].any())
     masked = np.stack(
@@ -616,6 +629,15 @@ def test_ppo_batch() -> None:
         not np.isin(shop_masked[:, SHOP_HEAD_INDEX], [1, 2, 3, 4, 5, 6, 7]).any(),
     )
     env.close()
+
+
+def test_ppo_empty_slots() -> None:
+    encoder = mlp([4, 8, 8])
+    slots = torch.randn(_BATCH_ROWS, 6, 4)
+    slots[::2, :, 2] = 0.0
+    present = (slots[:, :, 2:3] > 0).float()
+    expected = (encoder(slots) * present).sum(dim=1) / present.sum(dim=1).clamp(min=1)
+    check("ppo.empty_slots", torch.allclose(_mean_present(encoder, slots), expected, atol=1e-5))
 
 
 def test_ppo_uneven_games() -> None:
@@ -779,10 +801,12 @@ def main() -> int:
     test_agents()
     test_ppo_update()
     test_ppo_batch()
+    test_ppo_empty_slots()
     test_ppo_uneven_games()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()
+    test_world_seed()
     test_workshop_step()
     test_channel_lockstep()
     test_file_channel_roundtrip()

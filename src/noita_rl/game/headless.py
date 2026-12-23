@@ -90,7 +90,14 @@ class HeadlessGame:
             raise RuntimeError(msg)
         return self.channel
 
-    def reset(self, assignment: "Assignment | None" = None, *, room: int = 1) -> "AgentPacket":
+    def reset(
+        self,
+        assignment: "Assignment | None" = None,
+        *,
+        room: int = 1,
+        world_seed: int | None = None,
+    ) -> "AgentPacket":
+        self._instance.world_seed = world_seed
         self._last_assignment = assignment
         for _ in range(3):
             try:
