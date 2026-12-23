@@ -12,6 +12,7 @@ class HeadlessEnvParams:
     overlay: bool = False
     gpu: str = ""
     fast: bool = False
+    stall_limit: int = 0
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:

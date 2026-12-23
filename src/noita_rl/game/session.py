@@ -61,6 +61,7 @@ def open_headless(
         action_repeat=params.action_repeat,
         rng_seed=index,
         random_world=world == "mines",
+        stall_limit=params.stall_limit,
     )
 
 

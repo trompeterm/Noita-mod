@@ -471,6 +471,17 @@ def test_world_seed() -> None:
     check("gym.world_seed_new", env.reset()[1]["seed"] != first["seed"])
 
 
+def test_stall_limit() -> None:
+    env = CourseEnv(SimGame(_scratch / "stall"), action_repeat=4, stall_limit=3)
+    env.reset(seed=0)
+    still = np.zeros(len(env.action_space.nvec), dtype=np.int64)
+    ends = [env.step(still)[3:] for _ in range(3)]
+    check("gym.stall_waits", not ends[0][0] and not ends[1][0])
+    check("gym.stall_ends", ends[2][0] and ends[2][1]["reason"] == "stalled")
+    env.reset()
+    check("gym.stall_resets", not env.step(still)[3])
+
+
 def test_workshop_step() -> None:
     env = CourseEnv(SimGame(_scratch / "workshop"), action_repeat=4)
     env.reset(seed=0)
@@ -800,6 +811,7 @@ def main() -> int:
     test_trainer()
     test_gym_space_contains()
     test_world_seed()
+    test_stall_limit()
     test_workshop_step()
     test_channel_lockstep()
     test_file_channel_roundtrip()

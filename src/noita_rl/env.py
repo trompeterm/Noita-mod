@@ -38,6 +38,7 @@ class CourseEnv(gym.Env):
         action_repeat: int = 4,
         rng_seed: int = 0,
         random_world: bool = False,
+        stall_limit: int = 0,
     ) -> None:
         super().__init__()
         if action_repeat < 1:
@@ -48,6 +49,8 @@ class CourseEnv(gym.Env):
         self._rng = random.Random(rng_seed)
         self.action_repeat = action_repeat
         self.random_world = random_world
+        self.stall_limit = stall_limit
+        self._stalled = 0
         self._world_seed: int | None = None
         self._progress = CourseProgress(room=room)
         self._assignment: Assignment | None = None
@@ -105,6 +108,7 @@ class CourseEnv(gym.Env):
         self._progress.room = room
         self._needs_reset = False
         self._visited.clear()
+        self._stalled = 0
         self._deepest = packet.y
         extra = self._extra_info(packet)
         self._visit(packet)
@@ -197,7 +201,11 @@ class CourseEnv(gym.Env):
             result.info.update(self._extra_info(packet))
         if result.needs_reset:
             self._observe_terminal(packet)
-        reward = result.reward + NEW_CELL_REWARD * self._visit(packet)
+        new = self._visit(packet)
+        reward = result.reward + NEW_CELL_REWARD * new
+        self._stalled = 0 if new else self._stalled + 1
+        if self.stall_limit and self._stalled >= self.stall_limit and not result.needs_reset:
+            return self._cut_short(packet, "stalled")
         return self._observation(packet), reward, result.terminated, result.truncated, result.info
 
     def close(self) -> None:
