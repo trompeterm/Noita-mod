@@ -142,7 +142,14 @@ def train(
     )
     games = GamePool(
         [
-            partial(open_headless, game_dir, workdir, settings.headless, index=index)
+            partial(
+                open_headless,
+                game_dir,
+                workdir,
+                settings.headless,
+                index=index,
+                curriculum_config=settings.curriculum or None,
+            )
             for index in range(settings.num_envs)
         ]
     )

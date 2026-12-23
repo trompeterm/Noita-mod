@@ -1,6 +1,8 @@
 dofile_once("mods/noita_rl/files/editor/model.lua")
 dofile_once("mods/noita_rl/files/editor/loadout.lua")
 dofile_once("mods/noita_rl/files/agent/agent.lua")
+dofile_once("mods/noita_rl/files/agent/world.lua")
+dofile_once("mods/noita_rl/files/level/level.lua")
 NoitaRl = {}
 dofile_once("mods/noita_rl/files/env/rules.lua")
 dofile_once("mods/noita_rl/files/env/workshop.lua")
@@ -90,11 +92,39 @@ function NoitaRl.world_mines()
     return (ModSettingGet("noita_rl.world") or "skills") == "mines"
 end
 
+function NoitaRl.world_benchmark()
+    return (ModSettingGet("noita_rl.world") or "skills") == "benchmark"
+end
+
+function NoitaRl.world_open()
+    return NoitaRl.world_mines() or NoitaRl.world_benchmark()
+end
+
+local function keep_daylight()
+    if not (GameGetWorldStateEntity and EntityGetFirstComponent) then return end
+    local world = GameGetWorldStateEntity()
+    local state = world and world ~= 0 and EntityGetFirstComponent(world, "WorldStateComponent")
+    if not state then return end
+    for key, value in pairs({time = 0, time_dt = 0, fog = 0, fog_target = 0, rain = 0, rain_target = 0}) do
+        ComponentSetValue2(state, key, value)
+    end
+end
+
+NoitaRl.keep_daylight = keep_daylight
+
 local function teleport(room, ox, oy)
-    local x, y = M.position(room, room.spawn)
+    local x, y
+    if room.level and not room.level.legacy then
+        x, y = room.level.spawn_x, room.level.spawn_y
+    else
+        x, y = M.position(room, room.spawn)
+    end
     EntitySetTransform(E.player, ox + x, oy + y)
     local character = component("CharacterDataComponent")
-    if character then ComponentSetValue2(character, "mVelocity", 0, 0) end
+    if character then
+        ComponentSetValue2(character, "mVelocity", 0, 0)
+        ComponentSetValue2(character, "mFlyingTimeLeft", ComponentGetValue2(character, "fly_time_max"))
+    end
 end
 
 local function controls(enabled)
@@ -130,8 +160,12 @@ local function clear_spawned()
     E.spawned = {}
 end
 
-local function stamp(filename, x, y)
-    LoadPixelScene(ROOT .. "terrain/" .. filename .. ".png", "", x, y, "", true, true, {}, 50, true)
+local function stamp(filename, x, y, colors)
+    local path = filename
+    if not string.find(filename, "/", 1, true) then
+        path = ROOT .. "terrain/" .. filename .. ".png"
+    end
+    LoadPixelScene(path, "", x, y, "", true, true, colors or {}, 50, true)
 end
 
 NoitaRl.stamp = stamp
@@ -251,15 +285,15 @@ local SETUP = {
         end
     end},
     {"setup_room", function()
-        if not NoitaRl.world_mines() then NoitaRun.build_room(E.room, 0, 0) end
+        if not NoitaRl.world_open() then NoitaRun.build_room(E.room, 0, 0) end
     end},
     {"setup_controls", function() controls(false) end},
     {"setup_position", function()
-        if not NoitaRl.world_mines() then teleport(E.room, 0, 0) end
+        if not NoitaRl.world_open() then teleport(E.room, 0, 0) end
     end},
     {"setup_camera", function()
         GameSetCameraFree(true)
-        if not NoitaRl.world_mines() then GameSetCameraPos(128, 80) end
+        if not NoitaRl.world_open() then GameSetCameraPos(128, 80) end
     end},
     {"setup_library", function() E.course = M.parse_course(ModSettingGet(COURSE_KEY)); refresh_library() end},
     {"setup_editor", function()
@@ -275,6 +309,12 @@ local SETUP = {
 }
 
 function noita_editor_spawn(player)
+    if NoitaRl.world_benchmark() then
+        trace("world_spawn")
+        E.world = E.world or NoitaWorld.new(NoitaAgent.open_channel(ModSettingGet("noita_rl.channel")))
+        NoitaWorld.spawn(E.world, player)
+        return
+    end
     if E.player == player then return end
     trace("spawn")
     E.player = player
@@ -282,6 +322,7 @@ function noita_editor_spawn(player)
 end
 
 function noita_editor_pre_update()
+    if E.world then NoitaWorld.pre_update(E.world); return end
     if not E.player or not EntityGetIsAlive(E.player) then return end
     if E.setup then
         local step = SETUP[E.setup]
@@ -509,6 +550,12 @@ local function draw_editor(gui)
 end
 
 function noita_editor_update()
+    if E.world then
+        if not E.gui then E.gui = GuiCreate() end
+        GuiStartFrame(E.gui)
+        NoitaWorld.update(E.world, E.gui)
+        return
+    end
     if not E.player or not EntityGetIsAlive(E.player) or E.setup then return end
     if not E.gui then E.gui = GuiCreate() end
     trace("update")

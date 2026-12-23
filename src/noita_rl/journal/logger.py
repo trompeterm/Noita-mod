@@ -2,7 +2,7 @@ import csv
 import json
 from collections import deque
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TextIO
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -15,6 +15,18 @@ _RAY_DOWN_RIGHT = 3
 _RAY_DOWN = 4
 _RAY_LEFT = 8
 _STAIN_BITS = (Stain.WET, Stain.OIL, Stain.ACID, Stain.FIRE)
+
+
+class _AppendCsv:
+    def __init__(self, path: Path, header: list[str]) -> None:
+        self.path = path
+        if not path.is_file() or path.stat().st_size == 0:
+            self.write([header])
+
+    def write(self, rows: list[list[Any]]) -> None:
+        with self.path.open("a", newline="", encoding="utf-8") as file:
+            csv.writer(file).writerows(rows)
+
 
 TRACE_FIELDS = [
     "step",
@@ -65,7 +77,6 @@ TRACE_FIELDS = [
     "reason",
     "terminal",
 ]
-_TRACE_FLUSH = 256
 
 
 def _stain_names(stains: int) -> str:
@@ -130,6 +141,10 @@ EPISODE_FIELDS = [
     "hp",
     "gold",
     "stains",
+    "hp_start",
+    "hp_end",
+    "hp_min",
+    "damage_taken",
 ]
 
 
@@ -149,29 +164,15 @@ class RunLogger:
         self.recent = deque(maxlen=window)
         self._recent_returns = deque(maxlen=window)
         self._mlflow = tracked_run(self.output, tags=tags)
-        self._episodes_file: TextIO | None = None
-        self._episodes: csv.DictWriter | None = None
-        self._metrics_file = (self.output / "metrics.csv").open("a", newline="", encoding="utf-8")
-        self._metrics = csv.writer(self._metrics_file)
-        if self._metrics_file.tell() == 0:
-            self._metrics.writerow(["step", "key", "value"])
-            self._metrics_file.flush()
-        self._trace_file = (self.output / "trace.csv").open("a", newline="", encoding="utf-8")
-        self._trace = csv.DictWriter(self._trace_file, fieldnames=TRACE_FIELDS)
-        if self._trace_file.tell() == 0:
-            self._trace.writeheader()
-            self._trace_file.flush()
-        self._trace_rows = 0
-
-    def _episodes_writer(self) -> tuple[csv.DictWriter, TextIO]:
-        if self._episodes is None or self._episodes_file is None:
-            self._episodes_file = (self.output / "episodes.csv").open(
-                "a", newline="", encoding="utf-8"
-            )
-            self._episodes = csv.DictWriter(self._episodes_file, fieldnames=EPISODE_FIELDS)
-            if self._episodes_file.tell() == 0:
-                self._episodes.writeheader()
-        return self._episodes, self._episodes_file
+        path = self.output / "episodes.csv"
+        fields = EPISODE_FIELDS
+        if path.is_file() and path.stat().st_size:
+            with path.open(newline="", encoding="utf-8") as existing:
+                fields = next(csv.reader(existing), EPISODE_FIELDS)
+        self._fields = fields
+        self._episodes = _AppendCsv(path, fields)
+        self._metrics = _AppendCsv(self.output / "metrics.csv", ["step", "key", "value"])
+        self._trace = _AppendCsv(self.output / "trace.csv", TRACE_FIELDS)
 
     def write_config(self, config: dict[str, Any]) -> None:
         (self.output / "config.json").write_text(
@@ -211,6 +212,10 @@ class RunLogger:
             "hp": round(float(info["hp"]), 3) if "hp" in info else "",
             "gold": info.get("gold", ""),
             "stains": _stain_names(int(info["stains"])) if "stains" in info else "",
+            "hp_start": info.get("hp_start", ""),
+            "hp_end": info.get("hp_end", ""),
+            "hp_min": info.get("hp_min", ""),
+            "damage_taken": info.get("damage_taken", ""),
         }
         packet = info.get("telemetry")
         if isinstance(packet, AgentPacket):
@@ -227,10 +232,7 @@ class RunLogger:
                     "stains": _stain_names(packet.stains),
                 }
             )
-        writer, file = self._episodes_writer()
-        writer.writerow(row)
-        file.flush()
-        self._trace_file.flush()
+        self._episodes.write([[row.get(field, "") for field in self._fields]])
         if not self.quiet:
             rate = sum(self.recent) / len(self.recent)
             print(
@@ -254,66 +256,65 @@ class RunLogger:
             return
         enemy_dx, enemy_dy, enemy_hp = _nearest(packet.enemies)
         gold_dx, gold_dy, _gold_hp = _nearest(packet.golds)
-        self._trace.writerow(
-            {
-                "step": step,
-                "env": env_id,
-                "episode": packet.episode,
-                "attempt": packet.attempt,
-                "steps": packet.steps,
-                "x": round(packet.x, 2),
-                "y": round(packet.y, 2),
-                "vx": round(packet.vx, 2),
-                "vy": round(packet.vy, 2),
-                "hp": round(packet.hp, 3),
-                "max_hp": round(packet.max_hp, 3),
-                "mana": packet.mana,
-                "mana_max": packet.mana_max,
-                "gold": packet.gold,
-                "depth": packet.depth,
-                "biome_id": packet.biome_id,
-                "held_slot": packet.held_slot,
-                "held_kind": packet.held_kind.name,
-                "wand_spells": ",".join(str(spell) for spell in packet.wand_spells if spell),
-                "stains": _stain_names(packet.stains),
-                "on_ground": packet.on_ground,
-                "in_workshop": packet.in_workshop,
-                "enemies_alive": packet.enemies_alive,
-                "enemy_dx": enemy_dx,
-                "enemy_dy": enemy_dy,
-                "enemy_hp": enemy_hp,
-                "gold_left": packet.gold_left,
-                "gold_dx": gold_dx,
-                "gold_dy": gold_dy,
-                "ray_right": _ray(packet.rays, _RAY_RIGHT),
-                "ray_down": _ray(packet.rays, _RAY_DOWN),
-                "ray_down_right": _ray(packet.rays, _RAY_DOWN_RIGHT),
-                "ray_left": _ray(packet.rays, _RAY_LEFT),
-                "liquid_down": _ray(packet.liquid_rays, _RAY_DOWN),
-                "move": _head(action, 0),
-                "vert": _head(action, 1),
-                "aim_bin": _head(action, 2),
-                "aim_r": _head(action, 3),
-                "fire": _head(action, 4),
-                "alt": _head(action, 5),
-                "wand": _head(action, 6),
-                "shop": _head(action, 7),
-                "reward": round(packet.reward, 4),
-                "episode_return": round(packet.episode_return, 4),
-                "buttons": "+".join(sorted(packet.buttons)) if packet.buttons else "",
-                "reason": packet.reason.name.lower(),
-                "terminal": packet.terminal,
-            }
-        )
-        self._trace_rows += 1
-        if self._trace_rows % _TRACE_FLUSH == 0:
-            self._trace_file.flush()
+        row = {
+            "step": step,
+            "env": env_id,
+            "episode": packet.episode,
+            "attempt": packet.attempt,
+            "steps": packet.steps,
+            "x": round(packet.x, 2),
+            "y": round(packet.y, 2),
+            "vx": round(packet.vx, 2),
+            "vy": round(packet.vy, 2),
+            "hp": round(packet.hp, 3),
+            "max_hp": round(packet.max_hp, 3),
+            "mana": packet.mana,
+            "mana_max": packet.mana_max,
+            "gold": packet.gold,
+            "depth": packet.depth,
+            "biome_id": packet.biome_id,
+            "held_slot": packet.held_slot,
+            "held_kind": packet.held_kind.name,
+            "wand_spells": ",".join(str(spell) for spell in packet.wand_spells if spell),
+            "stains": _stain_names(packet.stains),
+            "on_ground": packet.on_ground,
+            "in_workshop": packet.in_workshop,
+            "enemies_alive": packet.enemies_alive,
+            "enemy_dx": enemy_dx,
+            "enemy_dy": enemy_dy,
+            "enemy_hp": enemy_hp,
+            "gold_left": packet.gold_left,
+            "gold_dx": gold_dx,
+            "gold_dy": gold_dy,
+            "ray_right": _ray(packet.rays, _RAY_RIGHT),
+            "ray_down": _ray(packet.rays, _RAY_DOWN),
+            "ray_down_right": _ray(packet.rays, _RAY_DOWN_RIGHT),
+            "ray_left": _ray(packet.rays, _RAY_LEFT),
+            "liquid_down": _ray(packet.liquid_rays, _RAY_DOWN),
+            "move": _head(action, 0),
+            "vert": _head(action, 1),
+            "aim_bin": _head(action, 2),
+            "aim_r": _head(action, 3),
+            "fire": _head(action, 4),
+            "alt": _head(action, 5),
+            "wand": _head(action, 6),
+            "shop": _head(action, 7),
+            "reward": round(packet.reward, 4),
+            "episode_return": round(packet.episode_return, 4),
+            "buttons": "+".join(sorted(packet.buttons)) if packet.buttons else "",
+            "reason": packet.reason.name.lower(),
+            "terminal": packet.terminal,
+        }
+        self._trace.write([[row.get(field, "") for field in TRACE_FIELDS]])
 
     def metrics(self, step: int, values: dict[str, Any]) -> None:
-        for key, value in sorted(values.items()):
-            if isinstance(value, (int, float)):
-                self._metrics.writerow([step, key, value])
-        self._metrics_file.flush()
+        self._metrics.write(
+            [
+                [step, key, value]
+                for key, value in sorted(values.items())
+                if isinstance(value, (int, float))
+            ]
+        )
         if self._mlflow:
             if self.recent:
                 values = {
@@ -333,9 +334,5 @@ class RunLogger:
         return sum(self.recent) / len(self.recent) if self.recent else 0.0
 
     def close(self, status: str = "FINISHED") -> None:
-        if self._episodes_file is not None:
-            self._episodes_file.close()
-        self._metrics_file.close()
-        self._trace_file.close()
         if self._mlflow:
             self._mlflow.close(status)

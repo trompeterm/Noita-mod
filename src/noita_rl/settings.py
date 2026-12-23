@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     name: str = ""
     headless: HeadlessEnvParams = Field(default_factory=HeadlessEnvParams)
     ppo: PpoParams = Field(default_factory=PpoParams)
+    curriculum: dict[str, Any] = Field(default_factory=dict)
 
     _agent_mapping: dict[str, Any] = PrivateAttr(default_factory=dict)
 
@@ -89,7 +90,7 @@ class Settings(BaseSettings):
         if unknown:
             msg = f"Unknown config key(s) {unknown}"
             raise ValueError(msg)
-        known = set(cls.model_fields) - {"headless", "ppo"}
+        known = set(cls.model_fields) - {"headless", "ppo", "curriculum"}
         headless_block = data.get("headless")
         if not isinstance(headless_block, dict):
             msg = "config needs a [headless] table"
@@ -103,10 +104,15 @@ class Settings(BaseSettings):
             if agent_name == "ppo"
             else PpoParams.from_mapping(data.get("ppo") or {})
         )
+        curriculum_block = data.get("curriculum") or {}
+        if not isinstance(curriculum_block, dict):
+            msg = "curriculum must be a table"
+            raise TypeError(msg)
         settings = cls(
             **{k: v for k, v in data.items() if k in known},
             headless=headless,
             ppo=ppo,
+            curriculum=dict(curriculum_block),
         )
         settings._agent_mapping = dict(agent_block)
         settings.validate_train()

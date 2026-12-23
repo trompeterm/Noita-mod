@@ -2,11 +2,17 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from noita_rl.catalog.cave import SKILLS, Skill, build_cave, build_workshop_drill
+import numpy as np
+
+from noita_rl.catalog.cave import SKILLS, Skill, build_cave, build_workshop_drill, placeholder
 from noita_rl.catalog.nre3 import Room, decode, encode
+from noita_rl.curriculum import make_curriculum, make_task_blueprint, sample_task
 
 if TYPE_CHECKING:
     import random
+
+    from noita_rl.curriculum import Curriculum as RuleCurriculum
+    from noita_rl.curriculum import Task
 
 HELDOUT_SEEDS = frozenset(range(9000, 9010))
 SNAPSHOT_REUSE = 4
@@ -34,9 +40,9 @@ class StartKind(StrEnum):
 
 @dataclass(frozen=True)
 class Assignment:
-    skill: Skill
+    skill: Skill | str
     second: Skill | None
-    difficulty: int
+    difficulty: int | float
     seed: int
     mix: MixKind
     start: StartKind
@@ -47,8 +53,8 @@ class Assignment:
 
 @dataclass
 class Outcome:
-    skill: Skill
-    difficulty: int
+    skill: Skill | str
+    difficulty: int | float
     seed: int
     mix: MixKind
     success: bool
@@ -205,7 +211,80 @@ class Curriculum:
         )
 
 
-def curriculum_named(name: str) -> Curriculum | None:
+class GeneratedCurriculum:
+    def __init__(self, rule: "RuleCurriculum") -> None:
+        self.rule = rule
+        self._rng_params = rule.params()
+        self._task: Task | None = None
+        self._blueprint = ""
+        self._tries = 0
+        self._solved = False
+
+    def sample(self, rng: "random.Random") -> Assignment:
+        attempts = int(self._rng_params.get("attempts", 1))
+        if self._task is None or self._solved or self._tries >= attempts:
+            self._task = sample_task(
+                self.rule.params(), np.random.default_rng(rng.randrange(2**31))
+            )
+            self._blueprint = make_task_blueprint(self._task)
+            self._tries, self._solved = 0, False
+        self._tries += 1
+        task = self._task
+        blueprint = self._blueprint
+        if blueprint.startswith("NRL1;"):
+            room = decode(placeholder())
+            for record in blueprint.split(";"):
+                if record.startswith("name "):
+                    room.name = record.split(" ", 1)[1]
+                    break
+        else:
+            room = decode(blueprint)
+        return Assignment(
+            skill=task.skill or task.track,
+            second=None,
+            difficulty=task.difficulty,
+            seed=task.seed,
+            mix=MixKind.FRONTIER,
+            start=StartKind.LIVE,
+            room=room,
+            blueprint=blueprint,
+        )
+
+    def observe(self, outcome: Outcome) -> None:
+        task = self._task
+        if task is None:
+            return
+        attempts = int(self.rule.params().get("attempts", 1))
+        self._solved = outcome.success
+        done = self._solved or self._tries >= attempts
+        self.rule.observe(
+            {
+                "track": task.track,
+                "skill": task.skill,
+                "difficulty": task.difficulty,
+                "replay": task.replay,
+                "is_success": outcome.success,
+                "room_done": done,
+                "room_solved": self._solved,
+                "room_tries": self._tries,
+            }
+        )
+        self._rng_params = self.rule.params()
+
+
+def curriculum_named(name: str) -> Curriculum | GeneratedCurriculum | None:
     if name == "skills":
         return Curriculum()
+    if name == "movement":
+        rule = make_curriculum({"rule": "fixed", "track": "movement", "difficulty": 0.3})
+        if rule is None:
+            msg = "fixed movement curriculum is missing"
+            raise RuntimeError(msg)
+        return GeneratedCurriculum(rule)
+    if name == "ladder":
+        rule = make_curriculum({"rule": "skill_ladder"})
+        if rule is None:
+            msg = "skill_ladder curriculum is missing"
+            raise RuntimeError(msg)
+        return GeneratedCurriculum(rule)
     return None

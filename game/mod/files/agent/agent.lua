@@ -230,7 +230,8 @@ local function world_patch(wx, wy)
 end
 
 function A.material_patch(room, ox, oy, wx, wy, M)
-    if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
+    local world = ModSettingGet("noita_rl.world") or "skills"
+    if world == "mines" or world == "benchmark" then
         return world_patch(wx, wy)
     end
     local cx = math.floor((wx - ox) / M.cell)
@@ -364,7 +365,7 @@ function A.sense(ctx)
         s.goal_dist = math.sqrt(s.goal_dx ^ 2 + s.goal_dy ^ 2)
     end
 
-    local enemies, golds = A.live_targets(player, A.RAY_RANGE)
+    local enemies, golds = A.live_targets(player, ctx.nearby or A.RAY_RANGE)
     if #enemies == 0 and #golds == 0 then
         for _, spawned in ipairs(ctx.spawned) do
             if EntityGetIsAlive(spawned.entity) then
@@ -400,7 +401,8 @@ function A.sense(ctx)
     s.materials = A.material_patch(room, ctx.ox, ctx.oy, wx, wy, M)
     s.quick_kinds = A.quick_kinds(player)
     s.wand_spells = A.wand_spells(player)
-    if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
+    local world = ModSettingGet("noita_rl.world") or "skills"
+    if world == "mines" or world == "benchmark" then
         s.depth = wy < 0 and 0 or (1 + math.max(0, math.floor(wy / 512)))
     else
         s.depth = math.max(0, math.floor(wy / 512))
@@ -533,7 +535,7 @@ function A.open_channel(dir, sleep)
     if string.sub(dir, -1) ~= "/" and string.sub(dir, -1) ~= "\\" then dir = dir .. "/" end
     sleep = sleep or ms_sleeper()
     if not sleep then return nil end
-    return {obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
+    return {dir = dir, obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
             next_frame = nil, timeout_ms = 30 * 60 * 1000, lost = false}
 end
 

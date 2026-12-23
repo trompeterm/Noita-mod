@@ -38,10 +38,17 @@ CONFIG = """<Config
 
 
 def room_blueprint(room: str) -> tuple[str, str]:
+    if room.startswith("NRL1;"):
+        name = "level"
+        for record in room.split(";"):
+            if record.startswith("name "):
+                name = record.split(" ", 1)[1]
+                break
+        return name, room
     if room.startswith(("NRE1:", "NRE2:", "NRE3:")):
         name = room.rsplit(":", 1)[-1] if room.startswith(("NRE2:", "NRE3:")) else "room"
         return name, room
-    msg = f"Expected NRE blueprint, got {room[:40]!r}"
+    msg = f"Expected NRE or NRL1 blueprint, got {room[:40]!r}"
     raise ValueError(msg)
 
 

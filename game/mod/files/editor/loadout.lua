@@ -32,6 +32,28 @@ local function noita_rl_add_spells_to_wand(wand_entity, spells)
 	end
 end
 
+local function noita_rl_set_wand(wand_entity, stats)
+	for _, comp in ipairs(EntityGetComponentIncludingDisabled(wand_entity, "LuaComponent") or {}) do
+		local script = ComponentGetValue2(comp, "script_source_file") or ""
+		if string.find(script, "gun/procedural/", 1, true) then EntityRemoveComponent(wand_entity, comp) end
+	end
+	for _, card in ipairs(EntityGetAllChildren(wand_entity) or {}) do EntityKill(card) end
+	local ability = EntityGetFirstComponentIncludingDisabled(wand_entity, "AbilityComponent")
+	if ability == nil then return end
+	if stats.mana then
+		ComponentSetValue2(ability, "mana_max", stats.mana)
+		ComponentSetValue2(ability, "mana", stats.mana)
+	end
+	if stats.charge then ComponentSetValue2(ability, "mana_charge_speed", stats.charge) end
+	local gun = {capacity = "deck_capacity", reload = "reload_time", per_round = "actions_per_round"}
+	for key, field in pairs(gun) do
+		if stats[key] then ComponentObjectSetValue2(ability, "gun_config", field, stats[key]) end
+	end
+	if stats.shuffle then ComponentObjectSetValue2(ability, "gun_config", "shuffle_deck_when_empty", stats.shuffle ~= 0) end
+	if stats.delay then ComponentObjectSetValue2(ability, "gunaction_config", "fire_rate_wait", stats.delay) end
+	if stats.spread then ComponentObjectSetValue2(ability, "gunaction_config", "spread_degrees", stats.spread) end
+end
+
 function noita_rl_apply_loadout(player_entity, scenario)
 	if scenario == nil then
 		return
@@ -57,6 +79,10 @@ function noita_rl_apply_loadout(player_entity, scenario)
 	for _, item in ipairs(scenario.player.inventory) do
 		local ent = EntityLoad(item.entity, 0, 0)
 		if ent ~= nil then
+			if item.material then
+				AddMaterialInventoryMaterial(ent, item.material, 1000)
+			end
+			if item.stats then noita_rl_set_wand(ent, item.stats) end
 			noita_rl_add_spells_to_wand(ent, item.spells)
 			GamePickUpInventoryItem(player_entity, ent, false)
 		end

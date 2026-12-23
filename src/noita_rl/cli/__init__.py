@@ -5,9 +5,11 @@ from pathlib import Path
 from cyclopts import App
 
 from noita_rl.agents import agent_class, available_agents
+from noita_rl.cli.benchmark_cmd import benchmark
 from noita_rl.cli.compare_cmd import compare
 from noita_rl.cli.debug import dump_obs, dump_obs_all, headless, mlflow_import, record
 from noita_rl.cli.evaluate_cmd import evaluate
+from noita_rl.cli.level_cmd import level_app
 from noita_rl.cli.ops import (
     mod_settings_export,
     mod_settings_show,
@@ -23,6 +25,10 @@ from noita_rl.cli.rooms import preview_cmd as room_preview
 from noita_rl.cli.rooms import show as room_show
 from noita_rl.cli.train_cmd import train
 from noita_rl.cli.verify_cmd import verify
+from noita_rl.debug.curve import curve_runs
+from noita_rl.debug.inspect import inspect_run
+from noita_rl.debug.why import why
+from noita_rl.generator import make_room, render
 
 app = App(name="noita-rl", help="Noita RL toolkit")
 settings_app = App(name="settings", help="Toolkit paths and training defaults (NOITA_RL_*)")
@@ -32,6 +38,7 @@ room_app = App(name="room", help="Cave blueprints and the skills curriculum bank
 app.command(settings_app)
 app.command(mod_app)
 app.command(room_app)
+app.command(level_app)
 
 
 @settings_app.command(name="show", help="Print resolved Settings (env + defaults).")
@@ -107,10 +114,36 @@ def room_show_cmd(blueprint: str) -> int:
     return room_show(blueprint)
 
 
+@room_app.command(help="Print a generated movement room.")
+def movement(difficulty: float = 0.3, seed: int = 0, count: int = 1) -> int:
+    rooms = [make_room("movement", difficulty, seed + i) for i in range(max(1, count))]
+    for room in rooms:
+        print(room.name)
+        print("\n".join(render(room)))
+        print()
+    return 0
+
+
+@app.command(help="Break down episode success by skill, difficulty, and generated-room features.")
+def debug_why(run: Path, last: int = 500) -> int:
+    return why(run, last)
+
+
+@app.command(help="Summarize a training run's recent episodes.")
+def debug_inspect(run: Path, last: int = 200) -> int:
+    return inspect_run(run, last)
+
+
+@app.command(help="Print benchmark scores vs training steps.")
+def debug_curve(*runs: Path) -> int:
+    return curve_runs(list(runs))
+
+
 app.command(train)
 app.command(evaluate)
 app.command(play)
 app.command(compare)
+app.command(benchmark)
 app.command(dump_obs)
 app.command(dump_obs_all)
 app.command(record)

@@ -1,7 +1,11 @@
 import contextlib
 import ctypes
-import fcntl
 import os
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import shutil
 import signal
 import subprocess
@@ -49,6 +53,7 @@ class NoitaInstance:
         self.overlay = overlay
         self.world = world
         self.world_seed: int | None = None
+        self.world_frames: int | None = None
         self.gpu = gpu
         self.fast = fast
         self.mod_source = Path(mod_source)
@@ -92,7 +97,8 @@ class NoitaInstance:
         template.parent.mkdir(parents=True, exist_ok=True)
         lock_path = template.parent / f"{template.name}.lock"
         with lock_path.open("w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            if fcntl is not None:
+                fcntl.flock(lock, fcntl.LOCK_EX)
             if not (template / "system.reg").exists():
                 self.log(f"Creating Wine prefix template {template}")
                 env = self._wine_env()
@@ -140,6 +146,8 @@ class NoitaInstance:
         extra: dict[str, Value] = {"noita_rl.channel": ".", "noita_rl.world": self.world}
         if self.world_seed is not None:
             extra["noita_rl.world_seed"] = float(self.world_seed)
+        if self.world_frames is not None:
+            extra["noita_rl.world_frames"] = float(self.world_frames)
         provision(
             self.game,
             self.rooms,

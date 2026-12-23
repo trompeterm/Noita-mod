@@ -249,8 +249,8 @@ def play(
     game_dir: str | None = None,
     workdir: str | None = None,
 ) -> int:
-    if world not in ("mines", "skills"):
-        msg = "world must be mines or skills"
+    if world not in ("mines", "skills", "benchmark"):
+        msg = "world must be mines, skills, or benchmark"
         raise ValueError(msg)
     if episodes < 1:
         msg = "episodes must be positive"
@@ -269,7 +269,11 @@ def play(
         game_dir or os.environ.get("NOITA_GAME_DIR"),
         workdir or os.environ.get("NOITA_WORKDIR"),
     )
-    gym_env = open_headless(game, work, params)
+    curriculum_config = None
+    if checkpoint is not None:
+        block = run_config(resolve_checkpoint(checkpoint)).get("curriculum")
+        curriculum_config = block if isinstance(block, dict) and block else None
+    gym_env = open_headless(game, work, params, curriculum_config=curriculum_config)
     run_dir = under_output(output) if output is not None else new_run(RunKind.PLAY, agent, world)
     run_dir.mkdir(parents=True, exist_ok=True)
     logger = RunLogger(run_dir, quiet=False)

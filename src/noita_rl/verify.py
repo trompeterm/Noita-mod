@@ -16,6 +16,7 @@ from noita_rl.agents.base import Transition
 from noita_rl.agents.ppo import _mean_present, mlp
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import agent_class
+from noita_rl.benchmark import suite, suite_hash
 from noita_rl.catalog.cave import (
     SKILLS,
     Skill,
@@ -39,6 +40,7 @@ from noita_rl.combat import (
     idle_combat_action,
     polar_aim_unit,
 )
+from noita_rl.curriculum import make_curriculum, sample_task
 from noita_rl.env import CourseEnv
 from noita_rl.episode import CourseProgress, step_from_packets
 from noita_rl.game.channel import ACT_FILE, OBS_FILE, FileChannel, button_mask
@@ -55,6 +57,9 @@ from noita_rl.game.exe_patch import PATCHES, patch_exe
 from noita_rl.game.fixture import build_packet_bytes, self_check
 from noita_rl.game.sim import SimGame
 from noita_rl.game.step import StepCommand
+from noita_rl.generator import make_room
+from noita_rl.journal.rows import by_difficulty
+from noita_rl.levels.level import from_room
 from noita_rl.settings import Settings
 from noita_rl.spaces import (
     BUTTONS,
@@ -69,6 +74,7 @@ from noita_rl.spaces import (
 )
 from noita_rl.training.games import GamePool
 from noita_rl.training.trainer import Trainer
+from noita_rl.world import WORLD_SUITES, parse_stats, world_suite_hash
 
 _REWARD_EPS = 1e-6
 _RETURN_EPS = 1e-9
@@ -95,6 +101,9 @@ _SLOW_STEP_S = 0.05
 _POOL_STEPS = 300
 _POOL_LEAD = 5
 _TRAIN_STEPS = 400
+_PARSE_DEPTH = 12.0
+_PARSE_COALMINE = 40
+_DIFFICULTY_BIN = 0.2
 
 
 @dataclass
@@ -756,6 +765,34 @@ def test_exe_patch() -> None:
             bad(f"exe_patch.{label}", "patched another version of noita.exe")
 
 
+def test_branch_features() -> None:
+    rooms = suite("movement_v1")
+    check("benchmark.movement_v1.hash", suite_hash(rooms) == "b852e7be36f2dcb1", suite_hash(rooms))
+    check("benchmark.movement_v1.playable", all(problem(r.room) is None for r in rooms))
+    generated = make_room("movement", 0.6, 7)
+    check("generator.deterministic", make_room("movement", 0.6, 7).tiles == generated.tiles)
+    check("generator.playable", problem(generated) is None)
+    check(
+        "world.world_v1.hash",
+        world_suite_hash(WORLD_SUITES["world_v1"]) == "660c27cf45830172",
+        world_suite_hash(WORLD_SUITES["world_v1"]),
+    )
+    stats = parse_stats("underground_depth=12\nbiomes=coalmine@40\n")
+    check(
+        "world.parse_stats",
+        stats["underground_depth"] == _PARSE_DEPTH
+        and stats["biomes"]["coalmine"] == _PARSE_COALMINE,
+    )
+    level = from_room(generated)
+    check("levels.from_room", level.problem() is None, str(level.problem()))
+    check("levels.nrl1", level.encode().startswith("NRL1;"))
+    rule = make_curriculum({"rule": "fixed", "track": "movement", "difficulty": 0.3})
+    task = sample_task(rule.params(), np.random.default_rng(0))
+    check("curriculum.movement.task", task.track == "movement")
+    bins = by_difficulty([{"difficulty": "0.25", "is_success": "True"}])
+    check("compare.by_difficulty", _DIFFICULTY_BIN in bins)
+
+
 def main() -> int:
     print("=== RL verification (Python + manufactured events) ===\n")
     test_fixture()
@@ -783,6 +820,7 @@ def main() -> int:
     test_channel_lockstep()
     test_file_channel_roundtrip()
     test_exe_patch()
+    test_branch_features()
     print(f"\n=== {_tally.passed} passed, {_tally.failed} failed ===")
     return 1 if _tally.failed else 0
 

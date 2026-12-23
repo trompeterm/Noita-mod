@@ -4,9 +4,10 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import gymnasium as gym
 import numpy as np
 
-from noita_rl.catalog.curriculum import Assignment, Curriculum, Outcome
+from noita_rl.catalog.curriculum import Assignment, Curriculum, GeneratedCurriculum, Outcome
 from noita_rl.combat import SHOP_HEAD_INDEX, combat_action_space
 from noita_rl.episode import CourseProgress, episode_info, step_from_packets
+from noita_rl.episode_stats import EpisodeStats
 from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.step import StepCommand
 from noita_rl.spaces import SENSOR_VECTOR_SIZE, AgentPacket, Reason, sensor_vector
@@ -24,7 +25,7 @@ class CourseEnv(gym.Env):
         self,
         game: "Game",
         *,
-        curriculum: Curriculum | None = None,
+        curriculum: Curriculum | GeneratedCurriculum | None = None,
         room: int = 1,
         action_repeat: int = 4,
         rng_seed: int = 0,
@@ -51,6 +52,7 @@ class CourseEnv(gym.Env):
         )
         self._packet: AgentPacket | None = None
         self._needs_reset = True
+        self._episode_stats = EpisodeStats()
 
     @property
     def room(self) -> int:
@@ -94,6 +96,8 @@ class CourseEnv(gym.Env):
         self._progress.room = room
         self._needs_reset = False
         extra = self._extra_info(packet)
+        self._episode_stats.begin(packet.hp, packet.gold)
+        extra.update(self._episode_stats.as_info(packet.hp))
         return sensor_vector(packet), episode_info(packet, self._progress, extra=extra)
 
     def _read_snap(self) -> str | None:
@@ -162,9 +166,11 @@ class CourseEnv(gym.Env):
         self._packet = packet
         self._progress = result.progress
         self._needs_reset = result.needs_reset
+        self._episode_stats.observe(packet.hp, packet.gold, previous.hp)
         if self._assignment is not None or self._world_seed is not None:
             result.info.update(self._extra_info(packet))
         if result.needs_reset:
+            result.info.update(self._episode_stats.as_info(packet.hp))
             self._observe_terminal(packet)
         return result.obs, result.reward, result.terminated, result.truncated, result.info
 
@@ -182,7 +188,9 @@ def _assignment_info(
         info.update(
             {
                 "room_name": assignment.room.name,
-                "skill": assignment.skill,
+                "skill": assignment.skill.value
+                if hasattr(assignment.skill, "value")
+                else assignment.skill,
                 "difficulty": assignment.difficulty,
                 "seed": assignment.seed,
                 "mix": assignment.mix.value,
