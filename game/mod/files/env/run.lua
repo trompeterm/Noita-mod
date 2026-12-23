@@ -178,7 +178,6 @@ function NoitaRun.start_room(from_snapshot)
     else
         apply_loadout(room)
     end
-    NoitaAgent.select_slot(E.player, 1)
     enter_workshop(room)
     if mines then
         local x, y = EntityGetTransform(E.player)
