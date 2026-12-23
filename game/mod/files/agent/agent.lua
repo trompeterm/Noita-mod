@@ -433,6 +433,8 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     elseif held.slot_2 then A.select_slot(player, 2)
     elseif held.slot_3 then A.select_slot(player, 3)
     elseif held.slot_4 then A.select_slot(player, 4) end
+    local panel = EntityGetFirstComponentIncludingDisabled(player, "InventoryGuiComponent")
+    if panel then ComponentSetValue2(panel, "mActive", false) end
     local press = GameGetFrameNum() + 1
     state.down = state.down or {}
     local function set(field, name, down)
