@@ -356,7 +356,11 @@ ENEMY_START = PREFIX_SIZE
 GOLD_START = ENEMY_START + 4 * ENEMY_SLOTS
 RAY_START = GOLD_START + 3 * GOLD_SLOTS
 LIQUID_START = RAY_START + RAYS
-SENSOR_VECTOR_SIZE = LIQUID_START + RAYS
+MEMORY_START = LIQUID_START + RAYS
+VISIT_CELL = 64
+VISIT_PATCH = 5
+MEMORY_SIZE = VISIT_PATCH * VISIT_PATCH + 1
+SENSOR_VECTOR_SIZE = MEMORY_START + MEMORY_SIZE
 
 
 def sensor_vector(packet: AgentPacket) -> np.ndarray:
@@ -410,4 +414,5 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
         values += [g.dx / scale, g.dy / scale, 1.0] if g else [0.0, 0.0, 0.0]
     values += [(d / RAY_RANGE) ** 0.5 for d in packet.rays]
     values += [(d / RAY_RANGE) ** 0.5 for d in packet.liquid_rays]
+    values += [0.0] * MEMORY_SIZE
     return np.asarray(values, dtype=np.float32)

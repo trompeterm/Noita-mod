@@ -43,16 +43,28 @@ function NoitaRules.room_result(room, ox, oy)
     return nil, M.time_limits[room.time] - math.floor(steps / 60)
 end
 
+local function enemy_damage(run)
+    local seen, damage = {}, 0
+    for _, enemy in ipairs((NoitaAgent.live_targets(NoitaRl.E.player, NoitaAgent.TARGET_RANGE))) do
+        damage = damage + math.max(0, (run.enemies[enemy.entity] or enemy.hp) - enemy.hp)
+        seen[enemy.entity] = enemy.hp
+    end
+    for entity, hp in pairs(run.enemies) do
+        if not seen[entity] and not EntityGetIsAlive(entity) then damage = damage + hp end
+    end
+    run.enemies = seen
+    return damage
+end
+
 function NoitaRules.agent_reward(run, room, success)
     local E, M = NoitaRl.E, NoitaRl.M
     local world = ModSettingGet("noita_rl.world") or "skills"
     local rewards, reward
-    if world == "mines" then
+    if world == "mines" or M.is_mine_room(room) then
         rewards = M.mines_rewards
-        local phi = M.mines_phi(EntityGetTransform(E.player))
-        local prev = run.last_phi or 0
-        reward = (phi - prev) + rewards.per_step
-        run.last_phi = phi
+        local phi = M.depth_phi(room, EntityGetTransform(E.player))
+        reward = math.max(0, phi - run.best_phi) + rewards.per_step + rewards.enemy_damage * enemy_damage(run)
+        run.best_phi = math.max(phi, run.best_phi)
     else
         rewards = M.rewards[M.objectives[room.objective].id]
         reward = rewards.per_step

@@ -5,7 +5,7 @@ M.materials = {"air", "rock_static", "wood_static", "steel_static", "water", "la
 M.labels = {"Air / erase", "Rock", "Wood", "Steel", "Water", "Lava", "Snow", "Gold"}
 M.entities = {
     {label = "Slime shooter", path = "data/entities/animals/slimeshooter_weak.xml", marker = "S", color = {1, 0.45, 0.45}, enemy = true},
-    {label = "Zombie", path = "data/entities/animals/zombie.xml", marker = "Z", color = {1, 0.45, 0.45}, enemy = true},
+    {label = "Zombie", path = "data/entities/animals/zombie_weak.xml", marker = "Z", color = {1, 0.45, 0.45}, enemy = true},
     {label = "Gold pickup", path = "data/entities/items/pickup/goldnugget_50.xml", marker = "g", color = {1, 0.85, 0.2}, gold = 50},
 }
 
@@ -203,13 +203,26 @@ M.mines_depth_scale = 1.0
 M.mines_max_steps = 8 * 60 * 60
 M.mines_rewards = {
     per_step = 0.0, pickup_gold = 0.02, enemy_kill = 0.0, damage_taken = -0.2, goal_reached = 5.0,
+    enemy_damage = 0.5,
 }
 
 M.mines_door = {885, -25}
+M.room_door = {885, 96}
 
-function M.mines_phi(x, y)
-    local dx, dy = x - M.mines_door[1], y - M.mines_door[2]
-    if M.biome_id(BiomeMapGetName(x, y)) == 0 then dy = -math.sqrt(dx * dx + dy * dy) end
+function M.is_mine_room(room)
+    return string.sub(room.name, 1, 4) == "mine"
+end
+
+function M.depth_phi(room, x, y)
+    local door, outside = M.mines_door, nil
+    if NoitaRl.world_mines() then
+        outside = M.biome_id(BiomeMapGetName(x, y)) == 0
+    else
+        door = M.room_door
+        outside = string.sub(room.name, 1, 7) == "minetop" and y < door[2]
+    end
+    local dx, dy = x - door[1], y - door[2]
+    if outside then dy = -math.sqrt(dx * dx + dy * dy) end
     return M.mines_depth_scale * dy / 512
 end
 M.biome_keys = {

@@ -16,6 +16,7 @@ REHEARSAL_P = 0.30
 COMPOSE_P = 0.20
 PROMOTE_RATE = 0.65
 DEMOTE_RATE = 0.35
+JUDGE_AFTER = 8
 MAX_DIFFICULTY = 3
 DEFAULT_WORKSHOP_P = 0.12
 
@@ -84,11 +85,12 @@ class Curriculum:
     failure_p: float = 0.5
     workshop_p: float = DEFAULT_WORKSHOP_P
     held_out: bool = False
+    skills: tuple[Skill, ...] = SKILLS
     _state: dict[Skill, _SkillState] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self._state:
-            self._state = {s: _SkillState() for s in SKILLS}
+            self._state = {s: _SkillState() for s in self.skills}
 
     def evaluate_seeds(self) -> tuple[int, ...]:
         return tuple(sorted(HELDOUT_SEEDS))
@@ -100,21 +102,23 @@ class Curriculum:
         st.visits += 1
         st.recent.append(outcome.success)
         st.recent = st.recent[-WINDOW * 3 :]
-        if outcome.success and st.rate() >= PROMOTE_RATE and st.difficulty < MAX_DIFFICULTY:
+        judged = len(st.recent) >= JUDGE_AFTER
+        if judged and st.rate() >= PROMOTE_RATE and st.difficulty < MAX_DIFFICULTY:
             st.difficulty += 1
             st.recent.clear()
-        elif not outcome.success and st.rate() < DEMOTE_RATE and st.difficulty > 0:
+        elif judged and st.rate() < DEMOTE_RATE and st.difficulty > 0:
             st.difficulty -= 1
+            st.recent.clear()
         if outcome.reason == "died" and outcome.snap_text:
             st.snapshots.append(_Snapshot(blueprint=outcome.blueprint, snap_text=outcome.snap_text))
             st.snapshots = st.snapshots[-20:]
 
     def _frontier(self) -> Skill:
-        return min(SKILLS, key=lambda s: (self._state[s].rate(), self._state[s].visits))
+        return min(self.skills, key=lambda s: (self._state[s].rate(), self._state[s].visits))
 
     def _rehearsal(self, rng: "random.Random") -> Skill:
-        weights = [1.0 / (1 + self._state[s].visits) for s in SKILLS]
-        return rng.choices(list(SKILLS), weights=weights, k=1)[0]
+        weights = [1.0 / (1 + self._state[s].visits) for s in self.skills]
+        return rng.choices(self.skills, weights=weights, k=1)[0]
 
     def _take_snapshot(self, skill: Skill) -> _Snapshot | None:
         for snap in self._state[skill].snapshots:
@@ -163,9 +167,9 @@ class Curriculum:
         elif roll < FRONTIER_P + REHEARSAL_P:
             mix, skill = MixKind.REHEARSAL, self._rehearsal(rng)
             difficulty = rng.randint(0, self._state[skill].difficulty)
-        elif roll < FRONTIER_P + REHEARSAL_P + COMPOSE_P:
+        elif roll < FRONTIER_P + REHEARSAL_P + COMPOSE_P and len(self.skills) > 1:
             mix = MixKind.COMPOSE
-            skill, other = rng.sample(list(SKILLS), 2)
+            skill, other = rng.sample(self.skills, 2)
             if self._state[skill].rate() > 0 or self._state[other].rate() > 0:
                 second = other
                 difficulty = max(self._state[skill].difficulty, self._state[other].difficulty)
@@ -207,5 +211,7 @@ class Curriculum:
 
 def curriculum_named(name: str) -> Curriculum | None:
     if name == "skills":
-        return Curriculum()
+        return Curriculum(workshop_p=0.0)
+    if name == "mine":
+        return Curriculum(name=name, failure_p=0.0, workshop_p=0.0, skills=(Skill.MINE,))
     return None

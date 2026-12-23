@@ -226,7 +226,7 @@ function A.air(player)
     return ComponentGetValue2(damage, "air_in_lungs") / ComponentGetValue2(damage, "air_in_lungs_max")
 end
 
-local function world_patch(wx, wy)
+function A.material_patch(wx, wy)
     local out, half, span = {}, math.floor(A.PATCH / 2), 16
     for dy = -half, half do
         for dx = -half, half do
@@ -237,27 +237,6 @@ local function world_patch(wx, wy)
             else
                 local liquid = RaytraceSurfacesAndLiquiform(x, y - 4, x, y + 4)
                 out[#out + 1] = liquid and 5 or 1
-            end
-        end
-    end
-    return out
-end
-
-function A.material_patch(room, ox, oy, wx, wy, M)
-    if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
-        return world_patch(wx, wy)
-    end
-    local cx = math.floor((wx - ox) / M.cell)
-    local cy = math.floor((wy - oy) / M.cell)
-    local out, half = {}, math.floor(A.PATCH / 2)
-    for dy = -half, half do
-        for dx = -half, half do
-            local x, y = cx + dx, cy + dy
-            local rw, rh = room.width or M.width, room.height or M.height
-            if x >= 0 and y >= 0 and x < rw and y < rh then
-                out[#out + 1] = room.tiles[y * rw + x + 1] or 1
-            else
-                out[#out + 1] = 4
             end
         end
     end
@@ -275,11 +254,9 @@ function A.wand_spells(player)
     local wand = inventory and ComponentGetValue2(inventory, "mActiveItem")
     local out = {}
     if not wand or wand == 0 then return out end
-    local spells = EntityGetComponent(wand, "ItemActionComponent")
-    if not spells then return out end
-    for i = 1, math.min(A.WAND_SPELLS, #spells) do
-        local id = ComponentGetValue2(spells[i], "action_id") or ""
-        out[i] = spell_vocab(id)
+    for _, card in ipairs(EntityGetAllChildren(wand) or {}) do
+        local spell = #out < A.WAND_SPELLS and first(card, "ItemActionComponent")
+        if spell then out[#out + 1] = spell_vocab(ComponentGetValue2(spell, "action_id") or "") end
     end
     return out
 end
@@ -308,7 +285,7 @@ function A.live_targets(player, radius)
     for _, ent in ipairs(EntityGetInRadiusWithTag(wx, wy, radius, "enemy") or {}) do
         if ent ~= player and EntityGetIsAlive(ent) and EntityGetRootEntity(ent) ~= player then
             local ex, ey = EntityGetTransform(ent)
-            local entry = {dx = ex - wx, dy = ey - wy, kind = enemy_kind(ent)}
+            local entry = {entity = ent, dx = ex - wx, dy = ey - wy, kind = enemy_kind(ent)}
             entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
             entry.hp = entity_hp(ent)
             table.insert(enemies, entry)
@@ -369,22 +346,6 @@ function A.sense(ctx)
     end
 
     local enemies, golds = A.live_targets(player, A.TARGET_RANGE)
-    if #enemies == 0 and #golds == 0 then
-        for _, spawned in ipairs(ctx.spawned) do
-            if EntityGetIsAlive(spawned.entity) then
-                local ex, ey = EntityGetTransform(spawned.entity)
-                local entry = {dx = ex - wx, dy = ey - wy, kind = spawned.kind}
-                entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
-                local info = M.entities[spawned.kind]
-                if info.enemy then
-                    entry.hp, entry.kind = entity_hp(spawned.entity), enemy_kind(spawned.entity)
-                    table.insert(enemies, entry)
-                elseif info.gold then
-                    table.insert(golds, entry)
-                end
-            end
-        end
-    end
     s.enemies_alive, s.gold_left = #enemies, #golds
     s.enemies, s.golds = nearest(enemies, A.ENEMY_SLOTS), nearest(golds, A.GOLD_SLOTS)
     s.enemy_kinds = {}
@@ -401,7 +362,7 @@ function A.sense(ctx)
     s.held_slot, s.held_kind = A.held_state(player)
     s.stains = A.stain_flags(player)
     s.air = A.air(player)
-    s.materials = A.material_patch(room, ctx.ox, ctx.oy, wx, wy, M)
+    s.materials = A.material_patch(wx, wy)
     s.quick_kinds = A.quick_kinds(player)
     s.wand_spells = A.wand_spells(player)
     if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
@@ -444,7 +405,7 @@ end
 
 local PRESS_FRAME = {
     fire = "mButtonFrameFire", jump = "mButtonFrameJump", kick = "mButtonFrameKick",
-    throw = "mButtonFrameThrow", spray = "mButtonFrameRightClick",
+    throw = "mButtonFrameThrow", spray = "mButtonFrameRightClick", interact = "mButtonFrameInteract",
 }
 
 function A.polar_aim(aim_bin, aim_r)
@@ -460,12 +421,12 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     elseif held.slot_2 then A.select_slot(player, 2)
     elseif held.slot_3 then A.select_slot(player, 3)
     elseif held.slot_4 then A.select_slot(player, 4) end
-    local frame = GameGetFrameNum()
+    local press = GameGetFrameNum() + 1
     state.down = state.down or {}
     local function set(field, name, down)
         ComponentSetValue2(controls, field, down)
         local frame_field = PRESS_FRAME[name]
-        if frame_field and down and not state.down[name] then ComponentSetValue2(controls, frame_field, frame) end
+        if frame_field and down and not state.down[name] then ComponentSetValue2(controls, frame_field, press) end
         state.down[name] = down
     end
     set("mButtonDownLeft", "left", held.left == true)
@@ -477,6 +438,13 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     set("mButtonDownJump", "jump", rise)
     set("mButtonDownFly", "fly", rise)
     set("mButtonDownFire", "fire", held.fire == true)
+    ComponentSetValue2(controls, "mButtonDownLeftClick", held.fire == true)
+    if held.fire then
+        ComponentSetValue2(controls, "mButtonFrameLeftClick", press)
+        ComponentSetValue2(controls, "mButtonFrameFire", press)
+        ComponentSetValue2(controls, "mButtonLastFrameFire", press - 2)
+        ComponentSetValue2(controls, "mButtonDownDelayLineFire", 1)
+    end
     set("mButtonDownKick", "kick", held.kick == true)
     set("mButtonDownInteract", "interact", held.interact == true)
     set("mButtonDownRightClick", "spray", held.spray == true)
@@ -499,7 +467,7 @@ end
 function A.release_controls(controls, state)
     for _, field in ipairs({"mButtonDownLeft", "mButtonDownRight", "mButtonDownUp", "mButtonDownDown",
         "mButtonDownJump", "mButtonDownFly", "mButtonDownFire", "mButtonDownKick", "mButtonDownInteract",
-        "mButtonDownRightClick", "mButtonDownThrow"}) do
+        "mButtonDownRightClick", "mButtonDownThrow", "mButtonDownLeftClick"}) do
         ComponentSetValue2(controls, field, false)
     end
     state.down = {}

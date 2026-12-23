@@ -50,7 +50,7 @@ local function apply_loadout(room)
         inventory = {
             {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
             {entity = "data/entities/items/wand_level_01.xml", spells = {"BOMB"}},
-            {entity = "data/entities/items/potion_water.xml", spells = {}},
+            {entity = "data/entities/items/pickup/potion_water.xml", spells = {}},
         },
     }})
     local wallet = NoitaRl.component("WalletComponent")
@@ -175,7 +175,7 @@ function NoitaRun.start_room(from_snapshot)
             inventory = {
                 {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
                 {entity = "data/entities/items/wand_level_01.xml", spells = {"BOMB"}},
-                {entity = "data/entities/items/potion_water.xml", spells = {}},
+                {entity = "data/entities/items/pickup/potion_water.xml", spells = {}},
             },
         }})
     else
@@ -224,10 +224,10 @@ function NoitaRun.start_room(from_snapshot)
     run.kills, run.episode_return, run.workshop_reward = 0, 0, 0
     local x, y = EntityGetTransform(E.player)
     run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
-    run.last_phi = M.mines_phi(x, y)
+    run.best_phi, run.enemies = M.depth_phi(room, x - ox, y - oy), {}
     NoitaRl.controls(false)
     NoitaRl.heal(60)
-    GameSetCameraFree(false)
+    GameSetCameraFree(E.agent == true)
 end
 
 function NoitaRun.start_run(rooms, ids, course)

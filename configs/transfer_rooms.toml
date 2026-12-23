@@ -1,0 +1,28 @@
+agent = "ppo"
+num_envs = 16
+steps = 1000000
+seed = 0
+checkpoint_every = 250000
+name = "transfer-rooms"
+
+[headless]
+course = "mine"
+world = "skills"
+action_repeat = 4
+render_threads = 2
+gpu = "auto"
+fast = true
+
+[ppo]
+learning_rate = 3e-4
+gamma = 0.995
+hidden = 128
+entropy_coef = 0.003
+value_coef = 0.5
+gae_lambda = 0.95
+clip = 0.2
+epochs = 4
+num_steps = 512
+minibatch_size = 2048
+max_grad_norm = 0.5
+skill_critic = false

@@ -21,12 +21,13 @@ from noita_rl.catalog.cave import (
     Skill,
     air_ratio,
     build_cave,
+    build_mine,
     build_workshop_drill,
     steel_ratio,
 )
 from noita_rl.catalog.curriculum import Curriculum, MixKind, Outcome, StartKind
 from noita_rl.catalog.load import load_course
-from noita_rl.catalog.nre3 import decode, encode, problem
+from noita_rl.catalog.nre3 import Material, Room, decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
@@ -342,6 +343,19 @@ def test_load_course_and_config() -> None:
     check("config.fast", cfg.headless.fast)
 
 
+def _way_down(room: Room) -> bool:
+    todo, seen = [room.spawn - 1], {room.spawn - 1}
+    while todo:
+        cell = todo.pop()
+        if cell // room.width >= room.goal.y0:
+            return True
+        for near in (cell - 1, cell + 1, cell - room.width, cell + room.width):
+            if near not in seen and room.tiles[near] in (Material.AIR, Material.WATER):
+                seen.add(near)
+                todo.append(near)
+    return False
+
+
 def test_catalog() -> None:
     for skill in SKILLS:
         for d in (0, 3):
@@ -358,6 +372,10 @@ def test_catalog() -> None:
                     and _AIR_RATIO_LO <= air_ratio(room.tiles) <= _AIR_RATIO_HI,
                     f"steel={steel_ratio(room.tiles):.3f} air={air_ratio(room.tiles):.3f}",
                 )
+    for d in range(4):
+        mines = [build_mine(difficulty=d, seed=seed) for seed in range(100)]
+        check(f"mine.d{d}.legal", all(problem(room) is None for room in mines))
+        check(f"mine.d{d}.way_down", all(_way_down(room) for room in mines))
     big = build_cave(skill=Skill.GAP, difficulty=3, seed=42)
     check("cave.nre3", big.width == _CAVE_BIG_WIDTH and encode(big).startswith("NRE3:"))
     a = build_cave(skill=Skill.LAVA, difficulty=2, seed=1)

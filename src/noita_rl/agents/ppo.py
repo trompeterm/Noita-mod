@@ -13,6 +13,7 @@ from noita_rl.agents.registry import register_agent
 from noita_rl.catalog.cave import SKILLS
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
+    COMBAT_HEADS,
     FIRE_ON,
     GAMMA_WORKSHOP,
     MOVE_IDLE,
@@ -28,13 +29,13 @@ from noita_rl.spaces import (
     GOLD_START,
     PREFIX_SIZE,
     RAY_START,
-    RAYS,
+    SENSOR_VECTOR_SIZE,
 )
 
 WEIGHTS_FILE = "weights.pt"
 _ADV_EPS = 1e-8
 _VAR_EPS = 1e-8
-_RMS_EPS = 1e-8
+_RMS_EPS = 1e-2
 _OBS_CLIP = 10.0
 _AIM_BIN_INDEX = 2
 _AIM_RADIUS_INDEX = 3
@@ -43,6 +44,7 @@ _SKILL_INDEX = {skill.value: index for index, skill in enumerate(SKILLS)}
 _MAX_DIFFICULTY = 3.0
 _TARGET_KL_MULT = 1.5
 _COUNT_BIN = 64.0
+_HEAD_NAMES = ("move", "vertical", "aim", "reach", "fire", "alt", "wand")
 
 
 class _Rms:
@@ -109,7 +111,7 @@ class CombatEncoder(nn.Module):
         self.body = mlp([PREFIX_SIZE, hidden, hidden])
         self.enemy = mlp([4, hidden, hidden])
         self.gold = mlp([3, hidden, hidden])
-        self.terrain = mlp([RAYS * 2, hidden, hidden])
+        self.terrain = mlp([SENSOR_VECTOR_SIZE - RAY_START, hidden, hidden])
         self.fuse = mlp([hidden * 4, hidden, hidden])
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
@@ -184,7 +186,9 @@ class PpoAgent(Agent):
     def _normalize(self, obs: np.ndarray, *, update: bool) -> torch.Tensor:
         if update:
             self._rms.update(obs)
-        return self.torch.as_tensor(self._rms.normalize(obs), dtype=self.torch.float32)
+        scaled = self._rms.normalize(obs)
+        scaled[:, ENEMY_START:RAY_START] = obs[:, ENEMY_START:RAY_START]
+        return self.torch.as_tensor(scaled, dtype=self.torch.float32)
 
     def _sample_heads(
         self,
@@ -394,7 +398,8 @@ class PpoAgent(Agent):
         if self.horizon <= 0:
             lr = base
         else:
-            frac = max(0.0, 1.0 - self.steps_done / self.horizon)
+            done = (self.steps_done - self.start_step) / (self.horizon - self.start_step)
+            frac = max(0.0, 1.0 - done)
             lr = base * frac
         for group in self.optimizer.param_groups:
             group["lr"] = lr
@@ -458,6 +463,11 @@ class PpoAgent(Agent):
             pred = self._values(batch.obs, batch.extra, batch.ws, batch.skills)
             var_y = float(batch.ret.var().item())
             explained = 1.0 - float((batch.ret - pred).var().item()) / (var_y + _VAR_EPS)
+            logits = self._head_logits(self.encoder(batch.obs))[:COMBAT_HEADS]
+            spread = [
+                float(self.torch.distributions.Categorical(logits=logit).entropy().mean())
+                for logit in logits
+            ]
         move = batch.act[:, 0].float()
         return {
             "policy_loss": float(last_policy.item()),
@@ -469,6 +479,7 @@ class PpoAgent(Agent):
             "batch_steps": float(len(batch.ret)),
             "lr": lr,
             "kl_stop": stopped,
+            **{f"entropy/{name}": e for name, e in zip(_HEAD_NAMES, spread, strict=True)},
             "action/move_idle": float((move == MOVE_IDLE).float().mean()),
             "action/move_left": float((move == MOVE_LEFT).float().mean()),
             "action/move_right": float((move == MOVE_RIGHT).float().mean()),

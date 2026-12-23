@@ -31,6 +31,7 @@ class Trainer:
         self.logger = RunLogger(self.output, quiet=quiet, tags=run_tags)
         self.step = agent.steps_done
         self._next_checkpoint = self.step + checkpoint_every
+        agent.start_step = self.step
         agent.horizon = self.step + steps
         agent.num_envs = games.num_envs
 
