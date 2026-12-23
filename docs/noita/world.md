@@ -17,7 +17,7 @@ The normal world is **35 840** pixels wide (70 biome-map pixels × 512). Verti
 
 Chunk for a world point: `floor(x / 512)`, `floor(y / 512)` relative to that origin. `BiomeMapGetName(wx, wy)` is the Lua name (`$biome_coalmine`, `$biome_holymountain`, …). Packet `biome_id` is the first substring hit in `EditorModel.biome_keys` ([README.md](README.md)).
 
-Terrain is **Wang tiles** plus **pixel scenes** ([World generation](https://noita.wiki.gg/wiki/World_generation)). Layout is seed-dependent. `world = mines` does **not** freeze the world seed (`init.lua` only freezes seed in skills). A new process is a new mountain.
+Terrain is **Wang tiles** plus **pixel scenes** ([World generation](https://noita.wiki.gg/wiki/World_generation)). Layout is seed-dependent. `init.lua` freezes the seed in skills. In `world = mines` each launch gets its own seed (`CourseEnv`, column `seed` of `episodes.csv`), so a new process is a new mountain. Env `i` gets the same sequence of worlds in every run.
 
 Many biome borders are **dense rock** / **extremely dense rock**. Holy Mountain interiors are **brickwork** that resists most digging ([mountain.md](mountain.md)).
 

@@ -45,7 +45,14 @@ class SimGame:
             buttons=frozenset(),
         )
 
-    def reset(self, _assignment: "Assignment | None" = None, *, room: int = 1) -> AgentPacket:
+    def reset(
+        self,
+        _assignment: "Assignment | None" = None,
+        *,
+        room: int = 1,
+        world_seed: int | None = None,
+    ) -> AgentPacket:
+        self.world_seed = world_seed
         if self._new_episode_after_terminal:
             self._episode += 1
             self._new_episode_after_terminal = False
