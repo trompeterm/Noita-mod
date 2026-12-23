@@ -73,6 +73,10 @@ def attempt_world(attempt: Attempt) -> int:
     return [draw_world_seed(rng) for _ in range(attempt.number)][-1]
 
 
+def adopt_games() -> None:
+    ctypes.CDLL("libc.so.6").prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+
+
 def play_moves(
     env: "CourseEnv", moves: list[Move], first: int, last: int, video: Path
 ) -> int | None:
@@ -127,7 +131,7 @@ def replay(
         f"playing {last + 1} moves, filming from move {first}",
         flush=True,
     )
-    ctypes.CDLL("libc.so.6").prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+    adopt_games()
     env = open_headless(*resolve_headless_paths(game_dir, workdir), params)
     try:
         env.reset(options={"world_seed": seed})
