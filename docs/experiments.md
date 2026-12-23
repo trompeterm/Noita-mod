@@ -105,6 +105,7 @@ Each trained agent and stage played 288 lives (3 seeds, 96 each) in the same 96 
 - Rooms transfer: with no Mines practice at all, the room agents do about as well as 0.75M moves of Mines practice.
 - Rooms do not save practice: 3M room moves are worth about 0.75M Mines moves, and after equal Mines practice the arms cannot be told apart. The n1-rooms hypothesis is not supported up to 5.5M total moves.
 - n1-real stops improving after about 3M moves.
+- Reaching the Holy Mountain is where most deep lives stop. No n1-real (0 of 1440) or n1-rooms (0 of 1152) life got below y=1500. n1-skills did in 14 of 576 lives, 12 of them through the Holy Mountain (all from seeds 0 and 1) and 2 that ended at y=3277 without entering it. n2-real_stall did in 2 of 576. Why n1-skills gets through is not known.
 - About 40% of training moves in the Mines came after more than 900 moves without a new area. n2-real_stall (`stall_limit = 900`) ends those lives early. Its gain at 0.75M and 1.5M is within the noise. Evaluation never ends lives early.
 
 Not controlled: n1-rooms and n1-skills restart the learning rate when they enter the Mines, n1-skills had a shorter room phase than n1-rooms, and n1-mixed ran one commit later.
