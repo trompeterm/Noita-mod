@@ -50,6 +50,8 @@
   </table>
   <h2>Finished attempts by deepest depth</h2>
   <div id="summary"></div>
+  <h2>Achievements this run</h2>
+  <div id="unlocks" class="quiet">None yet</div>
   <h2 id="chosen">Click an agent to see its last decision</h2>
   <table id="detail"></table>
   <p id="missing" class="quiet"></p>
@@ -286,8 +288,12 @@ const FIELDS = [
   ["Speed", r => r.vx && `x ${r.vx}, y ${r.vy}`],
   ["Standing on ground", r => r.on_ground, v => v === "True" ? "yes" : "no"],
   ["Health", r => r.hp && `${r.hp} of ${r.max_hp}`],
-  ["Mana", r => r.mana && `${r.mana} of ${r.mana_max}`],
+  ["Air", r => r.air === undefined || r.air === "" ? undefined : `${Math.round(Number(r.air) * 100)}%`],
+  ["Fly", r => r.fly === undefined || r.fly === "" ? undefined : `${Math.round(Number(r.fly) * 100)}%`],
+  ["Mana", r => r.mana === undefined || r.mana === "" ? undefined : `${r.mana} of ${r.mana_max}`],
   ["Gold", r => r.gold],
+  ["Biome", r => r.biome_id],
+  ["Achievements", r => r.achievements, v => v ? v.replaceAll(",", ", ") : "none"],
   ["Enemies alive nearby", r => r.enemies_alive],
   ["Nearest enemy", r => r.enemy_dx && `${r.enemy_dx} across, ${r.enemy_dy} down`],
   ["Free space right", r => r.ray_right],
@@ -348,6 +354,11 @@ async function poll() {
       : count ? `Log last written ${age(status.age)}` : status.columns.length ? "trace.csv has no rows yet" : "";
     $("problem").textContent = status.problem
       || (status.skipped ? `Rows or blocks that could not be read: ${status.skipped}` : "");
+    const unlocks = await (await fetch("/unlocks")).json();
+    const names = Object.keys(unlocks).sort();
+    $("unlocks").textContent = names.length
+      ? names.map(name => `${name.replaceAll("_", " ")} ${unlocks[name]}`).join(", ")
+      : "None yet";
   } catch {
     $("problem").textContent = "The viewer is not running. Start it again.";
   }

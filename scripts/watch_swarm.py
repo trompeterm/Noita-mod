@@ -48,6 +48,7 @@ done
 class LocalFile:
     def __init__(self, path: Path) -> None:
         self.path = path
+        self.folder = path.parent
 
     def read(self, offset: int, limit: int) -> tuple[int, int, bytes]:
         try:
@@ -64,6 +65,7 @@ class LocalFile:
 
 class RemoteFile:
     def __init__(self, host: str, path: str) -> None:
+        self.folder = None
         script = REMOTE_LOOP % shlex.quote(path)
         options = ["BatchMode=yes", "ServerAliveInterval=15"]
         self.command = ["ssh", "-T", "-C", *(f"-o{option}" for option in options)]
@@ -230,7 +232,24 @@ class Trace:
         return dict(zip(self.columns, next(csv.reader([line])), strict=True))
 
 
-def handler_for(trace: Trace, name: str) -> type[BaseHTTPRequestHandler]:
+def life_unlocks(folder: Path | None) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    if folder is None:
+        return counts
+    path = folder / "episodes.csv"
+    if not path.is_file():
+        return counts
+    with path.open(encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            for name in (row.get("achievements") or "").split(","):
+                if name:
+                    counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
+def handler_for(
+    trace: Trace, name: str, source: LocalFile | RemoteFile
+) -> type[BaseHTTPRequestHandler]:
     page = Path(__file__).with_suffix(".html").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
@@ -248,6 +267,8 @@ def handler_for(trace: Trace, name: str) -> type[BaseHTTPRequestHandler]:
                     body = trace.packed_rows(max(0, int(query["from"][0])))
                 elif url.path == "/row":
                     body = json.dumps(trace.full_row(max(0, int(query["i"][0])))).encode()
+                elif url.path == "/unlocks":
+                    body = json.dumps(life_unlocks(source.folder)).encode()
                 else:
                     self.send_error(404)
                     return
@@ -366,7 +387,7 @@ def main() -> None:
         parser.error(str(error))
     trace = Trace(source)
     name = Path(args.run).resolve().name if args.ssh is None else args.run.rstrip("/")
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(trace, name))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(trace, name, source))
     threading.Thread(target=trace.follow, daemon=True).start()
     print(f"Open http://127.0.0.1:{server.server_port} (Ctrl+C stops the viewer)", flush=True)
     try:

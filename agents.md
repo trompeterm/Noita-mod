@@ -20,11 +20,11 @@ materials, stains, forest spawn, and depth.
 | --- | --- | --- |
 | Layout only | `uv run noita-rl dump-obs --self-check` | Python fixture matches `spaces.py` |
 | Manufactured stack | `uv run noita-rl verify` | Sim + fixture + channel math |
-| Real game | `uv run noita-rl dump-obs --workdir …` | One mines spawn row + `mines_reset_checks` |
+| Real game | `uv run noita-rl dump-obs --workdir …` | Spawn + `mines_reset_checks`; fire drops wand mana; walk increases `x` |
 | Real game video | `dump-obs --video` / `verify --headless` (`{run}/dump.mp4` next to `dump.json` under `output/runs/`) | Same spawn check, playable Xvfb capture (`ffmpeg` required) |
 | Cluster | `sbatch rosie dump` (`EXTRA='--video'`), `verify` | Same on Rosie (GPU by default) |
 
-`dump-obs` writes the spawn packet and `mines_reset_checks` (`y<0`, `depth` 0, 13×13 patch). One `Started Noita`. Packet version must match: `NoitaAgent.VERSION` in `agent.lua` and `AGENT_VERSION` in `spaces.py` (v7: polar aim, ray materials, wand spells, depth, 13×13 patch, fly remaining, air remaining).
+`dump-obs` writes the spawn packet and `mines_reset_checks` (`y<0`, `depth` 0, 13×13 patch), then a fire hold that must drop wand mana and a right walk that must increase `x`. One `Started Noita`. Packet version must match: `NoitaAgent.VERSION` in `agent.lua` and `AGENT_VERSION` in `spaces.py` (v7: polar aim, ray materials, wand spells, depth, 13×13 patch, fly remaining, air remaining).
 
 `data/entities/...` files are not in this repository. Do not describe how a
 slime, zombie, or nugget moves, shoots, or pays.

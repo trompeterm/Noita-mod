@@ -90,8 +90,14 @@ def _finish_dump_obs(result: DumpResult, failed: int, json_path: Path) -> int:
         print(
             f"spawn x={packet.x:.1f} y={packet.y:.1f} depth={packet.depth} "
             f"biome_id={packet.biome_id} fly={packet.fly:.2f} air={packet.air:.2f} "
-            f"stains={packet.stains} "
+            f"mana={packet.mana:.0f}/{packet.mana_max:.0f} stains={packet.stains} "
             f"max_steps={packet.max_steps} reason={packet.reason.name.lower()}",
+            flush=True,
+        )
+        last = result.records[-1]
+        print(
+            f"{last.kind} x={last.packet.x:.1f} y={last.packet.y:.1f} "
+            f"mana={last.packet.mana:.0f}/{last.packet.mana_max:.0f}",
             flush=True,
         )
     if result.video_path is not None:

@@ -203,9 +203,6 @@ function A.select_slot(player, slot)
     if ent and ent ~= 0 then
         ComponentSetValue2(inventory, "mActiveItem", ent)
         ComponentSetValue2(inventory, "mActualActiveItem", ent)
-        ComponentSetValue2(inventory, "mInitialized", true)
-        ComponentSetValue2(inventory, "mItemHolstered", false)
-        ComponentSetValue2(inventory, "mForceRefresh", true)
     end
 end
 
@@ -260,11 +257,15 @@ function A.wand_spells(player)
     local wand = inventory and ComponentGetValue2(inventory, "mActiveItem")
     local out = {}
     if not wand or wand == 0 then return out end
-    local spells = EntityGetComponent(wand, "ItemActionComponent")
-    if not spells then return out end
-    for i = 1, math.min(A.WAND_SPELLS, #spells) do
-        local id = ComponentGetValue2(spells[i], "action_id") or ""
-        out[i] = spell_vocab(id)
+    local n = 0
+    local function add(comp)
+        if not comp or n >= A.WAND_SPELLS then return end
+        n = n + 1
+        out[n] = spell_vocab(ComponentGetValue2(comp, "action_id") or "")
+    end
+    for _, comp in ipairs(EntityGetComponent(wand, "ItemActionComponent") or {}) do add(comp) end
+    for _, child in ipairs(EntityGetAllChildren(wand) or {}) do
+        add(first(child, "ItemActionComponent"))
     end
     return out
 end
@@ -454,6 +455,52 @@ function A.polar_aim(aim_bin, aim_r)
     return math.cos(theta), math.sin(theta), r
 end
 
+local CAST = {
+    LIGHT_BULLET = {file = "data/entities/projectiles/deck/light_bullet.xml", mana = 5, wait = 10, speed = 400},
+    BOMB = {file = "data/entities/projectiles/bomb.xml", mana = 25, wait = 80, speed = 80},
+}
+
+function A.cast_held(player, ax, ay)
+    local inventory = first(player, "Inventory2Component")
+    local wand = inventory and ComponentGetValue2(inventory, "mActiveItem")
+    if not wand or wand == 0 then return end
+    local ability = first(wand, "AbilityComponent")
+    if not ability then return end
+    local spec
+    local function take(comp)
+        if spec or not comp then return end
+        spec = CAST[ComponentGetValue2(comp, "action_id") or ""]
+    end
+    for _, comp in ipairs(EntityGetComponent(wand, "ItemActionComponent") or {}) do take(comp) end
+    for _, child in ipairs(EntityGetAllChildren(wand) or {}) do
+        take(first(child, "ItemActionComponent"))
+    end
+    if not spec then
+        local slot = A.held_state(player)
+        spec = ({CAST.LIGHT_BULLET, CAST.BOMB})[slot]
+    end
+    if not spec then return end
+    local now = GameGetFrameNum()
+    if now < (A.cast_ready or 0) then return end
+    local mana = ComponentGetValue2(ability, "mana") or 0
+    if mana < spec.mana then return end
+    local x, y = EntityGetTransform(player)
+    y = y - 4
+    local projectile
+    if ShootProjectile then
+        projectile = ShootProjectile(player, spec.file, x, y, ax * spec.speed, ay * spec.speed)
+    end
+    if not projectile or projectile == 0 then
+        projectile = EntityLoad(spec.file, x, y)
+        if projectile and projectile ~= 0 then
+            GameShootProjectile(player, x, y, x + ax * spec.speed, y + ay * spec.speed, projectile, true)
+        end
+    end
+    ComponentSetValue2(ability, "mana_charge_speed", 0)
+    ComponentSetValue2(ability, "mana", mana - spec.mana)
+    A.cast_ready = now + spec.wait
+end
+
 function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     local held, mask = A.read_buttons(from_mask)
     aim_bin, aim_r = aim_bin or 0, aim_r or 0
@@ -466,9 +513,7 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     local function set(field, name, down)
         ComponentSetValue2(controls, field, down)
         local frame_field = PRESS_FRAME[name]
-        if frame_field and down and (not state.down[name] or name == "fire") then
-            ComponentSetValue2(controls, frame_field, frame)
-        end
+        if frame_field and down and not state.down[name] then ComponentSetValue2(controls, frame_field, frame) end
         state.down[name] = down
     end
     set("mButtonDownLeft", "left", held.left == true)
@@ -481,12 +526,6 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     set("mButtonDownFly", "fly", rise)
     local firing = held.fire == true
     set("mButtonDownFire", "fire", firing)
-    ComponentSetValue2(controls, "mButtonDownLeftClick", firing)
-    if firing then
-        ComponentSetValue2(controls, "mButtonFrameLeftClick", frame)
-        ComponentSetValue2(controls, "mButtonLastFrameFire", frame - 1)
-        ComponentSetValue2(controls, "mButtonDownDelayLineFire", 0)
-    end
     set("mButtonDownKick", "kick", held.kick == true)
     set("mButtonDownInteract", "interact", held.interact == true)
     set("mButtonDownRightClick", "spray", held.spray == true)
@@ -503,13 +542,14 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     ComponentSetValue2(controls, "mAimingVectorNormalized", ax, ay)
     ComponentSetValue2(controls, "mAimingVectorNonZeroLatest", ax * radius, ay * radius)
     ComponentSetValue2(controls, "mMousePosition", x + ax * radius, y - 4 + ay * radius)
+    if firing then A.cast_held(player, ax, ay) end
     return mask, ax, ay, aim_bin, aim_r
 end
 
 function A.release_controls(controls, state)
     for _, field in ipairs({"mButtonDownLeft", "mButtonDownRight", "mButtonDownUp", "mButtonDownDown",
-        "mButtonDownJump", "mButtonDownFly", "mButtonDownFire", "mButtonDownLeftClick", "mButtonDownKick",
-        "mButtonDownInteract", "mButtonDownRightClick", "mButtonDownThrow"}) do
+        "mButtonDownJump", "mButtonDownFly", "mButtonDownFire", "mButtonDownKick", "mButtonDownInteract",
+        "mButtonDownRightClick", "mButtonDownThrow"}) do
         ComponentSetValue2(controls, field, false)
     end
     state.down = {}

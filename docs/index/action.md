@@ -2,7 +2,7 @@
 
 Sutton: \(A_t\) is what the agent can issue. Temporally extended actions are options (Sutton, Precup, Singh 1999; book ch. 17). The physics clock and the decision clock need not match.
 
-**Here.** `MultiDiscrete` combat heads (move, vertical, aim_bin, aim_r, fire, alt, wand, shop). `action_repeat = 4` holds the set. `FileChannel` / `NoitaAgent.exchange`: the game writes the observation and waits for the matching action seq. Aim is polar heads, not `aim_left`/`aim_right`. Agent play leaves `ControlsComponent.enabled` true and writes `mButtonDownFire` / `mButtonFrameFire` each hold frame (plus `mButtonDownLeftClick`); slot change sets `mForceRefresh`. Through e26 the agent wrote fire with `enabled=false`, and live traces never dropped mana.
+**Here.** `MultiDiscrete` combat heads (move, vertical, aim_bin, aim_r, fire, alt, wand, shop). `action_repeat = 4` holds the set. `FileChannel` / `NoitaAgent.exchange`: the game writes the observation and waits for the matching action seq. Aim is polar heads, not `aim_left`/`aim_right`. Agent play keeps `ControlsComponent.enabled` false (e28 `enabled=true` froze spawn: the engine ate the buttons). Fire on a loadout wand (`LIGHT_BULLET` / `BOMB`) calls `GameShootProjectile` and subtracts `AbilityComponent.mana`.
 
 ## Lockstep vs wall-clock
 

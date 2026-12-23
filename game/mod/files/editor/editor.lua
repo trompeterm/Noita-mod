@@ -292,9 +292,9 @@ function noita_editor_pre_update()
         teleport(E.room, 0, 0)
         heal(120)
     elseif E.agent then
+        controls(false)
         local control = component("ControlsComponent")
         if not control then return end
-        ComponentSetValue2(control, "enabled", true)
         local px, py = EntityGetTransform(E.player)
         GameSetCameraPos(px, py)
         if E.run and not E.run.done and GameGetFrameNum() > E.play_frame + 1 then

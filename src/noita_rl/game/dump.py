@@ -8,7 +8,9 @@ import numpy as np
 from noita_rl.combat import (
     COMBAT_BUTTON_SWEEPS,
     FIRE_ON,
+    MOVE_RIGHT,
     combat_to_wire,
+    idle_combat_action,
     polar_aim_unit,
 )
 from noita_rl.env_params import HeadlessEnvParams
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
 
 _AIM_EPS = 0.45
 _POS_EPS = 0.25
+_FIRE_PROBE = 12
 
 
 def _json_default(value: object) -> object:
@@ -85,6 +88,9 @@ def packet_record(packet: AgentPacket, *, sensor: bool = True) -> dict[str, obje
         "depth": packet.depth,
         "biome_id": packet.biome_id,
         "gold": packet.gold,
+        "mana": packet.mana,
+        "mana_max": packet.mana_max,
+        "wand_spells": list(packet.wand_spells),
         "fly": packet.fly,
         "air": packet.air,
         "rays": packet.rays,
@@ -228,6 +234,35 @@ def _headless_capture(env: "CourseEnv") -> tuple[int, int, int]:
     return game.capture
 
 
+def _hold(
+    env: "CourseEnv", action: np.ndarray, n: int
+) -> tuple[np.ndarray, AgentPacket, bool, list[AgentPacket]]:
+    obs: np.ndarray | None = None
+    packet: AgentPacket | None = None
+    frames: list[AgentPacket] = []
+    ended = False
+    for _ in range(n):
+        obs, _, terminated, truncated, info = env.step(action)
+        packet = info["telemetry"]
+        frames.append(packet)
+        if terminated or truncated:
+            ended = True
+            break
+    if obs is None or packet is None:
+        msg = "hold issued no steps"
+        raise RuntimeError(msg)
+    return obs, packet, ended, frames
+
+
+def _probe_row(kind: str, obs: np.ndarray, packet: AgentPacket, checks: list[str]) -> DumpRow:
+    return DumpRow(
+        kind=kind,
+        checks=checks,
+        obs_shape=tuple(int(s) for s in obs.shape),
+        packet=packet,
+    )
+
+
 def run_headless_dump(
     game_dir: "Path",
     workdir: "Path",
@@ -251,17 +286,34 @@ def run_headless_dump(
             recorder = X11Recorder(display, width, height, video)
             recorder.start()
         packet = info["telemetry"]
-        return DumpResult(
-            records=[
-                DumpRow(
-                    kind="reset",
-                    checks=space_checks(obs) + mines_reset_checks(packet),
-                    obs_shape=tuple(int(s) for s in obs.shape),
-                    packet=packet,
-                )
-            ],
-            video_path=video,
-        )
+        records = [_probe_row("reset", obs, packet, space_checks(obs) + mines_reset_checks(packet))]
+        fire = idle_combat_action()
+        fire[4] = FIRE_ON
+        fire[6] = 1
+        obs, packet, ended, frames = _hold(env, fire, _FIRE_PROBE)
+        fire_checks: list[str] = []
+        charged = [frame for frame in frames if frame.mana_max > 0]
+        last = charged[-1] if charged else packet
+        dip = min((frame.mana for frame in charged), default=last.mana)
+        if not charged or last.mana >= last.mana_max:
+            fire_checks.append(
+                f"mana {last.mana}/{last.mana_max} after fire (min {dip})"
+            )
+        if ended:
+            fire_checks.append("episode ended during fire")
+        records.append(_probe_row("fire", obs, packet, fire_checks))
+        if not ended:
+            walk = idle_combat_action()
+            walk[0] = MOVE_RIGHT
+            start_x = packet.x
+            obs, packet, ended, _frames = _hold(env, walk, _FIRE_PROBE)
+            walk_checks: list[str] = []
+            if packet.x < start_x + _POS_EPS:
+                walk_checks.append(f"x {packet.x:.2f} did not increase from {start_x:.2f}")
+            if ended:
+                walk_checks.append("episode ended during walk")
+            records.append(_probe_row("walk", obs, packet, walk_checks))
+        return DumpResult(records=records, video_path=video)
     finally:
         if recorder is not None:
             recorder.stop()
