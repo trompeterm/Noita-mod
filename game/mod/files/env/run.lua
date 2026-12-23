@@ -46,7 +46,7 @@ local function apply_loadout(room)
         hp = 4, gold = gold,
         inventory = {
             {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
-            {entity = "data/entities/items/wand_level_01.xml", spells = {"BOMB"}},
+            {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
             {entity = "data/entities/items/potion_water.xml", spells = {}},
         },
     }})

@@ -263,6 +263,22 @@ def _probe_row(kind: str, obs: np.ndarray, packet: AgentPacket, checks: list[str
     )
 
 
+def _fire_slot(env: "CourseEnv", slot: int) -> tuple[np.ndarray, AgentPacket, bool, list[str]]:
+    fire = idle_combat_action()
+    fire[4] = FIRE_ON
+    fire[6] = slot
+    obs, packet, ended, frames = _hold(env, fire, _FIRE_PROBE)
+    checks: list[str] = []
+    if slot != 1:
+        checks.extend(slot_switch_checks(slot, packet))
+    spent = any(frame.mana_max > 0 and frame.mana < frame.mana_max for frame in frames)
+    if not spent:
+        checks.append(f"mana {packet.mana}/{packet.mana_max} after fire")
+    if ended:
+        checks.append("episode ended during fire")
+    return obs, packet, ended, checks
+
+
 def run_headless_dump(
     game_dir: "Path",
     workdir: "Path",
@@ -287,21 +303,11 @@ def run_headless_dump(
             recorder.start()
         packet = info["telemetry"]
         records = [_probe_row("reset", obs, packet, space_checks(obs) + mines_reset_checks(packet))]
-        fire = idle_combat_action()
-        fire[4] = FIRE_ON
-        fire[6] = 1
-        obs, packet, ended, frames = _hold(env, fire, _FIRE_PROBE)
-        fire_checks: list[str] = []
-        charged = [frame for frame in frames if frame.mana_max > 0]
-        last = charged[-1] if charged else packet
-        dip = min((frame.mana for frame in charged), default=last.mana)
-        if not charged or last.mana >= last.mana_max:
-            fire_checks.append(
-                f"mana {last.mana}/{last.mana_max} after fire (min {dip})"
-            )
-        if ended:
-            fire_checks.append("episode ended during fire")
+        obs, packet, ended, fire_checks = _fire_slot(env, 1)
         records.append(_probe_row("fire", obs, packet, fire_checks))
+        if not ended:
+            obs, packet, ended, slot2_checks = _fire_slot(env, 2)
+            records.append(_probe_row("fire_slot2", obs, packet, slot2_checks))
         if not ended:
             walk = idle_combat_action()
             walk[0] = MOVE_RIGHT

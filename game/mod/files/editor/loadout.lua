@@ -23,10 +23,43 @@ local function noita_rl_find_quick_inventory(player_entity)
 	return nil
 end
 
+local function noita_rl_strip_wand_generation(wand_entity)
+	local comps = EntityGetComponent(wand_entity, "LuaComponent")
+	if comps == nil then
+		return
+	end
+	for _, comp in ipairs(comps) do
+		local src = ComponentGetValue2(comp, "script_source_file") or ""
+		if string.find(src, "gun/procedural", 1, true) ~= nil then
+			EntityRemoveComponent(wand_entity, comp)
+		end
+	end
+end
+
+local function noita_rl_clear_wand_spells(wand_entity)
+	local children = EntityGetAllChildren(wand_entity)
+	if children == nil then
+		return
+	end
+	for _, child in ipairs(children) do
+		if EntityGetFirstComponentIncludingDisabled(child, "ItemActionComponent") ~= nil then
+			EntityKill(child)
+		end
+	end
+	local comps = EntityGetComponent(wand_entity, "ItemActionComponent")
+	if comps == nil then
+		return
+	end
+	for _, comp in ipairs(comps) do
+		EntityRemoveComponent(wand_entity, comp)
+	end
+end
+
 local function noita_rl_add_spells_to_wand(wand_entity, spells)
 	if spells == nil or #spells == 0 then
 		return
 	end
+	noita_rl_clear_wand_spells(wand_entity)
 	for _, action_id in ipairs(spells) do
 		AddGunAction(wand_entity, action_id)
 	end
@@ -57,8 +90,10 @@ function noita_rl_apply_loadout(player_entity, scenario)
 	for _, item in ipairs(scenario.player.inventory) do
 		local ent = EntityLoad(item.entity, 0, 0)
 		if ent ~= nil then
+			noita_rl_strip_wand_generation(ent)
 			noita_rl_add_spells_to_wand(ent, item.spells)
 			GamePickUpInventoryItem(player_entity, ent, false)
+			noita_rl_add_spells_to_wand(ent, item.spells)
 		end
 	end
 end

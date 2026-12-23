@@ -46,6 +46,7 @@ _AIM_RADIUS_INDEX = 3
 _FIRE_INDEX = 4
 _COUNT_BIN = 64.0
 _LOGIT_MASK = -1e9
+_LOGRATIO_CLIP = 20.0
 _HEAD_ORDER = (0, 1, 4, 5, 6, 7, 2, 3)
 
 
@@ -535,7 +536,7 @@ class PpoAgent(Agent):
                 hidden, batch.act[mb], batch.ws[mb], batch.legal[mb], batch.aim_legal[mb]
             )
             values = self._values(batch.obs[mb], batch.extra[mb], batch.ws[mb])
-            logratio = log_probs - batch.old_log[mb]
+            logratio = (log_probs - batch.old_log[mb]).clamp(-_LOGRATIO_CLIP, _LOGRATIO_CLIP)
             ratio = torch.exp(logratio)
             clipped = torch.clamp(ratio, 1.0 - clip, 1.0 + clip)
             policy_loss = -torch.min(ratio * batch.adv[mb], clipped * batch.adv[mb]).mean()

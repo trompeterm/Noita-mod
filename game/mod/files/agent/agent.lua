@@ -260,13 +260,15 @@ function A.wand_spells(player)
     local n = 0
     local function add(comp)
         if not comp or n >= A.WAND_SPELLS then return end
+        local action_id = ComponentGetValue2(comp, "action_id") or ""
+        if action_id == "" then return end
         n = n + 1
-        out[n] = spell_vocab(ComponentGetValue2(comp, "action_id") or "")
+        out[n] = spell_vocab(action_id)
     end
-    for _, comp in ipairs(EntityGetComponent(wand, "ItemActionComponent") or {}) do add(comp) end
     for _, child in ipairs(EntityGetAllChildren(wand) or {}) do
         add(first(child, "ItemActionComponent"))
     end
+    for _, comp in ipairs(EntityGetComponent(wand, "ItemActionComponent") or {}) do add(comp) end
     return out
 end
 
@@ -457,7 +459,6 @@ end
 
 local CAST = {
     LIGHT_BULLET = {file = "data/entities/projectiles/deck/light_bullet.xml", mana = 5, wait = 10, speed = 400},
-    BOMB = {file = "data/entities/projectiles/bomb.xml", mana = 25, wait = 80, speed = 80},
 }
 
 function A.cast_held(player, ax, ay)
@@ -477,7 +478,7 @@ function A.cast_held(player, ax, ay)
     end
     if not spec then
         local slot = A.held_state(player)
-        spec = ({CAST.LIGHT_BULLET, CAST.BOMB})[slot]
+        if slot == 1 then spec = CAST.LIGHT_BULLET end
     end
     if not spec then return end
     local now = GameGetFrameNum()
