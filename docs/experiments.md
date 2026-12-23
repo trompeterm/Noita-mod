@@ -74,5 +74,7 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | --- | --- | --- | --- | --- | --- |
 | n1-real | PPO from scratch | the Mines only, 8M moves | on-policy control with approximation (ch. 13) | none, this is the reference | reaches the mine and gets deeper over training |
 | n1-rooms | curriculum transfer (Narvekar 2020) | 3M moves in generated mine rooms, then 5M in the Mines | same task class, different start distribution | where the first 3M moves are spent | after 8M total moves it gets deeper than n1-real |
-| n1-skills | same | 3M moves in the older skill rooms, then 5M in the Mines | same | which rooms | gains less than n1-rooms, because those rooms have goals the agent cannot see |
-| n1-mixed | mixed start distribution (Sutton 5.3, exploring starts) | half the games in mine rooms, half in the Mines, from the first move | off the reference by start distribution only | mixing instead of ordering | keeps what the rooms teach, so it gets deeper than n1-rooms at equal moves |
+| n1-skills | same | 1.5M moves in the older skill rooms, then the Mines (first try with 3M stopped when its node ran out of memory) | same | which rooms | gains less than n1-rooms, because those rooms have goals the agent cannot see |
+| n1-mixed | mixed start distribution | half the games in mine rooms, half in the Mines, from the first move | exploring starts (ch. 5.3) | mixing the two instead of ordering them | gets as deep as n1-rooms at equal moves |
+
+Changes in the shared commit, so they are not measured one by one: reward for a new deepest point instead of signed depth, 0.5 per enemy hp lost nearby, 0.03 per new 64 px cell, 26 memory inputs (cells visited nearby, distance below the deepest point), batches of 8192, `entropy_coef` 0.003, a floor in the input normaliser, and a starting bias towards keeping the held wand.
