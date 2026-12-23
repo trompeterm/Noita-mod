@@ -65,3 +65,13 @@ Aborted (not results): 316320 disk-full; 316323 idle-table cancelled; 316328 old
 | 316560 e11 `e0f477e` | `won` = The Work | `biome_id` 4 without `won` | no id 4; max y **984** (ep 31 died, still coalmine) — beat e3 935 |
 | 316561 e12 `77bf89d` | mines 5×5 `RaytraceSurfaces` occupancy | max `y` vs e11 | did not; 6 forest timeouts at return −5.76 — do not restack |
 | 316562 e13 `e0f477e` | `gamma` 0.999 on 8 min clock | mean died `y` vs e11 | did not; max y 652, later timeouts near the door |
+
+## Rooms to Mines transfer (night of Dec 23, local branch `overnight`)
+
+All arms use the same commit, the same senses and the same learner (`configs/transfer_*.toml`), with 3 seeds of 16 games each. The commit also fixes the wand, which had never fired in any earlier run, so older rows are not a baseline.
+
+| Arm | Technique | Situation | Sutton | Variable | Hypothesis |
+| --- | --- | --- | --- | --- | --- |
+| n1-real | PPO from scratch | the Mines only, 8M moves | on-policy control with approximation (ch. 13) | none, this is the reference | reaches the mine and gets deeper over training |
+| n1-rooms | curriculum transfer (Narvekar 2020) | 3M moves in generated mine rooms, then 5M in the Mines | same task class, different start distribution | where the first 3M moves are spent | after 8M total moves it gets deeper than n1-real |
+| n1-skills | same | 3M moves in the older skill rooms, then 5M in the Mines | same | which rooms | gains less than n1-rooms, because those rooms have goals the agent cannot see |
