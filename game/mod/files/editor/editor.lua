@@ -163,6 +163,7 @@ end
 NoitaRl.enter_editor = enter_editor
 
 function NoitaRl.map_camera(x, y)
+    GameSetCameraFree(true)
     local gui = component("InventoryGuiComponent")
     if gui then EntitySetComponentIsEnabled(E.player, gui, false) end
     local file = io.open("noita_rl_camera.txt")

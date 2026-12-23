@@ -68,6 +68,7 @@
   <input id="time" type="range" min="0" max="0" value="0" aria-label="Position in the run">
   <span id="step" class="quiet"></span>
   <button id="fit">Fit map</button>
+  <label id="same" hidden><input id="only" type="checkbox"> Only the attempt in this world</label>
   <div id="legend">
     <span>Time spent in a spot: 1 move<span id="ramp"></span>1,000 or more</span>
     <span>○ agent, with its trail</span>
@@ -91,6 +92,8 @@ let view = null, chosen = asked.has("agent") ? +asked.get("agent") : null, detai
 
 const step = i => u32[i * 5], X = i => f32[i * 5 + 1], Y = i => f32[i * 5 + 2];
 const attempt = i => u32[i * 5 + 3], env = i => u16[i * 10 + 8], ending = i => u8[i * ROW + 18];
+const hidden = i => only && !u8[i * ROW + 19];
+let picture = null, only = false;
 const depth = y => Math.max(0, Math.floor(y / 512) + 1);
 const whole = n => Math.round(n).toLocaleString("en-US");
 
@@ -147,6 +150,7 @@ function advance(to) {
   if (to < done) reset();
   if (to === done) return;
   for (let i = done; i < to; i++) {
+    if (hidden(i)) continue;
     let agent = agents.get(env(i));
     if (!agent) agents.set(env(i), agent = { attempt: 0, best: i });
     if (agent.attempt !== attempt(i)) { agent.attempt = attempt(i); agent.deepest = i; }
@@ -181,6 +185,9 @@ function draw() {
   if (!view || view.fitted) fit();
   const px = x => x * view.scale + view.x, py = y => y * view.scale + view.y;
   ctx.imageSmoothingEnabled = false;
+  if (picture?.complete) {
+    ctx.drawImage(picture, px(status.map[1]), py(status.map[2]), picture.width * view.scale, picture.height * view.scale);
+  }
   ctx.drawImage(heat, px(world[0]), py(world[1]), heat.width * cell * view.scale, heat.height * cell * view.scale);
 
   ctx.font = "12px system-ui, sans-serif";
@@ -219,7 +226,7 @@ function draw() {
 
   const trails = new Map([...agents.keys()].map(id => [id, []]));
   for (let i = done - 1; i >= Math.max(0, done - TRAIL * seen.size); i--) {
-    if (attempt(i) === agents.get(env(i)).attempt) trails.get(env(i)).push(i);
+    if (!hidden(i) && attempt(i) === agents.get(env(i)).attempt) trails.get(env(i)).push(i);
   }
   const order = [...agents.keys()].sort((a, b) => (a === chosen) - (b === chosen) || a - b);
   for (const id of order) {
@@ -333,6 +340,11 @@ async function poll() {
   try {
     status = await (await fetch("/status")).json();
     $("run").textContent = status.run;
+    if (status.map && !picture) {
+      picture = new Image();
+      picture.src = "/map.png";
+      $("same").hidden = false;
+    }
     document.title = `Swarm view: ${status.run.split("/").pop()}`;
     while (count < status.rows) append(await (await fetch(`/rows?from=${count}`)).arrayBuffer());
     if (asked.has("step") && status.read >= status.size) {
@@ -377,6 +389,7 @@ $("pause").onclick = () => { mode = mode === "pause" ? "play" : "pause"; };
 $("latest").onclick = () => { now = count; mode = "follow"; };
 $("time").oninput = event => { now = +event.target.value; mode = "pause"; };
 $("fit").onclick = fit;
+$("only").onchange = event => { only = event.target.checked; if (world) reset(); };
 
 canvas.addEventListener("wheel", event => {
   event.preventDefault();

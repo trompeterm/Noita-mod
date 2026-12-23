@@ -17,6 +17,7 @@ VIEW = (WINDOW[0] // 2, WINDOW[1] // 2)
 TILE = (400, 220)
 FRAMES_TO_LOAD = 40
 DRAW_WAIT_S = 0.25
+MESSAGE_STEPS = 30
 
 
 def grab(display: int) -> np.ndarray:
@@ -35,7 +36,7 @@ def write_png(path: Path, image: np.ndarray) -> None:
     subprocess.run(command, input=image.tobytes(), check=True)
 
 
-def map_world(  # noqa: PLR0913
+def map_world(
     seed: int,
     *,
     left: int = -900,
@@ -66,6 +67,8 @@ def map_world(  # noqa: PLR0913
     env = HeadlessGame(instance)
     try:
         env.reset(world_seed=seed)
+        for _ in range(MESSAGE_STEPS):
+            env.step(StepCommand(repeat=FRAMES_TO_LOAD))
         env.start_drawing()
         for index in range(columns * rows):
             row, column = divmod(index, columns)
