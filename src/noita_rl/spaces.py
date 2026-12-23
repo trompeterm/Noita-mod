@@ -12,6 +12,7 @@ QUICK_SLOTS = 4
 WAND_SPELLS = 6
 SPELL_VOCAB = 512
 RAY_RANGE = 512.0
+MINES_DOOR_X = 885
 TARGET_RANGE = 160.0
 MATERIAL_PATCH = 5
 LOCATOR = (78, 82, AGENT_VERSION)
@@ -344,7 +345,7 @@ def packet_legend() -> dict[str, object]:
     }
 
 
-BODY_SIZE = 15
+BODY_SIZE = 16
 STAIN_SIZE = 4
 MATERIAL_SIZE = MATERIAL_PATCH * MATERIAL_PATCH
 META_SIZE = 5
@@ -376,6 +377,7 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
         packet.air,
         packet.flight,
         packet.y / 512,
+        (packet.x - MINES_DOOR_X) / 512,
     ]
     values.extend(
         float(packet.stains & bit != 0) for bit in (Stain.WET, Stain.OIL, Stain.TOXIC, Stain.FIRE)
