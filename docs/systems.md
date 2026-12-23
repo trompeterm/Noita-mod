@@ -5,7 +5,7 @@ How the training setup was made faster and checked, with the evidence behind eac
 Every result has an evidence mark:
 
 - **raw**: the output of the job is kept, and the number was read or recomputed from it for this page.
-- **text**: the number comes from a pull request, commit message or notes. The raw output was not checked again.
+- **text**: the number comes from a pull request, commit message or notes. The raw output was not checked again. "Run kept" means the run folder exists and its settings match the row.
 
 Job numbers are Slurm job IDs. Times in run folder names are an hour ahead of Slurm and git, so match runs by job ID.
 
@@ -29,7 +29,7 @@ The rows use different agents, courses and trainers. Compare only rows that shar
 | --- | --- | --- | --- | --- | --- |
 | Movement course, PPO, branch `fast-noita` | Normal mode, four T4s | 32 | 278 | | text |
 | | Fast mode, one node | 35 | 3,395 and 3,434 | 316357, 316358 | raw, median over updates |
-| | Fast mode, four nodes | 140 | 6,200 | | text, before the last crash fix |
+| | Fast mode, four nodes | 140 | 6,200 | 316381 | text, run kept |
 | `flat`, REINFORCE, games in step (#5) | Normal mode, four T4s | 30 | 245 | | text |
 | | Fast mode | 35 | 340 | | text |
 | `skills`, REINFORCE (#7) | Fast mode, games in step | 35 | 255 | | text |
@@ -41,7 +41,7 @@ The rows use different agents, courses and trainers. Compare only rows that shar
 | | Game state removed first | 35 | 2,173 and 2,110 | 316613, 316615 | text, runs kept |
 | `skills`, random actions, no trainer | Fast mode | 35 | 3,799 | 316574 | raw, one run |
 
-On `fast-noita`, one million steps took 322 s on one node (316307) and 187 s on four nodes (316381), both measured from the start of the run to its last episode. Four nodes help less than four times because all games wait during a PPO update.
+On `fast-noita`, one million steps took 322 s on one node (316307) and 187 s on four nodes (316381), both measured from the start of the run to its last episode. The run on one node was before the background task fix described below, which costs 2–4%. Four nodes help less than four times because all games wait during a PPO update.
 
 ### Fast mode
 
@@ -91,6 +91,10 @@ Speed from step 10,000 to 35,000, both versions in turn in the same job (raw, 31
 Given the same made-up observations and seed, actions, metrics and weights were identical after two updates of about 4,480 steps (raw, `eq.out`).
 
 With replayed actions and no updates, the limit was 1,711 steps/s in the Mines and 1,427 on `flat` (raw, 316675, medians of 3). The trainer is still the limit, not the games.
+
+## Live view
+
+`scripts/watch_swarm.py` (#11) shows all agents of a run on one map, live or as a replay. It reads `trace.csv`, which has one row per agent and move, from a local folder or over ssh. It shows where agents spend time, where attempts end and how deep each one got. It does not show the game's picture. It was tested on runs e11 and e15, and by following a copy of e11 that was written a bit at a time. The [README](../README.md#watch-a-run) has the commands.
 
 ## Bugs that affected results
 
@@ -144,7 +148,7 @@ At a learning rate of 1e-3, REINFORCE could reach about 90% success and then fal
 
 With 3e-4, `flat` stayed at 99–100% from about 200,000 to 1.4 million steps (316606, 3 seeds). On `skills` the clear difference is that seed 2 did not collapse. Seed 3 is about the same with both.
 
-An entropy bonus of 0.05 at 1e-3 was stable on `flat` (316598) and gave 41, 37 and 43% on `skills` by the second definition above (316604). A limit on advantage scaling still collapsed in 2 of 3 seeds (316599).
+An entropy bonus of 0.05 at 1e-3 was stable on `flat` (316598) and gave 41, 37 and 43% on `skills`, counting episodes from the start of a normal room (316604). A limit on advantage scaling still collapsed in 2 of 3 seeds (316599).
 
 **Correction to #9.** Its `skills` row says 31, 3, 57% and 58, 41, 57%. That row counts only episodes from the start of a normal room, which it does not say. Two values could not be reproduced: the finished runs give 42% where it says 31%, and 49% where it says 41%.
 
@@ -172,10 +176,10 @@ Sources found so far:
 
 | Source | Where | How it showed | Change |
 | --- | --- | --- | --- |
-| Clock | About 200 places that read the time | Copies differed in memory from launch | All clock functions return a made-up clock that moves with the frames |
+| Clock | About 200 places that read the time | Copies differed in memory from launch | All clock functions return a made-up clock that always starts at the same time and moves a fixed amount with each read |
 | Process ID | Mixed into `srand` at `0xddcaf5`, called from `0x92755c` | 72 launches per job gave 3 different seeds (raw, 316708, 316709, 316712) | Left out of the seed. 72 of 72 launches then matched (raw, 316715) |
 | Drawing | Drawing takes random numbers | Drawn copies matched each other but split from fast ones, for example at move 328 (raw, 316711) | Random state and clock are saved and put back around drawing |
-| Unset particle flag | A flag Noita never sets | Outcome changed with folder length and environment size (raw, 316738) | The flag is cleared. 316747 then matched for all of them on lists 8 and 9 over 220 moves (raw) |
+| Particle flag | Noita leaves it uninitialized | Outcome changed with folder length and environment size (raw, 316738) | The flag is cleared. 316747 then matched for all of them on lists 8 and 9 over 220 moves (raw) |
 | Other leftover memory | Not found yet. Paths split in the falling material code at `0x71fcd8` | List 9 below | Being worked on: clear all newly allocated memory |
 
 ### Results by patch version
@@ -225,7 +229,7 @@ Old runs cannot be replayed exactly. They used games that were not repeatable, a
 | PPO trainer | `~koskea/noita/d-trainer-scripts/` |
 | Repeatability | `~koskea/noita/d-repeat-scripts/` |
 
-`docnum.py` and `eqlen.py` in `leak/` recompute the learning tables, and `sk.py` gives the `skills` row for normal rooms.
+`docnum.py` and `eqlen.py` in `leak/` recompute the learning tables, `sk.py` gives the `skills` row for normal rooms, and `minesdepth.py` gives the Mines depths.
 
 | Change | Merge commit |
 | --- | --- |
