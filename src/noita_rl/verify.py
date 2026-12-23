@@ -138,6 +138,11 @@ def packet_from_fixture(**kwargs: object) -> AgentPacket:
     return packet
 
 
+def _closed_floor(room: Room) -> bool:
+    above = room.goal.y0 - 1
+    return all(room.tiles[above * room.width + x] != Material.AIR for x in range(room.width))
+
+
 def test_fixture() -> None:
     errors = self_check()
     check("fixture.self_check", not errors, "; ".join(errors))
@@ -392,8 +397,11 @@ def test_catalog() -> None:
         check(f"range.d{d}.enemies", all(len(room.objects) == d + 1 for room in ranges))
         wands = [build_wand(difficulty=d, seed=seed) for seed in range(100)]
         check(f"wand.d{d}.legal", all(problem(room) is None for room in wands))
-        first = {room.name[-2] in "123" for room in wands if "_far_" in room.name}
-        check(f"wand.d{d}.shuffled", first == {True, False})
+        check(
+            f"wand.d{d}.shuffled",
+            {room.name[-2] in "123" for room in wands if "_far_" in room.name} == {True, False},
+        )
+        check(f"wand.d{d}.closed_floor", all(_closed_floor(room) for room in wands if room.goal))
     big = build_cave(skill=Skill.GAP, difficulty=3, seed=42)
     check("cave.nre3", big.width == _CAVE_BIG_WIDTH and encode(big).startswith("NRE3:"))
     a = build_cave(skill=Skill.LAVA, difficulty=2, seed=1)

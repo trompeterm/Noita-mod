@@ -525,7 +525,7 @@ def build_wand(*, difficulty: int, seed: int, scene: str | None = None) -> Room:
     floors = []
     for x in range(4, width - 4):
         if rng.random() < _TUNNEL_ROUGH:
-            floor = max(WAND_FLOOR - 1, min(WAND_FLOOR + 1, floor + rng.choice((-1, 1))))
+            floor = max(WAND_FLOOR - 2, min(WAND_FLOOR, floor + rng.choice((-1, 1))))
         floors.append(floor)
         for y in range(WAND_ROOF, floor):
             _set(tiles, width, height, x, y, AIR)
@@ -535,7 +535,7 @@ def build_wand(*, difficulty: int, seed: int, scene: str | None = None) -> Room:
     objects: dict[int, int] = {}
     goal = None
     if scene == "wall":
-        top = WAND_FLOOR + 3 + difficulty
+        top = WAND_FLOOR + 1 + difficulty + difficulty // 2
         goal = Goal(4, top, width - 5, height - 3)
         for y in range(goal.y0, goal.y1 + 1):
             for x in range(goal.x0, goal.x1 + 1):
