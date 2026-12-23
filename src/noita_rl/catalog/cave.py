@@ -474,16 +474,16 @@ def build_range(*, difficulty: int, seed: int, name: str | None = None) -> Room:
     width, height = RANGE_WIDTH, RANGE_HEIGHT
     tiles = [ROCK] * (width * height)
     floor = height - 4
-    for x in range(1, width - 1):
+    for x in range(4, width - 4):
         if rng.random() < _TUNNEL_ROUGH:
             floor = max(height - 6, min(height - 3, floor + rng.choice((-1, 1))))
         for y in range(3, floor):
             _set(tiles, width, height, x, y, AIR)
     for _ in range(2 + difficulty):
-        left, top = rng.randint(2, width - 12), rng.randint(8, height - 9)
+        left, top = rng.randint(4, width - 14), rng.randint(8, height - 9)
         for x in range(left, left + rng.randint(5, 10)):
             _set(tiles, width, height, x, top, ROCK)
-    spawn_x = rng.randint(6, width - 7)
+    spawn_x = rng.randint(8, width - 9)
     spawn = _pocket(tiles, width, height, spawn_x, height - 7)
     near = {y * width + x + 1 for y in range(height) for x in range(spawn_x - 5, spawn_x + 6)}
     objects: dict[int, int] = {}
