@@ -189,7 +189,7 @@ _rosie_job() {
   PYDEPS=/scratch/home/.local/lib/python3.12/site-packages
   OUT_ARGS=()
   case "${1:-}" in
-    train|play|dump-obs|dump-obs-all|verify|evaluate|record|replay)
+    train|play|dump-obs|dump-obs-all|verify|evaluate|record|replay|map)
       OUT_ARGS=(--output "output/runs/$RUN")
       ;;
   esac
@@ -385,6 +385,13 @@ replay)
   _rosie_job replay /replayed "$STEP" ${EXTRA:-}
   ;;
 
+map)
+  : "${SEED:?set SEED to a world seed}"
+  NAME=${NAME:-map}
+  GPU=0
+  _rosie_job map "$SEED" ${EXTRA:-}
+  ;;
+
 play)
   rosie_default_gpu
   NAME=${NAME:-play}
@@ -398,7 +405,7 @@ build-image)
   ;;
 
 *)
-  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record|replay|play]" >&2
+  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record|replay|map|play]" >&2
   echo "  sbatch rosie          train (default)" >&2
   echo "  sbatch rosie dump       live dump-obs one course (COURSE=flat|lava|water|enemies)" >&2
   echo "  WORLD=mines sbatch rosie dump EXTRA='--video'  vanilla mines spawn" >&2

@@ -8,6 +8,7 @@ from noita_rl.agents import agent_class, available_agents
 from noita_rl.cli.compare_cmd import compare
 from noita_rl.cli.debug import dump_obs, dump_obs_all, headless, mlflow_import, record
 from noita_rl.cli.evaluate_cmd import evaluate
+from noita_rl.cli.map_cmd import map_world
 from noita_rl.cli.ops import (
     mod_settings_export,
     mod_settings_show,
@@ -116,6 +117,7 @@ app.command(dump_obs)
 app.command(dump_obs_all)
 app.command(record)
 app.command(replay)
+app.command(map_world, name="map")
 app.command(verify)
 app.command(headless)
 app.command(mlflow_import)

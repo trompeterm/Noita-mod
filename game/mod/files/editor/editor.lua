@@ -162,6 +162,16 @@ end
 
 NoitaRl.enter_editor = enter_editor
 
+function NoitaRl.map_camera(x, y)
+    local gui = component("InventoryGuiComponent")
+    if gui then EntitySetComponentIsEnabled(E.player, gui, false) end
+    local file = io.open("noita_rl_camera.txt")
+    if not file then return x, y end
+    local map_x, map_y = file:read("*n", "*n")
+    file:close()
+    return map_x or x, map_y or y
+end
+
 local function play()
     local problem = M.problem(E.room)
     if problem then E.message = problem; return end
@@ -301,6 +311,7 @@ function noita_editor_pre_update()
         local control = component("ControlsComponent")
         if not control then return end
         local px, py = EntityGetTransform(E.player)
+        if ModSettingGet("noita_rl.map_view") then px, py = NoitaRl.map_camera(px, py) end
         GameSetCameraPos(px, py)
         if E.run and not E.run.done and GameGetFrameNum() > E.play_frame + 1 then
             local ch = E.channel
