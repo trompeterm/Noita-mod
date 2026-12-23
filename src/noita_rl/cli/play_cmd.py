@@ -117,6 +117,7 @@ def _play_one(
     recorder: X11Recorder | None,
 ) -> tuple[dict[str, Any], X11Recorder | None]:
     obs, info = gym_env.reset(seed=seed + episode - 1)
+    policy.start_episode()
     packet = info["telemetry"]
     print(
         f"spawn x={packet.x:.1f} y={packet.y:.1f} depth={packet.depth} hp={packet.hp:.2f}",

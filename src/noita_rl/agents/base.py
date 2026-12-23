@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import numpy as np
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import gymnasium as gym
 
 CHECKPOINT_FORMAT = 1
@@ -67,8 +69,11 @@ class Agent(ABC):
     @abstractmethod
     def act(self, obs: "np.ndarray", *, explore: bool = True) -> "np.ndarray | int": ...
 
-    def act_batch(self, observations: "np.ndarray") -> "np.ndarray":
+    def act_batch(self, observations: "np.ndarray", _env_ids: "Sequence[int]") -> "np.ndarray":
         return np.stack([self.act(obs) for obs in observations])
+
+    def start_episode(self) -> None:
+        pass
 
     def observe(self, transition: Transition) -> None:
         pass

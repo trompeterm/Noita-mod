@@ -18,6 +18,7 @@ class PpoParams:
     skill_critic: bool = False
     target_kl: float = 0.015
     count_coef: float = 0.0
+    memory: bool = False
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:

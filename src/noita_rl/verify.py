@@ -100,6 +100,7 @@ _GAE_EPS = 1e-5
 _BATCH_ROWS = 64
 _SLOW_STEP_S = 0.05
 _POOL_STEPS = 300
+_MEMORY_END = 40
 _POOL_LEAD = 5
 _TRAIN_STEPS = 400
 
@@ -664,7 +665,7 @@ def test_ppo_batch() -> None:
     obs = np.stack([sensor_vector(packet_from_fixture())] * _BATCH_ROWS)
     obs[::2] = sensor_vector(replace(packet_from_fixture(), in_workshop=True))
     obs[1::2] = sensor_vector(replace(packet_from_fixture(), in_workshop=False))
-    actions = agent.act_batch(obs)
+    actions = agent.act_batch(obs, range(len(obs)))
     shop, combat = actions[::2], actions[1::2]
     check("ppo.batch_legal", all(env.action_space.contains(row) for row in actions))
     check("ppo.batch_shop", not shop[:, :SHOP_HEAD_INDEX].any())
@@ -687,7 +688,7 @@ def test_aim_blocked() -> None:
     env = _sim_env(_scratch / "aim", 4)
     agent = agent_class("ppo")(env.observation_space, env.action_space, {}, 0)
     packet = replace(packet_from_fixture(), enemies=ahead, enemy_kinds=kinds["second"])
-    actions = agent.act_batch(np.stack([sensor_vector(packet)] * 200))
+    actions = agent.act_batch(np.stack([sensor_vector(packet)] * 200), range(200))
     fired = actions[actions[:, 4] != FIRE_OFF]
     check("ppo.aim_sampled", set(fired[:, 2].tolist()) == {0, 1, 23})
     env.close()
@@ -719,6 +720,38 @@ def test_ppo_uneven_games() -> None:
     check("ppo.uneven_ready", ready == [False] * 7 + [True], str(ready))
     check("ppo.uneven_uses_all", agent.update()["batch_steps"] == len(ready))
     check("ppo.uneven_keeps_none", not agent.ready_to_update() and not agent._take_windows())
+    env.close()
+
+
+def test_ppo_memory() -> None:
+    env = _sim_env(_scratch / "memory", 4)
+    config = {"hidden": 32, "num_steps": 100, "epochs": 1, "memory": True}
+    agent = agent_class("ppo")(env.observation_space, env.action_space, config, 0)
+    agent.num_envs = 2
+    obs = np.random.default_rng(0).normal(size=(2, env.observation_space.shape[0]))
+    obs = obs.astype(np.float32)
+    for step in range(100):
+        actions = agent.act_batch(obs, [0, 1])
+        for env_id in (0, 1):
+            ended = env_id == 0 and step == _MEMORY_END
+            played = Transition(
+                obs[env_id],
+                actions[env_id],
+                0.0,
+                obs[env_id],
+                ended,
+                truncated=False,
+                env_id=env_id,
+            )
+            agent.observe(played)
+    windows = agent._take_windows()
+    acted = torch.stack([step.info["memory"][1] for window in windows for step in window])
+    check("ppo.memory_resets", not windows[0][_MEMORY_END + 1].info["memory"][0].any())
+    batch = agent._flatten(windows)
+    everything = batch.recall(np.arange(len(batch.chunks)))
+    replayed = agent._remember(agent.encoder(batch.obs), *everything)
+    check("ppo.memory_replay", torch.allclose(acted[-1], replayed[-1], atol=0.05))
+    check("ppo.memory_differs", not torch.allclose(acted[100], acted[-1], atol=1e-3))
     env.close()
 
 
@@ -866,6 +899,7 @@ def main() -> int:
     test_aim_blocked()
     test_ppo_empty_slots()
     test_ppo_uneven_games()
+    test_ppo_memory()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()

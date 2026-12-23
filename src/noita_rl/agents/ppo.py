@@ -1,6 +1,6 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import gymnasium as gym
 import numpy as np
@@ -33,7 +33,11 @@ from noita_rl.spaces import (
     SENSOR_VECTOR_SIZE,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
 WEIGHTS_FILE = "weights.pt"
+_MEMORY_SPAN = 32
 _ADV_EPS = 1e-8
 _VAR_EPS = 1e-8
 _RMS_EPS = 1e-2
@@ -91,6 +95,13 @@ class _Batch:
     skills: torch.Tensor
     old_log: torch.Tensor
     old_val: torch.Tensor
+    chunks: list[np.ndarray]
+    starts: torch.Tensor | None
+
+    def recall(self, picked: np.ndarray) -> tuple[torch.Tensor, list[int]] | None:
+        if self.starts is None:
+            return None
+        return self.starts[picked], [len(self.chunks[k]) for k in picked]
 
 
 def mlp(sizes: list[int]) -> nn.Sequential:
@@ -178,14 +189,16 @@ class PpoAgent(Agent):
         self.heads = nn.ModuleList([nn.Linear(hidden, size) for size in ACTION_HEAD_SIZES])
         for index in _RARE_HEADS:
             nn.init.constant_(self.heads[index].bias[0], _KEEP_BIAS)
+        self.memory = nn.GRU(hidden, hidden) if self.config["memory"] else None
+        critic_size = n_obs + 2 + (hidden if self.memory is not None else 0)
         self.skill_critic = bool(self.config["skill_critic"])
         if self.skill_critic:
-            self.value_combat = mlp([n_obs + 2, hidden, hidden])
+            self.value_combat = mlp([critic_size, hidden, hidden])
             self.skill_heads = nn.ModuleList([nn.Linear(hidden, 1) for _ in SKILLS])
         else:
-            self.value_combat = mlp([n_obs + 2, hidden, hidden, 1])
+            self.value_combat = mlp([critic_size, hidden, hidden, 1])
             self.skill_heads = None
-        self.value_workshop = mlp([n_obs + 2, hidden, hidden, 1])
+        self.value_workshop = mlp([critic_size, hidden, hidden, 1])
         params = [
             *self.encoder.parameters(),
             *self.heads.parameters(),
@@ -194,16 +207,34 @@ class PpoAgent(Agent):
         ]
         if self.skill_heads is not None:
             params.extend(self.skill_heads.parameters())
+        if self.memory is not None:
+            params.extend(self.memory.parameters())
         self._learnable = params
         self.optimizer = torch.optim.Adam(params, lr=self.config["learning_rate"])
         self.generator = torch.Generator().manual_seed(seed)
         self._np_rng = np.random.RandomState(seed)
         self._rollout: dict[int, list[Transition]] = {}
         self._visits: dict[int, int] = {}
+        self._recalled: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
         self._rms = _Rms(n_obs)
 
-    def _head_logits(self, obs: torch.Tensor) -> list[torch.Tensor]:
+    def _remember(
+        self, hidden: torch.Tensor, starts: torch.Tensor, lengths: list[int]
+    ) -> torch.Tensor:
+        padded = nn.utils.rnn.pad_sequence(torch.split(hidden, lengths))
+        output, _ = self.memory(padded, starts[None])
+        kept = torch.arange(len(padded))[:, None] < torch.as_tensor(lengths)
+        return output.transpose(0, 1)[kept.T]
+
+    def _head_logits(
+        self, obs: torch.Tensor, recall: tuple[torch.Tensor, list[int]] | None = None
+    ) -> list[torch.Tensor]:
         hidden = self.encoder(obs)
+        if self.memory is not None:
+            hidden = hidden + self._remember(hidden, *recall)
+        return self._logits(hidden, obs)
+
+    def _logits(self, hidden: torch.Tensor, obs: torch.Tensor) -> list[torch.Tensor]:
         logits = [head(hidden) for head in self.heads]
         logits[_AIM_BIN_INDEX] = logits[_AIM_BIN_INDEX].masked_fill(aim_blocked(obs), _BLOCKED)
         return logits
@@ -238,16 +269,32 @@ class PpoAgent(Agent):
         actions[no_aim, _AIM_RADIUS_INDEX] = 0
         return actions
 
-    def act(self, obs: np.ndarray, *, explore: bool = True) -> np.ndarray:
+    def _recall(self, hidden: torch.Tensor, env_ids: "Sequence[int]") -> torch.Tensor:
+        blank = torch.zeros(hidden.shape[1])
+        starts = torch.stack([self._recalled.get(e, (blank, blank))[1] for e in env_ids])
+        recalled = self._remember(hidden, starts, [1] * len(starts))
+        self._recalled.update(zip(env_ids, zip(starts, recalled, strict=True), strict=True))
+        return recalled
+
+    def start_episode(self) -> None:
+        self._recalled.clear()
+
+    def act(
+        self, obs: np.ndarray, *, explore: bool = True, env_ids: "Sequence[int] | None" = None
+    ) -> np.ndarray:
         squeezed = obs.ndim == 1
         batch = obs[None, :] if squeezed else obs
         with self.torch.no_grad():
-            logits = self._head_logits(self._normalize(batch, update=explore))
+            scaled = self._normalize(batch, update=explore)
+            hidden = self.encoder(scaled)
+            if self.memory is not None:
+                hidden = hidden + self._recall(hidden, env_ids or range(len(batch)))
+            logits = self._logits(hidden, scaled)
             actions = self._sample_heads(logits, in_workshop_obs(batch), explore=explore)
         return actions[0] if squeezed else actions
 
-    def act_batch(self, observations: np.ndarray) -> np.ndarray:
-        return np.asarray(self.act(observations, explore=True))
+    def act_batch(self, observations: np.ndarray, env_ids: "Sequence[int]") -> np.ndarray:
+        return np.asarray(self.act(observations, explore=True, env_ids=env_ids))
 
     def observe(self, transition: Transition) -> None:
         coef = float(self.config["count_coef"])
@@ -256,6 +303,10 @@ class PpoAgent(Agent):
             n = self._visits.get(key, 0)
             transition = replace(transition, reward=transition.reward + coef / (n + 1) ** 0.5)
             self._visits[key] = n + 1
+        if self.memory is not None:
+            transition.info["memory"] = self._recalled[transition.env_id]
+            if transition.done:
+                del self._recalled[transition.env_id]
         self._rollout.setdefault(transition.env_id, []).append(transition)
 
     def ready_to_update(self) -> bool:
@@ -269,6 +320,12 @@ class PpoAgent(Agent):
         room = float(info.get("room", 1))
         count = max(float(info.get("room_count", 1)), 1.0)
         return (depth, room / count)
+
+    def _extras(self, infos: list[dict[str, Any]]) -> torch.Tensor:
+        extra = torch.as_tensor([self._extra_tuple(info) for info in infos], dtype=torch.float32)
+        if self.memory is None:
+            return extra
+        return torch.cat([extra, torch.stack([info["memory"][1] for info in infos])], dim=1)
 
     def _skill_ids(self, infos: list[dict[str, Any]]) -> torch.Tensor:
         ids = []
@@ -295,10 +352,17 @@ class PpoAgent(Agent):
         workshop = self.value_workshop(critic_in).squeeze(-1)
         return torch.where(workshops, workshop, combat)
 
+    def _recall_next(self, obs: torch.Tensor, before: torch.Tensor) -> torch.Tensor:
+        with torch.no_grad():
+            return self._remember(self.encoder(obs), before[None], [1])[0]
+
     def _value_at(self, obs: np.ndarray, info: dict[str, Any]) -> float:
         torch = self.torch
         batch = self._normalize(obs[None, :], update=False)
-        extra = torch.as_tensor([self._extra_tuple(info)], dtype=torch.float32)
+        if self.memory is not None:
+            before = info["memory"][1]
+            info = {**info, "memory": (before, self._recall_next(batch, before))}
+        extra = self._extras([info])
         workshops = torch.as_tensor([bool(info.get("in_workshop", False))])
         skills = self._skill_ids([info])
         return float(self._values(batch, extra, workshops, skills)[0])
@@ -308,8 +372,9 @@ class PpoAgent(Agent):
         obs: torch.Tensor,
         act: torch.Tensor,
         workshops: torch.Tensor,
+        recall: tuple[torch.Tensor, list[int]] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        logits = self._head_logits(obs)
+        logits = self._head_logits(obs, recall)
         log_probs = torch.zeros(act.shape[0])
         entropies = torch.zeros(act.shape[0])
         fire_on = act[:, 4] == 1
@@ -333,7 +398,7 @@ class PpoAgent(Agent):
         combat_gamma = float(self.config["gamma"])
         raw = np.asarray([t.obs for t in steps])
         obs = self._normalize(raw, update=False)
-        extra = torch.as_tensor([self._extra_tuple(t.info) for t in steps], dtype=torch.float32)
+        extra = self._extras([t.info for t in steps])
         ws = torch.as_tensor([bool(t.info.get("in_workshop", False)) for t in steps])
         skills = self._skill_ids([t.info for t in steps])
         with torch.no_grad():
@@ -373,9 +438,25 @@ class PpoAgent(Agent):
         self._rollout = {}
         return windows
 
+    def _chunks(
+        self, windows: list[list[Transition]]
+    ) -> tuple[list[np.ndarray], torch.Tensor | None]:
+        steps = [step for window in windows for step in window]
+        if self.memory is None:
+            return list(np.arange(len(steps))[:, None]), None
+        chunks: list[list[int]] = []
+        for index, step in enumerate(steps):
+            previous = steps[index - 1]
+            follows = index and previous.env_id == step.env_id and not previous.done
+            if follows and len(chunks[-1]) < _MEMORY_SPAN:
+                chunks[-1].append(index)
+            else:
+                chunks.append([index])
+        starts = torch.stack([steps[chunk[0]].info["memory"][0] for chunk in chunks])
+        return [np.asarray(chunk) for chunk in chunks], starts
+
     def _flatten(self, windows: list[list[Transition]]) -> _Batch:
-        observations, actions, advantages, returns, workshops, extras, infos = (
-            [],
+        observations, actions, advantages, returns, workshops, infos = (
             [],
             [],
             [],
@@ -391,7 +472,6 @@ class PpoAgent(Agent):
                 advantages.append(adv[t])
                 returns.append(ret[t])
                 workshops.append(bool(step.info.get("in_workshop", False)))
-                extras.append(self._extra_tuple(step.info))
                 infos.append(step.info)
         adv_t = torch.as_tensor(advantages, dtype=torch.float32)
         if len(adv_t) > 1:
@@ -400,12 +480,10 @@ class PpoAgent(Agent):
         obs = self._normalize(raw, update=False)
         act = torch.as_tensor(np.asarray(actions), dtype=torch.int64)
         ws = torch.as_tensor(workshops)
-        extra_t = torch.as_tensor(extras, dtype=torch.float32)
+        extra_t = self._extras(infos)
         skills = self._skill_ids(infos)
-        with torch.no_grad():
-            old_log, _ = self._log_probs(obs, act, ws)
-            old_val = self._values(obs, extra_t, ws, skills)
-        return _Batch(
+        chunks, starts = self._chunks(windows)
+        batch = _Batch(
             obs=obs,
             act=act,
             adv=adv_t,
@@ -413,9 +491,15 @@ class PpoAgent(Agent):
             extra=extra_t,
             ws=ws,
             skills=skills,
-            old_log=old_log,
-            old_val=old_val,
+            old_log=torch.empty(0),
+            old_val=torch.empty(0),
+            chunks=chunks,
+            starts=starts,
         )
+        with torch.no_grad():
+            batch.old_log, _ = self._log_probs(obs, act, ws, batch.recall(np.arange(len(chunks))))
+            batch.old_val = self._values(obs, extra_t, ws, skills)
+        return batch
 
     def _set_lr(self) -> float:
         base = float(self.config["learning_rate"])
@@ -437,11 +521,16 @@ class PpoAgent(Agent):
         last_policy = last_value = last_entropy = torch.zeros(())
         clipfracs: list[float] = []
         approx_kls: list[float] = []
-        order = np.arange(len(batch.ret))
+        order = np.arange(len(batch.chunks))
         self._np_rng.shuffle(order)
-        for start in range(0, len(batch.ret), minibatch):
-            mb = order[start : start + minibatch]
-            log_probs, entropies = self._log_probs(batch.obs[mb], batch.act[mb], batch.ws[mb])
+        if self.memory is not None:
+            minibatch = max(1, minibatch // _MEMORY_SPAN)
+        for start in range(0, len(order), minibatch):
+            picked = order[start : start + minibatch]
+            mb = np.concatenate([batch.chunks[k] for k in picked])
+            log_probs, entropies = self._log_probs(
+                batch.obs[mb], batch.act[mb], batch.ws[mb], batch.recall(picked)
+            )
             values = self._values(batch.obs[mb], batch.extra[mb], batch.ws[mb], batch.skills[mb])
             logratio = log_probs - batch.old_log[mb]
             ratio = torch.exp(logratio)
@@ -486,7 +575,8 @@ class PpoAgent(Agent):
             pred = self._values(batch.obs, batch.extra, batch.ws, batch.skills)
             var_y = float(batch.ret.var().item())
             explained = 1.0 - float((batch.ret - pred).var().item()) / (var_y + _VAR_EPS)
-            logits = self._head_logits(batch.obs)[:COMBAT_HEADS]
+            recall = batch.recall(np.arange(len(batch.chunks)))
+            logits = self._head_logits(batch.obs, recall)[:COMBAT_HEADS]
             spread = [
                 float(self.torch.distributions.Categorical(logits=logit).entropy().mean())
                 for logit in logits
@@ -518,6 +608,8 @@ class PpoAgent(Agent):
         }
         if self.skill_heads is not None:
             state["skill_heads"] = self.skill_heads.state_dict()
+        if self.memory is not None:
+            state["memory"] = self.memory.state_dict()
         state["rms_mean"] = self.torch.as_tensor(self._rms.mean)
         state["rms_var"] = self.torch.as_tensor(self._rms.var)
         state["rms_count"] = self.torch.tensor(self._rms.count)
@@ -531,6 +623,8 @@ class PpoAgent(Agent):
         self.value_workshop.load_state_dict(state["value_workshop"])
         if self.skill_heads is not None:
             self.skill_heads.load_state_dict(state["skill_heads"])
+        if self.memory is not None:
+            self.memory.load_state_dict(state["memory"])
         self.optimizer.load_state_dict(state["optimizer"])
         if "rms_mean" in state:
             self._rms.mean = state["rms_mean"].detach().cpu().numpy().astype(np.float64)

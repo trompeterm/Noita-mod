@@ -106,10 +106,12 @@ function NoitaRules.agent_reward(run, room, success)
     end
     local damage = NoitaRl.component("DamageModelComponent")
     local hp = damage and ComponentGetValue2(damage, "hp") or 0
-    if hp < run.last_hp - 0.0001 then
+    if ModSettingGet("noita_rl.health") then
+        reward = reward + M.health_value * (math.sqrt(math.max(0, hp) / 4) - math.sqrt(run.last_hp / 4))
+    elseif hp < run.last_hp - 0.0001 then
         reward = reward + rewards.damage_taken * (run.last_hp - hp)
     end
-    run.last_hp = hp
+    run.last_hp = math.max(0, hp)
     local wallet = NoitaRl.component("WalletComponent")
     local gold = wallet and ComponentGetValue2(wallet, "money") or 0
     if gold > run.last_gold then reward = reward + rewards.pickup_gold * (gold - run.last_gold) end

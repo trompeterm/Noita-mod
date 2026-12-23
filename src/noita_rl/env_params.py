@@ -15,6 +15,7 @@ class HeadlessEnvParams:
     stall_limit: int = 0
     room_every: int = 2
     fight: bool = False
+    health: bool = False
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:

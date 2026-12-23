@@ -200,6 +200,7 @@ end
 
 M.goal_progress_scale = 0.01
 M.mines_depth_scale = 1.0
+M.health_value = 2.0
 M.mines_max_steps = 8 * 60 * 60
 M.mines_rewards = {
     per_step = 0.0, pickup_gold = 0.02, enemy_kill = 0.0, damage_taken = -0.2, goal_reached = 5.0,
