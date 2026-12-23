@@ -99,7 +99,7 @@ Each run under `output/runs/<timestamp>-<kind>-<labels>/` (or the team copy in `
 | Metrics on a saved agent | `CHECKPOINT=.../latest EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate` → `{run}/episodes.csv` |
 | Random held-out | `AGENT=random EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate` |
 | Watch a trained agent (MP4) | `CHECKPOINT=.../latest COURSE=flat EXTRA='--video --steps 2000' sbatch rosie record` → `{run}/record.mp4` |
-| Film a moment of a past fast Mines run (MP4) | `RUN_DIR=<run folder> STEP=<step in its trace.csv> sbatch rosie replay` → `{run}/replay.mp4`. It plays that attempt's logged moves in its own world, stops if a position differs from the log, and films 30 s before to 10 s after (`EXTRA='--before 900 --after 300'`, in moves). Runs before #17 can't be played again |
+| Film a moment of a past fast Mines run (MP4) | `RUN_DIR=<run folder> STEP=<step in its trace.csv> sbatch rosie replay` → `{run}/replay.mp4`. It plays that attempt's logged moves in its own world, stops if a position differs from the log, switches drawing on shortly before the part it films, and films 30 s before to 10 s after (`EXTRA='--before 900 --after 300'`, in moves). Runs before #17 can't be played again |
 | Room layout oracle (not the policy) | `COURSE=flat EXTRA='--video' sbatch rosie dump` → `{run}/dump.mp4` next to `dump.json` |
 
 Use the same `COURSE` / `ROOM` for `dump` and `record` when checking that headless rooms match what the agent was trained on. `record` needs `ffmpeg` (same as `dump --video`).
