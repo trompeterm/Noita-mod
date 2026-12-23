@@ -45,6 +45,16 @@ Started 2026-12-22. PPO, `configs/ppo_mines.toml`, 5M agent steps, 16 fast games
 
 Columns: deepest `y` per attempt (`trace.csv`), share of attempts with depth ≥ 2, `reason=timeout` share, share of steps above ground. 5M steps in D is half the game time of the others, and with the same `gamma` it also looks half as far ahead in game time. B sees more attempts for the same steps, which is the point of it, but its attempts are also shorter, so compare depth per game minute as well.
 
+## Round 2: the new state (3 seeds)
+
+Started 2026-12-22. Same as arm B (8 minute clock, `configs/ppo_mines.toml`, 5M steps, 16 fast games per seed). Arms A and C were stopped at 2.5M to 2.7M steps to free nodes: their agents were moving back to the surface.
+
+| Arm | Technique | Situation | Sutton | Variable | Hypothesis |
+| --- | --- | --- | --- | --- | --- |
+| S | State the agent can act on (Markov property) | 138 of 146 round 1 deaths had the damage pattern of drowning, and the state had no air, flight energy or exact depth; stains, ray materials and enemy type never changed | state and observation, 3.1 and 17.3 | packet v6 (branch `agent-state`) | fewer drownings per attempt and a larger share with depth ≥ 2 than B |
+
+The state changes as one block (new inputs, 512 px rays, repairs, removed ray materials), so a difference from B can't be credited to one input.
+
 ## Next (one variable off the main stack)
 
 | Run | Technique | Situation | Sutton | Variable | Leave | Hypothesis |
