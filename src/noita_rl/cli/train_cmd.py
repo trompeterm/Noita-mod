@@ -40,7 +40,7 @@ def _enforce_positive(
         _positive("hidden", hidden)
 
 
-def build_settings(  # noqa: C901
+def build_settings(
     *,
     config: Path | None = None,
     agent: str | None = None,
@@ -48,7 +48,6 @@ def build_settings(  # noqa: C901
     seed: int | None = None,
     checkpoint_every: int | None = None,
     num_envs: int | None = None,
-    course: str | None = None,
     action_repeat: int | None = None,
     render_threads: int | None = None,
     fast: bool | None = None,
@@ -68,8 +67,6 @@ def build_settings(  # noqa: C901
         settings.checkpoint_every = checkpoint_every
     if num_envs is not None:
         settings.num_envs = num_envs
-    if course is not None:
-        settings.headless.course = course
     if action_repeat is not None:
         settings.headless.action_repeat = action_repeat
     if render_threads is not None:
@@ -104,7 +101,6 @@ def train(
     seed: int | None = None,
     checkpoint_every: int | None = None,
     num_envs: int | None = None,
-    course: str | None = None,
     action_repeat: int | None = None,
     render_threads: int | None = None,
     fast: bool | None = None,
@@ -122,7 +118,6 @@ def train(
         seed=seed,
         checkpoint_every=checkpoint_every,
         num_envs=num_envs,
-        course=course,
         action_repeat=action_repeat,
         render_threads=render_threads,
         fast=fast,

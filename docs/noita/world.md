@@ -32,7 +32,7 @@ Mines encoding in `agent.lua`:
 
 So `depth ≥ 1` is “in the mountain.” `depth` is **not** “which biome.” Coal Pits, Snowy Depths, and The Work all have large positive `y`. Use `biome_id` for which biome.
 
-Shaping Φ uses `max(0, y) / 512` ([agents.md](../../agents.md) § Mines). That potential keeps increasing down the whole main path if the episode is not cut at a holy mountain.
+Shaping Φ uses signed `y / 512` plus east of `mines_east_origin` ([agents.md](../../agents.md) § Mines). That potential keeps increasing down the whole main path if the episode is not cut at a holy mountain.
 
 ## What the packet does not see
 
@@ -40,11 +40,11 @@ Shaping Φ uses `max(0, y) / 512` ([agents.md](../../agents.md) § Mines). That 
 | --- | --- |
 | 16 rays, range 160, 8 hit classes | yes (`rays`, `liquid_rays`, `ray_materials`) |
 | Nearby enemies / gold (slots) | yes, player-relative `dx, dy` |
-| `biome_id`, `depth`, `y`, hp, gold, mana, stains | yes |
+| `biome_id`, `depth`, `y`, hp, gold, fly remaining, air remaining, mana, stains | yes |
 | `in_workshop` | yes (holy mountain shop) |
 | Held wand spell ids (hashed) | yes |
 | Cave topology beyond 160 px | no |
-| Live 5×5 world materials | mines: `RaytraceSurfaces` air/rock/liquid at 16 px. Skills: editor `room.tiles`. No FFI `ChunkMap` |
+| Live 13×13 world materials | mines: `RaytraceSurfaces` air/rock/liquid at 16 px. Skills: editor `room.tiles`. No FFI `ChunkMap` |
 | ChunkMap material ids | no (Lua has no cheap cell read; `CellFactory_GetType` takes a **name**, not `(x,y)`) |
 | Which holy mountain (1st vs 7th) | not a field; infer from `y` / `biome_id` sequence |
 | Perk list, shop prices, collapse curse | no |

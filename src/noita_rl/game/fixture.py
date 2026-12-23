@@ -1,6 +1,7 @@
 from noita_rl.spaces import (
     _BODY_PACK,
     _HEAD_PACK,
+    AGENT_VERSION,
     ENEMY_SLOTS,
     GOLD_SLOTS,
     MATERIAL_PATCH,
@@ -24,7 +25,7 @@ def build_packet_bytes() -> bytes:
     materials = tuple(Material.AIR for _ in range(MATERIAL_PATCH * MATERIAL_PATCH))
     head = (
         b"NR",
-        5,
+        AGENT_VERSION,
         0,
         1000,
         1,
@@ -70,7 +71,7 @@ def build_packet_bytes() -> bytes:
     body.append(RAYS)
     body.extend([ray_dist] * RAYS * 2)
     body.extend([int(Material.AIR)] * RAYS)
-    body.extend([6, 1, 0, 0, 0, 0])
+    body.extend([6, 1, 0, 0, 0, 0, 1000, 1000])
     body.extend([int(HeldKind.WAND)] * QUICK_SLOTS)
     body.extend([1] + [0] * (WAND_SPELLS - 1))
     body.extend([0] * ENEMY_SLOTS)

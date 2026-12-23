@@ -11,9 +11,8 @@ from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import resolve_checkpoint
 from noita_rl.cli.evaluate_cmd import run_config
 from noita_rl.cli.paths import RunKind, new_run, under_output
-from noita_rl.combat import COMBAT_BUTTON_SWEEPS
 from noita_rl.env_params import HeadlessEnvParams
-from noita_rl.game import NoitaInstance, load_course
+from noita_rl.game import NoitaInstance
 from noita_rl.game.channel import RESTART, FileChannel
 from noita_rl.game.dump import DumpResult, dump_metrics, run_headless_dump, write_dump
 from noita_rl.game.fixture import self_check as packet_self_check
@@ -31,7 +30,6 @@ if TYPE_CHECKING:
 
     from noita_rl.agents.base import Agent
 
-BUILTIN_DUMP_COURSES = ("flat", "lava", "water", "enemies")
 _STATUS_EVERY_S = 10.0
 
 
@@ -46,13 +44,13 @@ def _resolve_dump_game_dir(game_dir: str | None) -> str | None:
         return None
 
 
-def _dump_obs_run_dir(output: Path | None, out: Path | None, course: str) -> Path | None:
+def _dump_obs_run_dir(output: Path | None, out: Path | None) -> Path | None:
     if output is not None:
         run_dir = under_output(output)
         run_dir.mkdir(parents=True, exist_ok=True)
         return run_dir
     if out is None:
-        run_dir = new_run(RunKind.DUMP_OBS, course)
+        run_dir = new_run(RunKind.DUMP_OBS, "mines")
         run_dir.mkdir(parents=True, exist_ok=True)
         return run_dir
     return None
@@ -60,7 +58,6 @@ def _dump_obs_run_dir(output: Path | None, out: Path | None, course: str) -> Pat
 
 def _write_dump_logger(
     run_dir: Path,
-    result: DumpResult,
     metrics: dict[str, float],
     status: str,
 ) -> None:
@@ -68,15 +65,11 @@ def _write_dump_logger(
     logger.write_config(
         {
             "kind": RunKind.DUMP_OBS,
-            "course": result.course,
-            "room": result.room,
-            "world": result.world,
+            "world": "mines",
             "spaces": {
                 "obs_dim": SENSOR_VECTOR_SIZE,
-                "action_n": len(COMBAT_BUTTON_SWEEPS),
                 "packet_bytes": PACKET_BYTES,
             },
-            "actions": [list(b) for b in COMBAT_BUTTON_SWEEPS],
         }
     )
     logger.metrics(0, metrics)
@@ -84,35 +77,11 @@ def _write_dump_logger(
     print(f"Run directory: {run_dir.resolve()}", flush=True)
 
 
-def _print_dump_probes(result: DumpResult) -> None:
-    if not result.probes:
-        return
-    print("Reward probes:", flush=True)
-    for trace in result.probes:
-        print(
-            f"  {trace.name:<12} {trace.reason:<12} return {trace.episode_return:+.3f} "
-            f"length {trace.length}  {trace.game_seconds:.1f}s  "
-            f"pos {trace.x:.0f},{trace.y:.0f}  hp {trace.hp:.2f} gold {trace.gold} "
-            f"enemies {trace.enemies_alive}",
-            flush=True,
-        )
-    if result.probe_findings:
-        for finding in result.probe_findings:
-            mark = "YES" if finding.held else "NO"
-            print(f"  {finding.name}: {mark}  {finding.detail}", flush=True)
-    if result.probe_checks:
-        for line in result.probe_checks:
-            print(f"probe note: {line}", flush=True)
-
-
 def _print_dump_check_failures(result: DumpResult) -> None:
     for row in result.records:
         if not row.checks:
             continue
-        label = ""
-        if row.kind == "step" and row.action is not None and row.action < len(COMBAT_BUTTON_SWEEPS):
-            label = f" [{COMBAT_BUTTON_SWEEPS[row.action][0]}]"
-        print(f"{row.kind}{label}: FAILED checks: {row.checks}", flush=True)
+        print(f"{row.kind}: FAILED checks: {row.checks}", flush=True)
 
 
 def _finish_dump_obs(result: DumpResult, failed: int, json_path: Path) -> int:
@@ -120,31 +89,23 @@ def _finish_dump_obs(result: DumpResult, failed: int, json_path: Path) -> int:
         packet = result.records[0].packet
         print(
             f"spawn x={packet.x:.1f} y={packet.y:.1f} depth={packet.depth} "
+            f"biome_id={packet.biome_id} fly={packet.fly:.2f} air={packet.air:.2f} "
+            f"mana={packet.mana:.0f}/{packet.mana_max:.0f} stains={packet.stains} "
             f"max_steps={packet.max_steps} reason={packet.reason.name.lower()}",
+            flush=True,
+        )
+        last = result.records[-1]
+        print(
+            f"{last.kind} x={last.packet.x:.1f} y={last.packet.y:.1f} "
+            f"mana={last.packet.mana:.0f}/{last.packet.mana_max:.0f}",
             flush=True,
         )
     if result.video_path is not None:
         print(f"Wrote video to {result.video_path.resolve()}", flush=True)
     if failed:
-        if result.probes is not None:
-            print(f"dump-obs: {failed} probe/reset checks failed", flush=True)
-        else:
-            steps = sum(1 for r in result.records if r.kind == "step")
-            bad = sum(1 for r in result.records if r.kind == "step" and r.checks)
-            print(
-                f"dump-obs: {bad}/{steps} button sweeps failed ({failed} total check rows)",
-                flush=True,
-            )
+        print(f"dump-obs: {failed} spawn checks failed", flush=True)
         return 1
-    if result.probes is None:
-        n_steps = sum(1 for r in result.records if r.kind == "step")
-        n_combat = sum(1 for r in result.records if r.kind.startswith("combat:"))
-        print(
-            f"All {n_steps} button sweeps and {n_combat} combat-head checks passed "
-            f"({len(COMBAT_BUTTON_SWEEPS)} buttons)",
-            flush=True,
-        )
-    print(f"Wrote {len(result.records)} frames to {json_path}", flush=True)
+    print(f"Wrote {len(result.records)} spawn frames to {json_path}", flush=True)
     return 0
 
 
@@ -155,10 +116,6 @@ def dump_obs(
     workdir: str | None = None,
     out: Path | None = None,
     output: Path | None = None,
-    course: str = "flat",
-    room: int = 1,
-    world: str = "skills",
-    probes: bool = False,
     video: bool = False,
     fast: bool = False,
 ) -> int:
@@ -178,7 +135,7 @@ def dump_obs(
         print("dump-obs needs --workdir (or NOITA_WORKDIR)")
         return 1
 
-    run_dir = _dump_obs_run_dir(output, out, course)
+    run_dir = _dump_obs_run_dir(output, out)
     if run_dir is not None:
         json_path = run_dir / "dump.json"
     elif out is not None:
@@ -191,10 +148,6 @@ def dump_obs(
     result = run_headless_dump(
         Path(game),
         Path(work),
-        course=course,
-        room=room,
-        world=world,
-        probes=probes,
         video=video_path,
         fast=fast,
     )
@@ -203,68 +156,20 @@ def dump_obs(
     write_dump(json_path, result)
     status = "FINISHED" if failed == 0 else "FAILED"
     if run_dir is not None:
-        _write_dump_logger(run_dir, result, metrics, status)
-    _print_dump_probes(result)
+        _write_dump_logger(run_dir, metrics, status)
     _print_dump_check_failures(result)
     return _finish_dump_obs(result, failed, json_path)
-
-
-def dump_obs_all(
-    *,
-    game_dir: str | None = None,
-    workdir: str | None = None,
-    output: Path | None = None,
-    room: int = 1,
-    fast: bool = False,
-) -> int:
-    root = under_output(output) if output is not None else new_run(RunKind.DUMP_ALL)
-    root.mkdir(parents=True, exist_ok=True)
-    config_path = root / "config.json"
-    if not config_path.is_file():
-        config_path.write_text(
-            json.dumps(
-                {
-                    "kind": RunKind.DUMP_ALL,
-                    "courses": list(BUILTIN_DUMP_COURSES),
-                    "room": room,
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-    status = 0
-    for course in BUILTIN_DUMP_COURSES:
-        print(f"\n=== dump-obs course={course} ===", flush=True)
-        if dump_obs(
-            game_dir=game_dir,
-            workdir=workdir,
-            output=root / course,
-            course=course,
-            room=room,
-            video=not fast,
-            fast=fast,
-        ):
-            status = 1
-    print(f"\nArtifacts under {root.resolve()}", flush=True)
-    if status:
-        print("\ndump-obs-all: one or more courses failed", flush=True)
-    else:
-        print(f"\ndump-obs-all: all {len(BUILTIN_DUMP_COURSES)} courses passed", flush=True)
-    return status
 
 
 def headless(
     *,
     game_dir: Path,
     workdir: Path,
-    course: str = "flat,step",
     render_threads: int = 2,
 ) -> int:
     instance = NoitaInstance(
         game_dir,
         workdir,
-        load_course(course),
         render_threads=render_threads,
         overlay=True,
     )
@@ -326,33 +231,16 @@ def describe_agent_packet(packet: AgentPacket) -> str:
     return "\n".join([header, timing, body, meta, aim, f"  rays {rays}"])
 
 
-def _record_headless_params(
-    checkpoint: Path | None,
-    course: str | None,
-    room: int | None,
-    world: str | None = None,
-) -> HeadlessEnvParams:
+def _record_headless_params(checkpoint: Path | None) -> HeadlessEnvParams:
     if checkpoint is None:
-        return HeadlessEnvParams(
-            course=course or "flat",
-            world=world or "skills",
-            room=1 if room is None else room,
-            action_repeat=4,
-        )
+        return HeadlessEnvParams(action_repeat=4)
     resolved = resolve_checkpoint(checkpoint)
     config = run_config(resolved)
     headless_block = config.get("headless")
     if not isinstance(headless_block, dict):
         msg = "run config.json needs a headless section from training"
         raise TypeError(msg)
-    params = HeadlessEnvParams.from_mapping(headless_block)
-    if course is not None:
-        params.course = course
-    if room is not None:
-        params.room = room
-    if world is not None:
-        params.world = world
-    return params
+    return HeadlessEnvParams.from_mapping(headless_block)
 
 
 def _record_policy(env: "gym.Env", checkpoint: Path | None, agent: str, seed: int) -> "Agent":
@@ -413,12 +301,9 @@ def record(
     *,
     game_dir: str | None = None,
     workdir: str | None = None,
-    course: str | None = None,
-    room: int | None = None,
     steps: int = 64,
     seed: int = 0,
     agent: str = "random",
-    world: str | None = None,
     video: bool = False,
     output: Path | None = None,
 ) -> int:
@@ -434,14 +319,13 @@ def record(
         print("record needs --workdir (or NOITA_WORKDIR)")
         return 1
     try:
-        params = _record_headless_params(checkpoint, course, room, world)
+        params = _record_headless_params(checkpoint)
     except (FileNotFoundError, TypeError, ValueError) as error:
         print(error)
         return 1
     if video:
         params.overlay = True
-    course_name = params.course if isinstance(params.course, str) else "skills"
-    run_dir = under_output(output) if output is not None else new_run(RunKind.RECORD, course_name)
+    run_dir = under_output(output) if output is not None else new_run(RunKind.RECORD, "mines")
     run_dir.mkdir(parents=True, exist_ok=True)
     rollout = run_dir / "rollout.jsonl"
     video_path = (run_dir / "record.mp4") if video else None
@@ -452,9 +336,7 @@ def record(
             {
                 "kind": RunKind.RECORD,
                 "agent": policy.name,
-                "course": course_name,
-                "room": params.room,
-                "world": params.world,
+                "world": "mines",
                 "seed": seed,
                 "steps": steps,
                 "checkpoint": str(checkpoint) if checkpoint else None,

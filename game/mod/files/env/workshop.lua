@@ -23,17 +23,17 @@ function NoitaWorkshop.legal(state, player)
     if not state then return 0 end
     local gold = wallet_gold(player)
     local mask = 1
-    for i = 0, 2 do
-        if state.perks[i + 1] and not state.picked[i + 1] then
+    for i = 1, 3 do
+        if state.perks[i] and not state.picked[i] then
             mask = mask + 2 ^ i
         end
     end
     if gold >= REROLL_COST and state.rerolls < 3 then
-        mask = mask + 8
+        mask = mask + 16
     end
-    for j = 0, 5 do
+    for j = 0, 2 do
         if not state.shop_bought[j + 1] and gold >= SHOP_PRICES[j + 1] then
-            mask = mask + 2 ^ (9 + j)
+            mask = mask + 2 ^ (5 + j)
         end
     end
     return mask

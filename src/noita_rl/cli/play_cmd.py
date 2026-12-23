@@ -28,6 +28,7 @@ _PLAY_FIELDS = [
     "length",
     "game_seconds",
     "depth",
+    "biome_id",
     "x",
     "y",
     "hp",
@@ -39,13 +40,11 @@ _STATUS_EVERY_S = 10.0
 def _play_params(
     *,
     checkpoint: Path | None,
-    world: str,
-    course: str,
     action_repeat: int | None,
     overlay: bool,
 ) -> HeadlessEnvParams:
     if checkpoint is None:
-        params = HeadlessEnvParams(course=course, world=world, action_repeat=4, overlay=overlay)
+        params = HeadlessEnvParams(action_repeat=4, overlay=overlay)
     else:
         config = run_config(resolve_checkpoint(checkpoint))
         headless_block = config.get("headless")
@@ -53,8 +52,6 @@ def _play_params(
             msg = "run config.json needs a headless section from training"
             raise TypeError(msg)
         params = HeadlessEnvParams.from_mapping(headless_block)
-        params.world = world
-        params.course = course
         params.overlay = overlay or params.overlay
     if action_repeat is not None:
         params.action_repeat = action_repeat
@@ -97,6 +94,7 @@ def _play_row(
         "length": length,
         "game_seconds": packet.steps / 60,
         "depth": int(info.get("depth", packet.depth)),
+        "biome_id": int(info.get("biome_id", packet.biome_id)),
         "x": packet.x,
         "y": packet.y,
         "hp": packet.hp,
@@ -119,7 +117,8 @@ def _play_one(
     obs, info = gym_env.reset(seed=seed + episode - 1)
     packet = info["telemetry"]
     print(
-        f"spawn x={packet.x:.1f} y={packet.y:.1f} depth={packet.depth} hp={packet.hp:.2f}",
+        f"spawn x={packet.x:.1f} y={packet.y:.1f} depth={packet.depth} "
+        f"biome_id={packet.biome_id} fly={packet.fly:.2f} air={packet.air:.2f} hp={packet.hp:.2f}",
         flush=True,
     )
     if video and recorder is None:
@@ -135,9 +134,10 @@ def _play_one(
         if time.monotonic() - last > _STATUS_EVERY_S:
             kick = " kick" if "kick" in packet.buttons else ""
             print(
-                f"ep {episode} depth {packet.depth} pos {packet.x:.0f},{packet.y:.0f} "
-                f"hp {packet.hp:.2f} gold {packet.gold} return {episode_return:.3f} "
-                f"steps {length}{kick}",
+                f"ep {episode} depth {packet.depth} biome {packet.biome_id} "
+                f"pos {packet.x:.0f},{packet.y:.0f} "
+                f"hp {packet.hp:.2f} gold {packet.gold} fly {packet.fly:.2f} air {packet.air:.2f} "
+                f"return {episode_return:.3f} steps {length}{kick}",
                 flush=True,
             )
             last = time.monotonic()
@@ -238,8 +238,6 @@ def play(
     checkpoint: Path | None = None,
     *,
     agent: str = "random",
-    world: str = "mines",
-    course: str = "flat",
     episodes: int = 1,
     steps: int | None = None,
     seed: int = 0,
@@ -249,9 +247,6 @@ def play(
     game_dir: str | None = None,
     workdir: str | None = None,
 ) -> int:
-    if world not in ("mines", "skills"):
-        msg = "world must be mines or skills"
-        raise ValueError(msg)
     if episodes < 1:
         msg = "episodes must be positive"
         raise ValueError(msg)
@@ -260,8 +255,6 @@ def play(
         raise ValueError(msg)
     params = _play_params(
         checkpoint=checkpoint,
-        world=world,
-        course=course,
         action_repeat=action_repeat,
         overlay=video,
     )
@@ -270,7 +263,7 @@ def play(
         workdir or os.environ.get("NOITA_WORKDIR"),
     )
     gym_env = open_headless(game, work, params)
-    run_dir = under_output(output) if output is not None else new_run(RunKind.PLAY, agent, world)
+    run_dir = under_output(output) if output is not None else new_run(RunKind.PLAY, agent, "mines")
     run_dir.mkdir(parents=True, exist_ok=True)
     logger = RunLogger(run_dir, quiet=False)
     handle: TextIO | None = None
@@ -284,8 +277,7 @@ def play(
             {
                 "kind": RunKind.PLAY,
                 "agent": policy.name,
-                "world": world,
-                "course": course,
+                "world": "mines",
                 "seed": seed,
                 "headless": params.to_dict(),
             }
@@ -294,7 +286,7 @@ def play(
         writer = csv.DictWriter(handle, fieldnames=_PLAY_FIELDS) if handle else None
         if writer:
             writer.writeheader()
-        print(f"Playing {policy.name} world={world}; no learning. Ctrl+C stops.", flush=True)
+        print(f"Playing {policy.name} mines; no learning. Ctrl+C stops.", flush=True)
         results = _play_loop(
             gym_env,
             policy,

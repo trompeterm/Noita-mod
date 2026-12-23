@@ -23,6 +23,20 @@ function M.room_cells(room)
     return w, h, w * h
 end
 
+function M.mines_stub()
+    return {
+        name = "mines",
+        width = 1,
+        height = 1,
+        tiles = {1},
+        objects = {},
+        spawn = 1,
+        goal = nil,
+        objective = 1,
+        time = 3,
+    }
+end
+
 function M.new()
     local room = {
         width = M.width, height = M.height,
@@ -200,13 +214,16 @@ end
 
 M.goal_progress_scale = 0.01
 M.mines_depth_scale = 1.0
+M.mines_east_scale = 0.5
+M.mines_east_origin = 200
 M.mines_max_steps = 40 * 60 * 60
 M.mines_rewards = {
     per_step = 0.0, pickup_gold = 0.02, enemy_kill = 0.0, damage_taken = -0.2, goal_reached = 5.0,
 }
 
-function M.mines_phi(y)
-    return M.mines_depth_scale * y / 512
+function M.mines_phi(x, y)
+    local east = math.max(0, x - M.mines_east_origin)
+    return M.mines_depth_scale * y / 512 + M.mines_east_scale * east / 512
 end
 M.biome_keys = {
     "boss_victoryroom", "boss_arena", "coalmine_alt", "holymountain", "excavationsite",
@@ -216,6 +233,9 @@ M.biome_keys = {
 function M.biome_id(name)
     if type(name) ~= "string" then return 0 end
     local lower = string.lower(name)
+    lower = string.gsub(lower, "^%$biome_", "")
+    lower = string.gsub(lower, "^biome_", "")
+    if lower == "mines" or lower == "the mines" then lower = "coalmine" end
     for i, key in ipairs(M.biome_keys) do
         if string.find(lower, key, 1, true) then return i end
     end

@@ -1,8 +1,4 @@
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 from noita_rl.game.modsettings import Value, write_mod_settings
 
@@ -37,22 +33,9 @@ CONFIG = """<Config
 """
 
 
-def room_blueprint(room: str) -> tuple[str, str]:
-    if room.startswith(("NRE1:", "NRE2:", "NRE3:")):
-        name = room.rsplit(":", 1)[-1] if room.startswith(("NRE2:", "NRE3:")) else "room"
-        return name, room
-    msg = f"Expected NRE blueprint, got {room[:40]!r}"
-    raise ValueError(msg)
-
-
-_MAX_SAVE_SLOT = 9
-
-
 def provision(  # noqa: PLR0913
     userdata: Path,
-    rooms: "Sequence[str]",
     *,
-    slot: int = 1,
     overlay: bool = False,
     width: int = 1280,
     height: int = 720,
@@ -63,9 +46,6 @@ def provision(  # noqa: PLR0913
     framerate: int = 60,
     sandbox: bool = True,
 ) -> None:
-    if not 1 <= slot <= _MAX_SAVE_SLOT:
-        msg = f"slot must be 1..{_MAX_SAVE_SLOT}"
-        raise ValueError(msg)
     save00, shared = Path(userdata) / "save00", Path(userdata) / "save_shared"
     save00.mkdir(parents=True, exist_ok=True)
     shared.mkdir(parents=True, exist_ok=True)
@@ -92,15 +72,8 @@ def provision(  # noqa: PLR0913
     settings: dict[str, Value] = {
         "noita_rl._version": 2.0,
         "noita_rl.mode": "agent",
-        "noita_rl.world": "skills",
-        "noita_rl.play_course": str(slot),
+        "noita_rl.world": "mines",
         "noita_rl.agent_overlay": overlay,
     }
-    blueprints = [room_blueprint(room) for room in rooms]
-    if not blueprints:
-        msg = "A course needs at least one room"
-        raise ValueError(msg)
-    settings[f"noita_rl.course_slot_{slot}"] = ",".join(name for name, _ in blueprints)
-    settings.update({f"noita_rl.room_{name}": text for name, text in blueprints})
     settings.update(extra or {})
     write_mod_settings(save00 / "mod_settings.bin", settings)

@@ -32,7 +32,7 @@ Source: Sutton 2.7; Bellemare et al. 2016 unvisiting (CTS, [arXiv:1606.01868](ht
 
 **Works when.** Tabular or a hash/CTS that makes “visit” meaningful. Bellemare et al. 2016 ([arXiv:1606.01868](https://arxiv.org/abs/1606.01868)): CTS pseudo-counts on 42×42 Atari, bonus `β / √(N̂+ε)`, Montezuma. Ostrovski et al. 2017 ([arXiv:1703.01310](https://arxiv.org/abs/1703.01310)): PixelCNN density instead of CTS. A packet coordinate (`y`, `depth`) is already tabular — the CTS/PixelCNN apparatus was for pixels. RND replaced density models for high-dim obs; it is not required for a 1-D `y` bin.
 
-**Here.** `PpoAgent.count_coef` default 0. When set, `observe` adds `count_coef / √(n+1)` on `floor(max(0, y) / 64)` and increments a life-long table shared across vector envs. GAE sees `e_t + i_t`; `episodes.csv` `return` stays Lua `e_t`.
+**Here.** `PpoAgent.count_coef` default 0; `configs/ppo_mines.toml` sets `0.05`. When set, `observe` adds `count_coef / √(n+1)` on `floor(max(0, y) / 64)` and increments a life-long table shared across vector envs. GAE sees `e_t + i_t`; `episodes.csv` `return` stays Lua `e_t`.
 
 ## Intrinsic rewards (change \(R\))
 
@@ -92,6 +92,18 @@ Source: Andrychowicz et al. 2017, [arXiv:1707.01217](https://arxiv.org/abs/1707.
 
 **Works when.** Goal-conditioned MDPs, binary success, off-policy algorithm (DDPG/DQN/…). Fetch robotics. Dynamics must not depend on the goal (only the reward does). On-policy PPO cannot replay the same buttons under a different goal without an IS correction it does not have.
 
+### Own high-return trajectories
+
+Source: Oh, Guo, Singh, Lee, ICML 2018, self-imitation learning, [arXiv:1806.05635](https://arxiv.org/abs/1806.05635).
+
+**Is.** Store the agent’s own past `(s,a,G)` and update when `G > V(s)` (SIL’s extra actor–critic loss). Situation: rare good lives on A2C/PPO, Atari and MuJoCo.
+
+**Works when.** On-policy batches forget a rare success (one of many parallel envs). Not HER: no goal relabel. Not DQN replay of every transition. Not restore/Go-Explore.
+
+**Sutton.** The PG samples \(\mu(s)\). Mixing a few past elite steps tilts \(\mu\) toward states that already paid (ch. 9), still near on-policy. Full SIL is off-policy GPI on that buffer (ch. 5 / 11).
+
+**Here.** `PpoParams.elite_mix` default 0; `configs/ppo_mines.toml` sets `1`. `PpoAgent` keeps the finished life with the best Crafter-style achievement key `(path rank, unlock count, y)` and, each update, concatenates `elite_mix × num_steps` sampled steps onto the live PPO batch with Monte Carlo \(G_t - V(s)\). `target_kl` halt is the mean k1 on **live** rows; elite actions stay in the clip loss and do not abort the epoch. Mix is off until `enter_mines`. Path rank beats desert/collapsed-mines max y; among mines lives, wand/gold/flask unlocks beat empty depth. This is Oh’s situation, not the SIL loss, not e21’s copy of another run. Graph: [achievements.md](../noita/achievements.md). Crafter: Hafner 2021.
+
 ## Count buffers and failure restarts
 
 Restarting from under-visited or failed states (curriculum papers) is exploration of *start-state distribution*, not of \(\pi(\cdot|s)\). See [curriculum.md](curriculum.md). Sutton: exploring starts (ch. 5.3) are the tabular version — every \((s,a)\) as a start, which is how MC control gets coverage.
@@ -108,3 +120,4 @@ Restarting from under-visited or failed states (curriculum papers) is exploratio
 | Return-to-state possible | Go-Explore, checkpoint restarts |
 | Noisy / stochastic obs as error | not forward-model ICM; RND’s point |
 | On-policy PPO, no goal relabel | entropy, start-state mix, level pool, RE3 buffer-for-kNN — not HER |
+| Rare own success drowned in the vector batch | Oh 2018 SIL; this tree: one elite life by path achievement then unlock count then `y`, subsampled into PPO |

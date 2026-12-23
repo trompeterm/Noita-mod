@@ -75,6 +75,9 @@ class Trainer:
                 if played is None:
                     continue
                 agent.observe(played)
+                current = played.next_info or played.info
+                if turn.result is not None and "achievements" in current:
+                    turn.result["achievements"] = current["achievements"]
                 self.step += 1
                 self.logger.trace(self.step, played.env_id, turn.result, action=played.action)
                 episode_returns[played.env_id] += played.reward

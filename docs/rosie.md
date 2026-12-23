@@ -30,10 +30,8 @@ NUM_ENVS=8 STEPS=5000 NAME=test sbatch --cpus-per-task=20 --mem=30G --time=00:20
 ```bash
 sbatch rosie
 sbatch rosie dump
-COURSE=lava EXTRA='--probes' sbatch rosie dump
-sbatch rosie dump-all
+EXTRA='--video' sbatch rosie dump
 sbatch rosie verify
-COURSE=flat EXTRA='--video' sbatch rosie dump
 NUM_ENVS=30 sbatch --cpus-per-task=64 --mem=80G --gres=gpu:t4:4 --time=2-00:00:00 rosie
 CONFIG=configs/ppo_mines.toml NAME=mines-ppo SEED=0 sbatch rosie
 ```
@@ -44,9 +42,8 @@ CONFIG=configs/ppo_mines.toml NAME=mines-ppo SEED=0 sbatch rosie
 | `STEPS` | from config | total agent steps |
 | `SEED` | from config | `train --seed` |
 | `CONFIG` | `configs/ppo_mines.toml` | `world = mines` |
-| `EXTRA` | | extra CLI flags (`--probes`, `--video`, `--held-out`, `--course …`) |
+| `EXTRA` | | extra CLI flags (`--video`) |
 | `NAME` | `rosie` | run name prefix |
-| `COURSE` | `flat` (dump only) | dump-obs room |
 | `GPU` | `1` on GPU jobs | `0` = llvmpipe |
 | `NOITA_SHARED` | `/data/ai_club/noita-rl` | team folder |
 
@@ -88,20 +85,20 @@ Without a trainer, 35 fast games reach 3,800 steps/s on `skills`. The trainer's 
 | `nosound`, `noprofiler`, `noevents` | `0x47a852`, `0x45cd50`, `0xddbfb5` | No sound, no internal profiler, no window events |
 | `repeat` | `0xdfd6a1`, `0xddb4c2`, `0xddbe1c`, `0x71213b`, `0x71d058`, `0xbe8435` | The same moves from a fresh launch give the same game. The clock always starts at the same time, the process ID is left out of the random seed, drawing can't change the random numbers, a particle flag that Noita leaves unset is cleared, and damaged physics bodies are handled in list order instead of memory address order. Every launch therefore starts with the same random numbers. Corpse pieces leave out the stains that only exist when the game draws |
 
-After changing a patch, run `EXTRA='--fast' sbatch rosie dump-all` and a training run of an hour or more: crashes can be absent in short runs.
+After changing a patch, run `EXTRA='--fast' sbatch rosie dump` and a training run of an hour or more: crashes can be absent in short runs.
 
 ## Checkpoints, evaluate, video
 
-Each run under `output/runs/<timestamp>-<kind>-<labels>/` (or the team copy in `/data/ai_club/noita-rl/runs/<user>/<timestamp>-<NAME>-<jobid>/`) keeps `config.json` with `kind` (`train`, `play`, `dump-obs`, `dump-all`, `verify`, `evaluate`, `record`). Training adds `episodes.csv`, `latest/` (weights on every exit), and `checkpoints/step_<N>/` every `checkpoint_every` steps from config. Cluster jobs also write `job.out` (symlink to `output/jobs/<jobid>.out`). Resume loads weights into a **new** run directory; pass `.../latest` or a `checkpoints/step_*` folder.
+Each run under `output/runs/<timestamp>-<kind>-<labels>/` (or the team copy in `/data/ai_club/noita-rl/runs/<user>/<timestamp>-<NAME>-<jobid>/`) keeps `config.json` with `kind` (`train`, `play`, `dump-obs`, `verify`, `evaluate`, `record`). Training adds `episodes.csv`, `latest/` (weights on every exit), and `checkpoints/step_<N>/` every `checkpoint_every` steps from config. Cluster jobs also write `job.out` (symlink to `output/jobs/<jobid>.out`). Resume loads weights into a **new** run directory; pass `.../latest` or a `checkpoints/step_*` folder.
 
 | Goal | Command |
 | --- | --- |
-| Metrics on a saved agent | `CHECKPOINT=.../latest EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate` → `{run}/episodes.csv` |
-| Random held-out | `AGENT=random EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate` |
-| Watch a trained agent (MP4) | `CHECKPOINT=.../latest COURSE=flat EXTRA='--video --steps 2000' sbatch rosie record` → `{run}/record.mp4` |
-| Room layout oracle (not the policy) | `COURSE=flat EXTRA='--video' sbatch rosie dump` → `{run}/dump.mp4` next to `dump.json` |
+| Metrics on a saved agent | `CHECKPOINT=.../latest EPISODES=50 sbatch rosie evaluate` → `{run}/episodes.csv` |
+| Random | `AGENT=random EPISODES=50 sbatch rosie evaluate` |
+| Watch a trained agent (MP4) | `CHECKPOINT=.../latest EXTRA='--video --steps 2000' sbatch rosie record` → `{run}/record.mp4` |
+| Spawn oracle (not the policy) | `EXTRA='--video' sbatch rosie dump` → `{run}/dump.mp4` next to `dump.json` |
 
-Use the same `COURSE` / `ROOM` for `dump` and `record` when checking that headless rooms match what the agent was trained on. `record` needs `ffmpeg` (same as `dump --video`).
+`record` needs `ffmpeg` (same as `dump --video`).
 
 ## Containers
 

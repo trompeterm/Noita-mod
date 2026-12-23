@@ -4,7 +4,7 @@ from enum import IntEnum
 import gymnasium as gym
 import numpy as np
 
-from noita_rl.spaces import BUTTONS
+from noita_rl.spaces import BUTTONS, ENEMY_START, IN_WORKSHOP_INDEX, SHOP_LEGAL_INDEX
 
 
 def _button_mask(buttons: list[str]) -> int:
@@ -45,12 +45,8 @@ FIRE_OFF, FIRE_ON = 0, 1
 ALT_NONE, ALT_KICK, ALT_INTERACT, ALT_SPRAY, ALT_THROW = 0, 1, 2, 3, 4
 WAND_KEEP = 0
 
-_BASE_SENSOR = 12
-_STAIN_SENSOR = 4
-_MATERIAL_SENSOR = 25
-_IN_WORKSHOP_SENSOR_INDEX = _BASE_SENSOR + _STAIN_SENSOR + _MATERIAL_SENSOR
-_DEPTH_SENSOR_INDEX = _IN_WORKSHOP_SENSOR_INDEX + 1
 _WORKSHOP_SENSOR_ON = 0.5
+_SHOP_PACKED_BITS = 8
 
 
 def combat_action_space() -> gym.spaces.MultiDiscrete:
@@ -58,7 +54,41 @@ def combat_action_space() -> gym.spaces.MultiDiscrete:
 
 
 def in_workshop_obs(observations: np.ndarray) -> np.ndarray:
-    return observations[..., _IN_WORKSHOP_SENSOR_INDEX] > _WORKSHOP_SENSOR_ON
+    return observations[..., IN_WORKSHOP_INDEX] > _WORKSHOP_SENSOR_ON
+
+
+def shop_legal_obs(observations: np.ndarray) -> np.ndarray:
+    packed = np.rint(np.asarray(observations[..., SHOP_LEGAL_INDEX])).astype(np.int64)
+    ops = np.arange(WORKSHOP_OP_COUNT, dtype=np.int64)
+    bits = np.array((packed[..., None] >> ops) & 1, dtype=np.int64)
+    bits[..., WorkshopOp.DONE] = 1
+    bits[..., _SHOP_PACKED_BITS:] = 1
+    return bits.astype(np.bool_)
+
+
+def nearest_aim_bin(dx: np.ndarray, dy: np.ndarray) -> np.ndarray:
+    angle = np.arctan2(dy, dx)
+    return np.mod(np.rint(angle / (math.pi / 12.0)), _AIM_BIN_MOD).astype(np.int64)
+
+
+def aim_legal_obs(observations: np.ndarray) -> np.ndarray:
+    obs = np.asarray(observations)
+    leading = obs.ndim == 1
+    if leading:
+        obs = obs[None, ...]
+    n = obs.shape[0]
+    legal = np.ones((n, _AIM_BIN_MOD), dtype=bool)
+    dx = obs[:, ENEMY_START]
+    dy = obs[:, ENEMY_START + 1]
+    present = obs[:, ENEMY_START + 2] > 0.0
+    if not bool(present.any()):
+        return legal[0] if leading else legal
+    target = nearest_aim_bin(dx, dy)
+    legal[present] = False
+    rows = np.flatnonzero(present)
+    for delta in (-1, 0, 1):
+        legal[rows, (target[rows] + delta) % _AIM_BIN_MOD] = True
+    return legal[0] if leading else legal
 
 
 def workshop_action_space() -> gym.spaces.Discrete:

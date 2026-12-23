@@ -11,12 +11,11 @@ def run_episodes(
     agent: "Agent",
     *,
     episodes: int,
-    room_fixed: int | None = None,
     stochastic: bool = False,
 ) -> list[dict[str, Any]]:
     results = []
     for episode in range(1, episodes + 1):
-        obs, _ = env.reset(options={"room": room_fixed} if room_fixed else None)
+        obs, _ = env.reset()
         episode_return = 0.0
         length = 0
         while True:
@@ -28,9 +27,6 @@ def run_episodes(
         results.append(
             {
                 "episode": episode,
-                "room": info.get("room_name", info["room"]),
-                "skill": info.get("skill", ""),
-                "difficulty": info.get("difficulty", ""),
                 "reason": info["reason"],
                 "is_success": bool(info["is_success"]),
                 "return": episode_return,

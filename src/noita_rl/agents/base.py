@@ -23,6 +23,7 @@ class Transition:
     truncated: bool
     info: dict[str, Any] = field(default_factory=dict)
     env_id: int = 0
+    next_info: dict[str, Any] = field(default_factory=dict)
 
     @property
     def done(self) -> bool:

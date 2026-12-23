@@ -2,11 +2,11 @@ NoitaAgent = {}
 local A = NoitaAgent
 local bit = bit
 
-A.VERSION = 5
+A.VERSION = 7
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
-A.PATCH = 5
+A.PATCH = 13
 A.CELL = 2
 A.COLS = 96
 A.ORIGIN_X, A.ORIGIN_Y = 1, 1
@@ -127,6 +127,12 @@ function A.pack(s)
     w:u16(s.depth or 0)
     w:u16(s.biome_id or 0)
     w:u8(s.shop_legal or 0)
+    local fly_max = s.fly_max or 1
+    if fly_max < 0.01 then fly_max = 0.01 end
+    w:u16(clamp((s.fly or 0) / fly_max * 1000, 0, 1000))
+    local air_max = s.air_max or 1
+    if air_max < 0.01 then air_max = 0.01 end
+    w:u16(clamp((s.air or 0) / air_max * 1000, 0, 1000))
     for i = 1, A.QUICK_SLOTS do w:u8((s.quick_kinds or {})[i] or 0) end
     for i = 1, A.WAND_SPELLS do w:u16((s.wand_spells or {})[i] or 0) end
     for i = 1, A.ENEMY_SLOTS do w:u8((s.enemy_kinds or {})[i] or 0) end
@@ -201,10 +207,10 @@ function A.select_slot(player, slot)
 end
 
 function A.stain_flags(player)
-    local stains = EntityGetComponent(player, "CharacterStainEffectsComponent")
+    local stains = first(player, "CharacterStainEffectsComponent")
     if not stains then return 0 end
     local flags = 0
-    local function on(name, bit) if ComponentGetValue2(stains[1], name) then flags = flags + bit end end
+    local function on(name, bit) if ComponentGetValue2(stains, name) then flags = flags + bit end end
     on("m_stains_water", 1)
     on("m_stains_oil", 2)
     on("m_stains_acid", 4)
@@ -230,24 +236,7 @@ local function world_patch(wx, wy)
 end
 
 function A.material_patch(room, ox, oy, wx, wy, M)
-    if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
-        return world_patch(wx, wy)
-    end
-    local cx = math.floor((wx - ox) / M.cell)
-    local cy = math.floor((wy - oy) / M.cell)
-    local out, half = {}, math.floor(A.PATCH / 2)
-    for dy = -half, half do
-        for dx = -half, half do
-            local x, y = cx + dx, cy + dy
-            local rw, rh = room.width or M.width, room.height or M.height
-            if x >= 0 and y >= 0 and x < rw and y < rh then
-                out[#out + 1] = room.tiles[y * rw + x + 1] or 1
-            else
-                out[#out + 1] = 4
-            end
-        end
-    end
-    return out
+    return world_patch(wx, wy)
 end
 
 local function spell_vocab(action_id)
@@ -256,17 +245,30 @@ local function spell_vocab(action_id)
     return h + 1
 end
 
+local function kind_id(ent)
+    local path = EntityGetFilename(ent) or EntityGetName(ent) or ""
+    local h = 0
+    for i = 1, #path do h = (h * 31 + string.byte(path, i)) % 255 end
+    return h + 1
+end
+
 function A.wand_spells(player)
     local inventory = first(player, "Inventory2Component")
     local wand = inventory and ComponentGetValue2(inventory, "mActiveItem")
     local out = {}
     if not wand or wand == 0 then return out end
-    local spells = EntityGetComponent(wand, "ItemActionComponent")
-    if not spells then return out end
-    for i = 1, math.min(A.WAND_SPELLS, #spells) do
-        local id = ComponentGetValue2(spells[i], "action_id") or ""
-        out[i] = spell_vocab(id)
+    local n = 0
+    local function add(comp)
+        if not comp or n >= A.WAND_SPELLS then return end
+        local action_id = ComponentGetValue2(comp, "action_id") or ""
+        if action_id == "" then return end
+        n = n + 1
+        out[n] = spell_vocab(action_id)
     end
+    for _, child in ipairs(EntityGetAllChildren(wand) or {}) do
+        add(first(child, "ItemActionComponent"))
+    end
+    for _, comp in ipairs(EntityGetComponent(wand, "ItemActionComponent") or {}) do add(comp) end
     return out
 end
 
@@ -305,7 +307,7 @@ function A.live_targets(player, radius)
     for _, ent in ipairs(EntityGetInRadiusWithTag(wx, wy, radius, "enemy") or {}) do
         if ent ~= player and EntityGetIsAlive(ent) and EntityGetRootEntity(ent) ~= player then
             local ex, ey = EntityGetTransform(ent)
-            local entry = {dx = ex - wx, dy = ey - wy, kind = 1}
+            local entry = {dx = ex - wx, dy = ey - wy, kind = kind_id(ent)}
             entry.dist = math.sqrt(entry.dx ^ 2 + entry.dy ^ 2)
             entry.hp = entity_hp(ent)
             table.insert(enemies, entry)
@@ -343,12 +345,21 @@ function A.sense(ctx)
     local cx, cy = wx, wy - 4
     local s = {x = wx - ctx.ox, y = wy - ctx.oy, vx = 0, vy = 0, on_ground = false}
     local character = first(player, "CharacterDataComponent")
+    s.fly, s.fly_max = 0, 1
     if character then
         s.vx, s.vy = ComponentGetValue2(character, "mVelocity")
         s.vx, s.vy = s.vx or 0, s.vy or 0
         s.on_ground = ComponentGetValue2(character, "is_on_ground") and true or false
+        s.fly = ComponentGetValue2(character, "mFlyingTimeLeft") or 0
+        s.fly_max = ComponentGetValue2(character, "fly_time_max") or 1
     end
     s.hp, s.max_hp = entity_hp(player)
+    s.air, s.air_max = 0, 1
+    local damage = first(player, "DamageModelComponent")
+    if damage then
+        s.air = ComponentGetValue2(damage, "air_in_lungs") or 0
+        s.air_max = ComponentGetValue2(damage, "air_in_lungs_max") or 1
+    end
     local wallet = first(player, "WalletComponent")
     s.gold = wallet and ComponentGetValue2(wallet, "money") or 0
     s.mana, s.mana_max = active_wand_mana(player)
@@ -400,12 +411,9 @@ function A.sense(ctx)
     s.materials = A.material_patch(room, ctx.ox, ctx.oy, wx, wy, M)
     s.quick_kinds = A.quick_kinds(player)
     s.wand_spells = A.wand_spells(player)
-    if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
-        s.depth = wy < 0 and 0 or (1 + math.max(0, math.floor(wy / 512)))
-    else
-        s.depth = math.max(0, math.floor(wy / 512))
-    end
-    s.biome_id = M.biome_id(BiomeMapGetName(wx, wy))
+    s.depth = wy < 0 and 0 or (1 + math.max(0, math.floor(wy / 512)))
+    s.biome_name = BiomeMapGetName(wx, wy) or ""
+    s.biome_id = M.biome_id(s.biome_name)
     s.in_workshop = ctx.in_workshop == true
     s.shop_legal = ctx.shop_legal or 0
     s.echo_aim_bin = ctx.echo_aim_bin or 0
@@ -449,6 +457,51 @@ function A.polar_aim(aim_bin, aim_r)
     return math.cos(theta), math.sin(theta), r
 end
 
+local CAST = {
+    LIGHT_BULLET = {file = "data/entities/projectiles/deck/light_bullet.xml", mana = 5, wait = 10, speed = 400},
+}
+
+function A.cast_held(player, ax, ay)
+    local inventory = first(player, "Inventory2Component")
+    local wand = inventory and ComponentGetValue2(inventory, "mActiveItem")
+    if not wand or wand == 0 then return end
+    local ability = first(wand, "AbilityComponent")
+    if not ability then return end
+    local spec
+    local function take(comp)
+        if spec or not comp then return end
+        spec = CAST[ComponentGetValue2(comp, "action_id") or ""]
+    end
+    for _, comp in ipairs(EntityGetComponent(wand, "ItemActionComponent") or {}) do take(comp) end
+    for _, child in ipairs(EntityGetAllChildren(wand) or {}) do
+        take(first(child, "ItemActionComponent"))
+    end
+    if not spec then
+        local slot = A.held_state(player)
+        if slot == 1 then spec = CAST.LIGHT_BULLET end
+    end
+    if not spec then return end
+    local now = GameGetFrameNum()
+    if now < (A.cast_ready or 0) then return end
+    local mana = ComponentGetValue2(ability, "mana") or 0
+    if mana < spec.mana then return end
+    local x, y = EntityGetTransform(player)
+    y = y - 4
+    local projectile
+    if ShootProjectile then
+        projectile = ShootProjectile(player, spec.file, x, y, ax * spec.speed, ay * spec.speed)
+    end
+    if not projectile or projectile == 0 then
+        projectile = EntityLoad(spec.file, x, y)
+        if projectile and projectile ~= 0 then
+            GameShootProjectile(player, x, y, x + ax * spec.speed, y + ay * spec.speed, projectile, true)
+        end
+    end
+    ComponentSetValue2(ability, "mana_charge_speed", 0)
+    ComponentSetValue2(ability, "mana", mana - spec.mana)
+    A.cast_ready = now + spec.wait
+end
+
 function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     local held, mask = A.read_buttons(from_mask)
     aim_bin, aim_r = aim_bin or 0, aim_r or 0
@@ -472,7 +525,8 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     local rise = held.jump == true or held.up == true
     set("mButtonDownJump", "jump", rise)
     set("mButtonDownFly", "fly", rise)
-    set("mButtonDownFire", "fire", held.fire == true)
+    local firing = held.fire == true
+    set("mButtonDownFire", "fire", firing)
     set("mButtonDownKick", "kick", held.kick == true)
     set("mButtonDownInteract", "interact", held.interact == true)
     set("mButtonDownRightClick", "spray", held.spray == true)
@@ -489,6 +543,7 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     ComponentSetValue2(controls, "mAimingVectorNormalized", ax, ay)
     ComponentSetValue2(controls, "mAimingVectorNonZeroLatest", ax * radius, ay * radius)
     ComponentSetValue2(controls, "mMousePosition", x + ax * radius, y - 4 + ay * radius)
+    if firing then A.cast_held(player, ax, ay) end
     return mask, ax, ay, aim_bin, aim_r
 end
 
@@ -626,8 +681,10 @@ function A.draw_overlay(gui, s, wx, wy, top, labels)
         string.format("time %.1f / %.1f s   reward %+.3f   return %+.3f%s",
             s.steps / 60, s.max_steps / 60, s.reward, s.episode_return,
             s.terminal and ("   DONE: " .. labels.reason) or ""),
-        string.format("pos %.0f,%.0f  vel %.0f,%.0f  %s  hp %.2f/%.2f  gold %d  mana %.0f/%.0f",
-            s.x, s.y, s.vx, s.vy, s.on_ground and "ground" or "air", s.hp, s.max_hp, s.gold, s.mana, s.mana_max),
+        string.format("pos %.0f,%.0f  vel %.0f,%.0f  %s  hp %.2f/%.2f  gold %d  mana %.0f/%.0f  fly %.0f%%  air %.0f%%  biome %s id %d depth %d",
+            s.x, s.y, s.vx, s.vy, s.on_ground and "ground" or "air", s.hp, s.max_hp, s.gold, s.mana, s.mana_max,
+            (s.fly_max and s.fly_max > 0) and (100 * (s.fly or 0) / s.fly_max) or 0,
+            (s.air_max and s.air_max > 0) and (100 * (s.air or 0) / s.air_max) or 0, s.biome_name or "", s.biome_id or 0, s.depth or 0),
         string.format("goal %s  enemies %d  gold left %d   keys %s   [numpad: N Enter = room, . = restart, * = overlay]",
             s.has_goal and string.format("%.0f px (%+.0f,%+.0f)%s", s.goal_dist, s.goal_dx, s.goal_dy,
                 s.in_goal and " IN" or "") or "none", s.enemies_alive, s.gold_left, labels.buttons or ""),

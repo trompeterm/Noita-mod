@@ -2,7 +2,7 @@
 
 The critic estimates \(v_\pi\) (or \(q_\pi\)) for GPI. The actor selects actions. They need not share inputs.
 
-**Here.** `PpoAgent`: combat encoder → policy heads; value nets take `obs` plus extra `(depth, room_index or difficulty)`. Optional `skill_critic` multihead. Workshop has its own value MLP. GAE λ=0.95. Truncation bootstraps `V(s′)`; termination does not.
+**Here.** `PpoAgent`: combat encoder → policy heads; value nets take `obs` plus extra `(depth, room_index)`. Workshop has its own value MLP. GAE λ=0.95. Truncation bootstraps `V(s′)` from `next_obs` and `next_info`; termination does not.
 
 ## GAE and the value target
 
@@ -36,7 +36,7 @@ Source: [Shared Actors Need Not Share Critics](https://arxiv.org/abs/2608.26481)
 
 **Sutton.** \(v_\pi(s)\) is a function of Markov state. If “which level” changes the return and is not in \(s\) for the critic, the critic approximates a mixture. GPI then improves \(\pi\) w.r.t. the mixture.
 
-**Here.** Packet already has `room_index`, `objective`, `attempt`. `skill_critic` conditions value on skill; the encoder (actor) does not get a skill embedding. Extra critic inputs currently include depth and room fraction.
+**Here.** Packet already has `room_index`, `objective`, `attempt`. Extra critic inputs currently include depth and room fraction. The encoder (actor) does not get a room or skill embedding.
 
 ### Semi-privileged critics
 
