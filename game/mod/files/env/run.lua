@@ -352,6 +352,9 @@ function NoitaRun.update_agent(gui)
         room, run.done = run.rooms[run.index], nil
     end
 
+    local due = E.channel and A.due(E.channel, now, run.done ~= nil and run.done.frame == now)
+    if E.channel and not due and not E.overlay then return end
+
     local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, spawned = E.spawned, model = M,
         in_workshop = E.in_workshop, shop_legal = E.shop_legal,
         echo_aim_bin = E.echo_aim_bin or 0, echo_aim_r = E.echo_aim_r or 0})
@@ -371,8 +374,8 @@ function NoitaRun.update_agent(gui)
             objective = M.objectives[room.objective].label, reason = REASON_LABELS[s.reason],
             buttons = held_names(s.buttons)})
     end
-    if E.channel then
-        local action = A.exchange(E.channel, bytes, now, run.done ~= nil and run.done.frame == now)
+    if due then
+        local action = A.exchange(E.channel, bytes, now)
         if action then
             if E.in_workshop and E.workshop and action.shop and action.shop >= 0 then
                 local op = action.shop
