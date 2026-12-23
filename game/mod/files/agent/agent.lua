@@ -207,9 +207,10 @@ function A.select_slot(player, slot)
     if not inventory or not quick or not slot then return end
     local items = quick_items(quick)
     local ent = items[slot]
-    if ent and ent ~= 0 then
-        ComponentSetValue2(inventory, "mActiveItem", ent)
-        ComponentSetValue2(inventory, "mActualActiveItem", ent)
+    if ent and ent ~= ComponentGetValue2(inventory, "mActiveItem") then
+        ComponentSetValue2(inventory, "mSavedActiveItemIndex", slot - 1)
+        ComponentSetValue2(inventory, "mInitialized", false)
+        ComponentSetValue2(inventory, "mForceRefresh", true)
     end
 end
 
