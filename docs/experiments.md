@@ -55,6 +55,16 @@ Started 2026-12-22. Same as arm B (8 minute clock, `configs/ppo_mines.toml`, 5M 
 
 The state changes as one block (new inputs, 512 px rays, repairs, removed ray materials), so a difference from B can't be credited to one input.
 
+## Round 3: entrance reward (3 seeds)
+
+Started 2026-12-22. Same as arm S (packet v6, 8 minute clock, `configs/ppo_mines.toml`, 5M steps, 16 fast games per seed).
+
+| Arm | Technique | Situation | Sutton | Variable | Hypothesis |
+| --- | --- | --- | --- | --- | --- |
+| E | Potential-based shaping (Ng 1999) with a different Φ | The agents go west into a valley without a mine: in 8 of 9 runs 95 to 99% of the steps are west of x 150. `Φ = y / 512` pays for that, and charges for the climb at the start of the hall to the mine. Every attempt past x 713 reached the mine | the reward has to say what we want, 3.2 | `Φ` is minus the distance to the entrance in the Forest and the depth below it elsewhere (branch `entrance-reward`) | a larger share of attempts reach the mine (`biome_id` not 0) and depth ≥ 2 than S |
+
+`Φ` depends on `x`, so the state also gets `x` from the entrance. The two change together. Returns can't be compared with S; use the share that reach the mine, the deepest `y` in the mine and depth ≥ 2.
+
 ## Next (one variable off the main stack)
 
 | Run | Technique | Situation | Sutton | Variable | Leave | Hypothesis |
