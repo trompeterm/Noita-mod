@@ -21,11 +21,11 @@ def curve(run: Path) -> dict[int, float]:
 
 
 def main(runs: list[str]) -> None:
-    curves = {Path(r).name: curve(Path(r)) for r in runs}
-    steps = sorted({s for c in curves.values() for s in c})
-    print(f"{'run':<16}" + "".join(f"{s // 1000:>6}k" for s in steps))
-    for name, points in curves.items():
-        print(f"{name:<16}" + "".join(f"{points[s]:>7.0%}" if s in points else f"{'':>7}" for s in steps))
+    import sys
+
+    from noita_rl.debug.curve import run_paths
+
+    sys.exit(run_paths([Path(r) for r in runs]))
 
 
 if __name__ == "__main__":

@@ -10,4 +10,5 @@ build/
 .env
 .mlrflow/
 mlruns/
+outputs/
 runs/

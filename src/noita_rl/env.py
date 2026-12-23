@@ -9,6 +9,7 @@ import gymnasium as gym
 import numpy as np
 
 from noita_rl.channel import NO_COMMAND, FileChannel, button_mask
+from noita_rl.episode_stats import EpisodeStats
 from noita_rl.settings import Settings
 from noita_rl.telemetry.agent_packet import (
     BUTTONS,
@@ -73,6 +74,8 @@ class NoitaRLEnv(gym.Env):
         self._hint = None
         self._packet: AgentPacket | None = None
         self._needs_reset = True
+        self._episode_stats = EpisodeStats()
+        self._last_frame_rgb: np.ndarray | None = None
 
     @staticmethod
     def _validate_room(room: int) -> None:
@@ -106,6 +109,7 @@ class NoitaRLEnv(gym.Env):
         from noita_rl.platform.windows.process import client_area
 
         pixels = self._capture.capture(client_area(self._window.hwnd))
+        self._last_frame_rgb = pixels
         packet, self._hint = decode_agent_strip(pixels, self._hint)
         return packet
 
@@ -126,7 +130,7 @@ class NoitaRLEnv(gym.Env):
         ) from error
 
     def _info(self, packet: AgentPacket, elapsed_frames: int = 0) -> dict[str, Any]:
-        return {
+        info = {
             "frame": packet.frame, "episode_id": packet.episode, "room": packet.room_index,
             "attempt": packet.attempt, "steps": packet.steps, "max_steps": packet.max_steps,
             "episode_return": packet.episode_return, "elapsed_frames": elapsed_frames,
@@ -136,6 +140,12 @@ class NoitaRLEnv(gym.Env):
             "course_complete": packet.terminal and packet.reason == Reason.SUCCESS
             and packet.room_index == packet.room_count,
         }
+        if packet.terminal:
+            info.update(self._episode_stats.as_info(packet.hp))
+        return info
+
+    def _begin_episode_stats(self, packet: AgentPacket) -> None:
+        self._episode_stats.begin(packet.hp, packet.gold)
 
     def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None):
         super().reset(seed=seed)
@@ -159,6 +169,7 @@ class NoitaRLEnv(gym.Env):
             self._packet = packet
             self.room = room
             self._needs_reset = False
+            self._begin_episode_stats(packet)
             return sensor_vector(packet), self._info(packet)
         except Exception:
             if self._input is not None:
@@ -199,6 +210,7 @@ class NoitaRLEnv(gym.Env):
         reward = float(packet.episode_return - previous.episode_return)
         truncated = bool(packet.terminal and packet.reason == Reason.TIMEOUT)
         terminated = bool(packet.terminal and not truncated)
+        self._episode_stats.observe(packet.hp, packet.gold, previous.hp)
         self._packet = packet
         self._needs_reset = packet.terminal
         # Update the target only from an ending actually returned to the learner.
@@ -358,6 +370,8 @@ class HeadlessNoitaEnv(NoitaRLEnv):
                 self.room_names += [""] * (room - len(self.room_names))
                 self.room_names[room - 1] = name
             self._packet, self.room, self._needs_reset = packet, room, False
+            self._begin_episode_stats(packet)
+            self._capture_display_frame()
             return sensor_vector(packet), self._info(packet)
         raise RuntimeError(f"Could not reset Noita in {self.instance.workdir}")
 
@@ -375,8 +389,10 @@ class HeadlessNoitaEnv(NoitaRLEnv):
 
     def _cut_short(self, previous: AgentPacket, reason: str):
         self._needs_reset = True
+        self._episode_stats.observe(previous.hp, previous.gold)
         info = self._info(previous)
-        info.update(reason=reason, is_success=False, course_complete=False)
+        info.update(reason=reason, is_success=False, course_complete=False,
+                    **self._episode_stats.as_info(previous.hp))
         return sensor_vector(previous), 0.0, False, True, info
 
     def step(self, action: int):
@@ -396,7 +412,20 @@ class HeadlessNoitaEnv(NoitaRLEnv):
             # Only possible if the game stopped waiting for us (its own timeout): cut the
             # episode rather than return a transition across two attempts.
             return self._cut_short(previous, "desync")
-        return self._transition(previous, packet)
+        result = self._transition(previous, packet)
+        self._capture_display_frame()
+        return result
+
+    def _capture_display_frame(self) -> None:
+        display = getattr(self.instance, "display", None)
+        if display is None:
+            return
+        try:
+            from noita_rl.video import grab_x_display
+
+            self._last_frame_rgb = grab_x_display(f":{display}")
+        except Exception:  # noqa: BLE001 - optional for training throughput
+            pass
 
     def close(self) -> None:
         self._needs_reset = True

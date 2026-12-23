@@ -31,6 +31,7 @@ import gymnasium as gym
 import numpy as np
 
 from noita_rl.env import MOVEMENT_ACTIONS
+from noita_rl.episode_stats import EpisodeStats
 from noita_rl.telemetry.agent_packet import (
     ENEMY_SLOTS,
     GOLD_SLOTS,
@@ -179,6 +180,8 @@ class ToyCourseEnv(gym.Env):
         self.attempts = 0
         self.completed_courses = 0
         self._done = True
+        self._episode_stats = EpisodeStats()
+        self._last_hp: float = 0.0
 
     # ----- physics ----------------------------------------------------------------------
 
@@ -288,7 +291,7 @@ class ToyCourseEnv(gym.Env):
 
     def _info(self, packet: AgentPacket, elapsed: int = 0) -> dict:
         success = packet.terminal and packet.reason == Reason.SUCCESS
-        return {
+        info = {
             "frame": packet.frame, "episode_id": packet.episode, "room": packet.room_index,
             "attempt": packet.attempt, "steps": packet.steps, "max_steps": packet.max_steps,
             "episode_return": packet.episode_return, "elapsed_frames": elapsed,
@@ -297,6 +300,9 @@ class ToyCourseEnv(gym.Env):
             "course_complete": success and packet.room_index == packet.room_count,
             "layout": self.room_names[packet.room_index - 1], "room_name": self.room_names[packet.room_index - 1],
         }
+        if packet.terminal:
+            info.update(self._episode_stats.as_info(packet.hp))
+        return info
 
     # ----- gym API ----------------------------------------------------------------------
 
@@ -333,6 +339,8 @@ class ToyCourseEnv(gym.Env):
         self.episode += 1
         self.attempts += 1
         self._done = False
+        self._episode_stats.begin(self.hp, self.money)
+        self._last_hp = self.hp
         packet = self._packet(0.0, False, Reason.NONE)
         return sensor_vector(packet), self._info(packet)
 
@@ -397,6 +405,8 @@ class ToyCourseEnv(gym.Env):
         terminal = reason != Reason.NONE
         truncated = reason == Reason.TIMEOUT
         packet = self._packet(reward, terminal, reason)
+        self._episode_stats.observe(packet.hp, packet.gold, self._last_hp)
+        self._last_hp = packet.hp
         self._done = terminal
         if terminal:  # same course progression as the live game: advance on success, retry otherwise
             if reason == Reason.SUCCESS:

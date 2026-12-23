@@ -371,7 +371,13 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument("--force", action="store_true", help="Install even if Noita is running")
     install.set_defaults(func=cmd_install_mod)
 
-    debug = sub.add_parser("debug-status", help="Show the mod's saved settings and crash breadcrumbs")
+    from noita_rl.debug import cli as debug_cli
+
+    debug_group = sub.add_parser("debug", help="Debugging tools (status, probe, shot, fps, why, curve, inspect)")
+    debug_cli.add_arguments(debug_group)
+    debug_group.set_defaults(func=debug_cli.run)
+
+    debug = sub.add_parser("debug-status", help="Show the mod's saved settings and crash breadcrumbs (alias)")
     debug.add_argument("--settings", help="Path to mod_settings.bin (default: save00 in LocalLow)")
     debug.set_defaults(func=cmd_debug_status)
 

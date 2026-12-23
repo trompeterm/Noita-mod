@@ -149,19 +149,31 @@ def scripted_policies() -> list[ScriptedPolicy]:
     return policies
 
 
-def play(env, policy, room: int, explore: bool, max_tries: int = 3) -> dict:
+def play(env, policy, room: int, explore: bool, max_tries: int = 3, recorder=None,
+         label: str = "", record_id: int | None = None) -> dict:
     """One scored attempt at a room; a crashed or desynced attempt is replayed."""
+    from noita_rl.video import capture_frame
+
     infra = 0
     for _ in range(max_tries):
         if hasattr(policy, "reset"):
             policy.reset()
-        obs, _ = env.reset(options={"room": room})
+        obs, info = env.reset(options={"room": room})
         episode_return = 0.0
+        if recorder is not None:
+            name_info = {**info, "room_name": info.get("room_name") or f"room{room}", "room": room,
+                         "reason": label or info.get("reason", "attempt")}
+            recorder.start_episode(record_id if record_id is not None else room, name_info)
+            recorder.add_frame(capture_frame(env))
         while True:
             obs, reward, terminated, truncated, info = env.step(policy.act(obs, explore=explore))
             episode_return += reward
+            if recorder is not None:
+                recorder.add_frame(capture_frame(env))
             if terminated or truncated:
                 break
+        if recorder is not None:
+            recorder.close_episode()
         if info["reason"] not in INFRA_REASONS:
             return {"reason": info["reason"], "success": bool(info["is_success"]),
                     "seconds": info["steps"] / 60, "return": episode_return, "infra_failures": infra}
@@ -227,6 +239,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--game-dir", default="", help="Noita install (default: $NOITA_GAME_DIR)")
     parser.add_argument("--workdir", default="", help="Scratch directory (default: $NOITA_WORKDIR)")
     parser.add_argument("--output", type=Path, help="Result JSON (default: <run>/benchmarks/<suite>-<time>.json)")
+    parser.add_argument("--record", action=argparse.BooleanOptionalAction, default=None,
+                        help="Save MP4 clips for each scored attempt (default: on for headless)")
+    parser.add_argument("--output-dir", type=Path, help="Directory for videos (default: outputs/benchmark/...)")
+    parser.add_argument("--no-mlflow", action="store_true", help="Do not log this benchmark to MLflow")
     parser.set_defaults(func=run)
 
 
@@ -248,13 +264,32 @@ def run(args: argparse.Namespace) -> int:
         return run_world_suite(args, checkpoint, action_repeat)
     args.episodes = args.episodes or 3
     rooms = suite(args.suite)
-    # Only the suite's rooms: never the course the run trained on.
-    env = make_env("noita-headless", {"game_dir": args.game_dir, "workdir": args.workdir,
-                                      "course": [r.room.encode() for r in rooms], "action_repeat": action_repeat})
-    results = {"suite": args.suite, "suite_hash": suite_hash(rooms), "episodes_per_room": args.episodes,
-               "action_repeat": action_repeat,
-               "checkpoint": str(checkpoint) if checkpoint else None,
-               "time": datetime.now().isoformat(timespec="seconds"), "policies": {}}
+    headless_params = {"game_dir": args.game_dir, "workdir": args.workdir,
+                       "course": [r.room.encode() for r in rooms], "action_repeat": action_repeat,
+                       "overlay": args.record is not False}
+    env = make_env("noita-headless", headless_params)
+    from noita_rl.video import EpisodeRecorder, can_record, default_output_dir
+
+    do_record = args.record if args.record is not None else can_record(env)
+    video_dir = None
+    if do_record:
+        label = args.suite + (f"_{checkpoint.name}" if checkpoint else "_scripted")
+        video_dir = args.output_dir or default_output_dir("benchmark", label)
+        try:
+            EpisodeRecorder(video_dir / "videos")
+            print(f"Recording benchmark attempts to {video_dir / 'videos'}", flush=True)
+        except ImportError:
+            print("Install imageio for recording: uv sync --extra training", flush=True)
+            do_record = False
+    tracker = None
+    if not args.no_mlflow:
+        from noita_rl.tracking import start_benchmark_run
+
+        tracker = start_benchmark_run(checkpoint, args.suite, config)
+    results: dict = {"suite": args.suite, "suite_hash": suite_hash(rooms), "episodes_per_room": args.episodes,
+                     "action_repeat": action_repeat,
+                     "checkpoint": str(checkpoint) if checkpoint else None,
+                     "time": datetime.now().isoformat(timespec="seconds"), "policies": {}}
     try:
         if args.scripted:  # scripted policies ignore the action mode: play them once
             policies = [(p.name, p, False) for p in scripted_policies()]
@@ -272,7 +307,11 @@ def run(args: argparse.Namespace) -> int:
             policies = [(mode, agent, ACTION_MODES[mode]) for mode in modes]
             results["agent"], results["steps_done"] = agent.name, agent.steps_done
         for label, policy, explore in policies:
-            attempts = [[play(env, policy, index, explore) for _ in range(args.episodes)]
+            attempts = [[play(env, policy, index, explore,
+                               recorder=EpisodeRecorder(video_dir / "videos" / label) if do_record else None,
+                               label=f"{rooms[index - 1].room.name}_{attempt}",
+                               record_id=index * 1000 + attempt)
+                         for attempt in range(1, args.episodes + 1)]
                         for index in range(1, len(rooms) + 1)]
             rows = summarize(rooms, attempts)
             results["policies"][label] = {"score": score(rows), "rooms": rows}
@@ -285,6 +324,8 @@ def run(args: argparse.Namespace) -> int:
                   flush=True)
     finally:
         env.close()
+        if tracker:
+            tracker.finish_benchmark(results, video_dir=video_dir)
     if args.scripted:
         best = {}
         for label, result in results["policies"].items():

@@ -163,6 +163,10 @@ GPU=1 sbatch --gres=gpu:t4:4 -c 64 --mem=96G linux/rosie/run.sbatch \
   room movement 0 --check --difficulties 0,0.5,1 --count 12 --jobs 32 --output runs/checks/sweep.json
 ```
 
+The headless image includes `imageio`, `mlflow`, and `matplotlib` for `--record` on benchmark and
+local `mlruns/` logging. Debug on a node: `noita-rl debug probe --display :<n>` and
+`noita-rl debug shot --display :<n>` (screenshots land in `outputs/debug/`).
+
 **At most 4 jobs per user run at once** (the `normal` QOS); the rest wait. To compare
 several settings, put two runs in one job with `arms.sbatch` (each `"name|train flags"`;
 16 games each on 2 GPUs fills about 60 of a node's 72 threads):

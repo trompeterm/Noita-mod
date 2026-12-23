@@ -21,6 +21,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--action-repeat", type=positive_int, help="Game frames per action (default: the run's, or 4)")
     parser.add_argument("--stochastic", action="store_true", help="Sample actions instead of choosing the most likely one")
     parser.add_argument("--output", type=Path, help="Write episode results to a new CSV file")
+    parser.add_argument("--record", action=argparse.BooleanOptionalAction, default=None,
+                        help="Save MP4 clips per episode when the environment supports capture (default: on)")
+    parser.add_argument("--output-dir", type=Path, help="Directory for videos (default: outputs/evaluate/<run>-<time>)")
+    parser.add_argument("--no-mlflow", action="store_true", help="Do not log this evaluation to MLflow")
     parser.set_defaults(func=run)
 
 
@@ -48,8 +52,35 @@ def run(args: argparse.Namespace) -> int:
         env_params["action_repeat"] = args.action_repeat
     elif "action_repeat" not in env_params:
         env_params["action_repeat"] = config.get("action_repeat", 4)
+    record = args.record
+    if record is not False and env_name in ("noita-headless", "noita-world"):
+        env_params["overlay"] = True
 
     env = make_env(env_name, env_params)
+    from noita_rl.video import EpisodeRecorder, can_record, capture_frame, default_output_dir
+
+    do_record = record if record is not None else can_record(env)
+    if record and not can_record(env):
+        print("Recording requested but this environment has no video capture (e.g. toy); continuing without video.",
+              flush=True)
+        do_record = False
+    recorder = None
+    video_dir = None
+    if do_record:
+        video_dir = args.output_dir or default_output_dir("evaluate", Path(checkpoint).name)
+        try:
+            recorder = EpisodeRecorder(video_dir / "videos")
+            print(f"Recording episodes to {video_dir / 'videos'}", flush=True)
+        except ImportError:
+            print("Install imageio for recording: uv sync --extra training", flush=True)
+            do_record = False
+
+    tracker = None
+    if not args.no_mlflow:
+        from noita_rl.tracking import start_evaluation_run
+
+        tracker = start_evaluation_run(checkpoint, env_name, config)
+
     results = []
     output = None
     status = 0
@@ -64,13 +95,22 @@ def run(args: argparse.Namespace) -> int:
         print(f"Watching {agent.name} from {checkpoint} on {env_name}; no learning. "
               "Ctrl+C stops and releases controls.", flush=True)
         for episode in range(1, args.episodes + 1):
-            obs, _ = env.reset(options={"room": args.room} if args.room else None)
+            obs, info = env.reset(options={"room": args.room} if args.room else None)
+            if recorder:
+                recorder.start_episode(episode, info)
+                recorder.add_frame(capture_frame(env))
             episode_return = 0.0
             while True:
                 obs, reward, terminated, truncated, info = env.step(agent.act(obs, explore=args.stochastic))
                 episode_return += reward
+                if recorder:
+                    recorder.add_frame(capture_frame(env))
                 if terminated or truncated:
                     break
+            if recorder:
+                video_path = recorder.close_episode()
+                if video_path:
+                    info["video"] = str(video_path)
             row = dict(episode=episode, room=info["room"], reason=info["reason"],
                        is_success=bool(info["is_success"]),
                        **{"return": episode_return, "game_seconds": info["steps"] / 60})
@@ -87,6 +127,11 @@ def run(args: argparse.Namespace) -> int:
         env.close()
         if output:
             output.close()
+        if tracker:
+            if results:
+                tracker.finish_evaluation(results, video_dir=video_dir)
+            else:
+                tracker.close()
         if results:
             successes = sum(row["is_success"] for row in results)
             mean_return = sum(row["return"] for row in results) / len(results)

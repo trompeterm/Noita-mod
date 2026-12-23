@@ -21,6 +21,7 @@ EPISODE_FIELDS = ["episode", "step", "room", "room_count", "reason", "is_success
                   "room_name", "track", "difficulty", "task_seed", "curriculum_version",
                   # the skills track: what the level taught and how mixed and natural it was
                   "skill", "mix", "natural", "replay", "room_try", "room_done",
+                  "hp_start", "hp_end", "hp_min", "damage_taken", "gold",
                   # the real world (noita-world): underground depth (the benchmark's score), all depth
                   "depth", "surface_depth", "biome"]
 
@@ -87,7 +88,8 @@ class RunLogger:
             "completed_courses": info.get("completed_courses", ""),
             **{key: info.get(key, "") for key in ("room_name", "track", "difficulty", "task_seed",
                                                   "curriculum_version", "skill", "mix", "natural", "replay",
-                                                  "room_try", "room_done")},
+                                                  "room_try", "room_done", "hp_start", "hp_end", "hp_min",
+                                                  "damage_taken", "gold")},
         }
         world = info.get("world")
         if world:

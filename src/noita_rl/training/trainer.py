@@ -25,7 +25,7 @@ class Trainer:
     slow_update_s = 0.05
 
     def __init__(self, agent: Agent, env: gym.Env, output: Path, *, steps: int,
-                 checkpoint_every: int = 5_000, quiet: bool = False, curriculum=None) -> None:
+                 checkpoint_every: int = 5_000, quiet: bool = False, curriculum=None, tracker=None) -> None:
         self.agent = agent
         self.env = env
         self.output = Path(output)
@@ -37,13 +37,17 @@ class Trainer:
         self._next_checkpoint = self.step + checkpoint_every
         self.episode_resets = 0  # resets forced by slow updates (real-time envs only)
         self.curriculum = curriculum  # noita_rl.curriculum.Curriculum, or None
+        self.tracker = tracker
         if curriculum:
             self._log_curriculum()
 
     # ----- hooks for agents and callbacks -------------------------------------------------
 
     def record_episode(self, info: dict, episode_return: float, length: int, step: int | None = None) -> None:
-        self.logger.episode(info, episode_return, length, self.step if step is None else step)
+        current = self.step if step is None else step
+        self.logger.episode(info, episode_return, length, current)
+        if self.tracker:
+            self.tracker.record_episode(info, episode_return, length, current)
         from noita_rl.curriculum import INFRA_REASONS
 
         if self.curriculum and info.get("reason") not in INFRA_REASONS and self.curriculum.observe(info):
@@ -65,6 +69,8 @@ class Trainer:
 
     def log_metrics(self, step: int, values: dict) -> None:
         self.logger.metrics(step, values)
+        if self.tracker:
+            self.tracker.log_metrics(step, values)
 
     def maybe_checkpoint(self, step: int) -> None:
         if step >= self._next_checkpoint:
@@ -100,6 +106,8 @@ class Trainer:
                 if self.curriculum:
                     self.curriculum.save_state(self.output / "latest")
                 self.logger.close()
+                if self.tracker:
+                    self.tracker.finish()
                 print(f"Saved {self.output / 'latest'}", flush=True)
         return status
 

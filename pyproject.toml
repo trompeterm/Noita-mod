@@ -18,7 +18,8 @@ dependencies = [
 noita-rl = "noita_rl.cli:main"
 
 [project.optional-dependencies]
-training = ["stable-baselines3>=2.7,<3"]
+training = ["stable-baselines3>=2.7,<3", "imageio>=2.34", "imageio-ffmpeg>=0.5"]
+tracking = ["mlflow>=2.14", "matplotlib>=3.8"]
 
 [dependency-groups]
 dev = [

@@ -363,12 +363,42 @@ saved rooms and courses don't need to be saved again. Reward defaults live in
 uv run noita-rl evaluate runs/<run> --episodes 10            # the env it trained on
 uv run noita-rl evaluate runs/<run> --room 2 --episodes 20   # one room, repeatedly
 uv run noita-rl evaluate runs/<run> --env noita              # a toy-trained agent in the game
+uv run noita-rl evaluate runs/<run> --no-record              # skip MP4 clips (default records when possible)
 ```
 
 This never trains or saves weights. By default it picks the most likely action;
 `--stochastic` samples as during training, and some agents only succeed that way.
-`--output eval.csv` saves per-attempt results. Action timing comes from the run's config
-(fallback: 4 frames); `--action-repeat` overrides it. Ctrl+C stops and releases controls.
+`--output eval.csv` saves per-attempt results. On the live game or headless envs, evaluation
+records MP4 clips under `outputs/evaluate/` (gitignored) with the agent overlay enabled.
+Action timing comes from the run's config (fallback: 4 frames); `--action-repeat` overrides it.
+Ctrl+C stops and releases controls.
+
+### MLflow and inspection
+
+Install tracking dependencies once:
+
+```powershell
+uv sync --extra training --extra tracking
+```
+
+Training, `evaluate`, and `benchmark` log to a local MLflow store at `mlruns/` unless you pass
+`--no-mlflow`. Windowed metrics include success and return by difficulty bin, mean attempts on
+finished rooms, damage taken, and highest difficulty completed. After a run:
+
+```powershell
+uv run mlflow ui --backend-store-uri mlruns
+```
+
+Unified debug commands (replacing loose `linux/*.py` helpers for day-to-day use):
+
+```powershell
+uv run noita-rl debug status
+uv run noita-rl debug why runs/<run>
+uv run noita-rl debug inspect runs/<run>
+uv run noita-rl debug curve runs/baseline/*
+```
+
+`episodes.csv` now also logs `hp_start`, `hp_end`, `damage_taken`, and `gold` per episode.
 
 ### Adding your own algorithm
 

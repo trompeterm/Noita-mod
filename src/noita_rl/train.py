@@ -33,6 +33,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--output", type=Path, help="New run directory (default: runs/<time>-<agent>-<env>)")
     parser.add_argument("--resume", type=Path, help="Continue a run directory or checkpoint (or an old PPO .zip)")
     parser.add_argument("--quiet", action="store_true", help="Don't print every episode")
+    parser.add_argument("--no-mlflow", action="store_true", help="Do not log this run to MLflow")
     parser.set_defaults(func=run)
 
 
@@ -97,8 +98,6 @@ def run(args: argparse.Namespace) -> int:
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)
-    trainer = Trainer(agent, env, output, steps=config.steps, checkpoint_every=config.checkpoint_every,
-                      quiet=args.quiet, curriculum=curriculum)
     record = config.to_dict()
     if curriculum:
         record["curriculum"] = curriculum.config()  # with defaults filled in
@@ -106,6 +105,13 @@ def run(args: argparse.Namespace) -> int:
     record["resumed_from"] = str(args.resume) if args.resume else None
     buttons = env.get_attr("action_buttons")[0] if config.num_envs > 1 else getattr(env.unwrapped, "action_buttons", ())
     record["actions"] = [sorted(b) for b in buttons]
+    tracker = None
+    if not args.no_mlflow:
+        from noita_rl.tracking import start_training_run
+
+        tracker = start_training_run(output, record, resumed_from=record["resumed_from"])
+    trainer = Trainer(agent, env, output, steps=config.steps, checkpoint_every=config.checkpoint_every,
+                      quiet=args.quiet, curriculum=curriculum, tracker=tracker)
     trainer.logger.write_config(record)
     envs = f"{config.num_envs} x {config.env}" if config.num_envs > 1 else config.env
     if not curriculum:
