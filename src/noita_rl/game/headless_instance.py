@@ -20,7 +20,7 @@ from noita_rl.game.provision import provision
 MOD_SOURCE = Path(__file__).resolve().parents[3] / "game" / "mod"
 SKIP = {"mods", "save00", "save_shared", "logger.txt", "crashes"}
 GAMEMODE_INDEX = 4
-DRAW_OFF = ("nodraw", "noswap")
+DRAW_OFF = ("nodraw", "noswap", "notiles")
 
 
 class NoitaInstance:

@@ -52,7 +52,7 @@ from noita_rl.game.dump import (
     probe_findings,
     probe_run_checks,
 )
-from noita_rl.game.exe_patch import PATCHES, patch_exe
+from noita_rl.game.exe_patch import PATCHES, TEXT_ADDRESS, patch_exe, undo_edits
 from noita_rl.game.fixture import build_packet_bytes, self_check
 from noita_rl.game.sim import SimGame
 from noita_rl.game.step import StepCommand
@@ -768,6 +768,12 @@ def test_exe_patch() -> None:
     patched = patch_exe(exe, PATCHES)
     check("exe_patch.size", len(patched) == len(exe))
     check("exe_patch.applied", not any(old in patched for old in originals))
+    memory = bytearray(patched)
+    for address, before, after in undo_edits(exe, PATCHES):
+        at = address - TEXT_ADDRESS
+        if memory[at : at + len(before)] == before:
+            memory[at : at + len(before)] = after
+    check("exe_patch.undone", bytes(memory) == exe)
     for label, wrong in (("missing", b"another build"), ("ambiguous", exe + exe)):
         try:
             patch_exe(wrong, ["nowait"])
