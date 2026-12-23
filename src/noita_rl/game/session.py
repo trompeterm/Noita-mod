@@ -40,7 +40,7 @@ def open_headless(
 ) -> CourseEnv:
     world = params.world
     if world == "mixed":
-        world = "mines" if index % 2 else "skills"
+        world = "mines" if index % params.room_every else "skills"
     skills = world == "skills" and isinstance(params.course, str)
     curriculum = curriculum_named(params.course) if skills else None
     rooms = load_course(params.course)

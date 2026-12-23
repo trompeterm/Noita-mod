@@ -13,7 +13,7 @@ import numpy as np
 import torch
 
 from noita_rl.agents.base import Transition
-from noita_rl.agents.ppo import _mean_present, mlp
+from noita_rl.agents.ppo import _mean_present, aim_blocked, mlp
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import agent_class
 from noita_rl.catalog.cave import (
@@ -22,6 +22,7 @@ from noita_rl.catalog.cave import (
     air_ratio,
     build_cave,
     build_mine,
+    build_range,
     build_workshop_drill,
     steel_ratio,
 )
@@ -59,6 +60,7 @@ from noita_rl.game.step import StepCommand
 from noita_rl.settings import Settings
 from noita_rl.spaces import (
     BUTTONS,
+    ENEMY_IN_SIGHT,
     PACKET_BYTES,
     SENSOR_VECTOR_SIZE,
     AgentPacket,
@@ -376,6 +378,9 @@ def test_catalog() -> None:
         mines = [build_mine(difficulty=d, seed=seed) for seed in range(100)]
         check(f"mine.d{d}.legal", all(problem(room) is None for room in mines))
         check(f"mine.d{d}.way_down", all(_way_down(room) for room in mines))
+        ranges = [build_range(difficulty=d, seed=seed) for seed in range(100)]
+        check(f"range.d{d}.legal", all(problem(room) is None for room in ranges))
+        check(f"range.d{d}.enemies", all(len(room.objects) == d + 1 for room in ranges))
     big = build_cave(skill=Skill.GAP, difficulty=3, seed=42)
     check("cave.nre3", big.width == _CAVE_BIG_WIDTH and encode(big).startswith("NRE3:"))
     a = build_cave(skill=Skill.LAVA, difficulty=2, seed=1)
@@ -635,6 +640,26 @@ def test_ppo_batch() -> None:
     env.close()
 
 
+def test_aim_blocked() -> None:
+    ahead = [Target(20.0, -30.0, 1.0), Target(40.0, 0.0, 1.0)]
+    kinds = {"second": (1, 2 + ENEMY_IN_SIGHT), "none": (1, 2), "both": (5, 6)}
+    allowed = {}
+    for name, enemy_kinds in kinds.items():
+        packet = replace(packet_from_fixture(), enemies=ahead, enemy_kinds=enemy_kinds)
+        blocked = aim_blocked(torch.as_tensor(sensor_vector(packet))[None, :])[0]
+        allowed[name] = [i for i in range(24) if not blocked[i]]
+    check("ppo.aim_second", allowed["second"] == [0, 1, 23], str(allowed["second"]))
+    check("ppo.aim_nearest", allowed["both"] == [19, 20, 21], str(allowed["both"]))
+    check("ppo.aim_free", len(allowed["none"]) == len(range(24)))
+    env = _sim_env(_scratch / "aim", 4)
+    agent = agent_class("ppo")(env.observation_space, env.action_space, {}, 0)
+    packet = replace(packet_from_fixture(), enemies=ahead, enemy_kinds=kinds["second"])
+    actions = agent.act_batch(np.stack([sensor_vector(packet)] * 200))
+    fired = actions[actions[:, 4] != FIRE_OFF]
+    check("ppo.aim_sampled", set(fired[:, 2].tolist()) == {0, 1, 23})
+    env.close()
+
+
 def test_ppo_empty_slots() -> None:
     encoder = mlp([4, 8, 8])
     slots = torch.randn(_BATCH_ROWS, 6, 4)
@@ -805,6 +830,7 @@ def main() -> int:
     test_agents()
     test_ppo_update()
     test_ppo_batch()
+    test_aim_blocked()
     test_ppo_empty_slots()
     test_ppo_uneven_games()
     test_game_pool()

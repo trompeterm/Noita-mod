@@ -283,7 +283,7 @@ function A.quick_kinds(player)
     return out
 end
 
-local ENEMY_MELEE, ENEMY_RANGED = 1, 2
+local ENEMY_MELEE, ENEMY_RANGED, ENEMY_IN_SIGHT = 1, 2, 4
 
 local function enemy_kind(entity)
     local animal = first(entity, "AnimalAIComponent")
@@ -362,7 +362,9 @@ function A.sense(ctx)
     s.enemies, s.golds = nearest(enemies, A.ENEMY_SLOTS), nearest(golds, A.GOLD_SLOTS)
     s.enemy_kinds = {}
     for i = 1, math.min(A.ENEMY_SLOTS, #s.enemies) do
-        s.enemy_kinds[i] = s.enemies[i].kind
+        local ex, ey = EntityGetFirstHitboxCenter(s.enemies[i].entity)
+        local hidden = not ex or RaytraceSurfaces(cx, cy, ex, ey)
+        s.enemy_kinds[i] = s.enemies[i].kind + (hidden and 0 or ENEMY_IN_SIGHT)
     end
 
     s.rays, s.liquid_rays = {}, {}

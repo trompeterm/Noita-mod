@@ -212,6 +212,6 @@ class Curriculum:
 def curriculum_named(name: str) -> Curriculum | None:
     if name == "skills":
         return Curriculum(workshop_p=0.0)
-    if name == "mine":
-        return Curriculum(name=name, failure_p=0.0, workshop_p=0.0, skills=(Skill.MINE,))
+    if name in (Skill.MINE, Skill.RANGE):
+        return Curriculum(name=name, failure_p=0.0, workshop_p=0.0, skills=(Skill(name),))
     return None

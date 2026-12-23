@@ -23,6 +23,7 @@ from noita_rl.combat import (
     in_workshop_obs,
 )
 from noita_rl.spaces import (
+    ENEMY_FEATURES,
     ENEMY_SLOTS,
     ENEMY_START,
     GOLD_SLOTS,
@@ -39,6 +40,8 @@ _RMS_EPS = 1e-2
 _OBS_CLIP = 10.0
 _AIM_BIN_INDEX = 2
 _AIM_RADIUS_INDEX = 3
+_AIM_BINS = ACTION_HEAD_SIZES[_AIM_BIN_INDEX]
+_BLOCKED = -1e8
 _FIRE_INDEX = 4
 _RARE_HEADS = (5, 6)
 _KEEP_BIAS = 4.0
@@ -107,11 +110,26 @@ def _mean_present(encoder: nn.Sequential, slots: torch.Tensor) -> torch.Tensor:
     return total / present.sum(dim=1, keepdim=True).clamp(min=1)
 
 
+def _enemies(obs: torch.Tensor) -> torch.Tensor:
+    return obs[:, ENEMY_START:GOLD_START].reshape(-1, ENEMY_SLOTS, ENEMY_FEATURES)
+
+
+def aim_blocked(obs: torch.Tensor) -> torch.Tensor:
+    enemies = _enemies(obs)
+    in_sight = enemies[:, :, 4] > 0
+    nearest = (in_sight * torch.arange(ENEMY_SLOTS, 0, -1)).argmax(dim=1)
+    target = enemies[torch.arange(len(enemies)), nearest]
+    aim = torch.round(torch.atan2(target[:, 1], target[:, 0]) * _AIM_BINS / (2 * torch.pi))
+    half = _AIM_BINS // 2
+    turn = (torch.arange(_AIM_BINS) - aim[:, None] + half) % _AIM_BINS - half
+    return in_sight.any(dim=1, keepdim=True) & (turn.abs() > 1)
+
+
 class CombatEncoder(nn.Module):
     def __init__(self, hidden: int) -> None:
         super().__init__()
         self.body = mlp([PREFIX_SIZE, hidden, hidden])
-        self.enemy = mlp([4, hidden, hidden])
+        self.enemy = mlp([ENEMY_FEATURES, hidden, hidden])
         self.gold = mlp([3, hidden, hidden])
         self.terrain = mlp([SENSOR_VECTOR_SIZE - RAY_START, hidden, hidden])
         self.fuse = mlp([hidden * 4, hidden, hidden])
@@ -121,7 +139,7 @@ class CombatEncoder(nn.Module):
         if squeezed:
             obs = obs.unsqueeze(0)
         body = self.body(obs[:, :PREFIX_SIZE])
-        enemies = obs[:, ENEMY_START:GOLD_START].reshape(obs.shape[0], ENEMY_SLOTS, 4)
+        enemies = _enemies(obs)
         golds = obs[:, GOLD_START:RAY_START].reshape(obs.shape[0], GOLD_SLOTS, 3)
         rays = obs[:, RAY_START:]
         encoded_e = _mean_present(self.enemy, enemies)
@@ -184,8 +202,11 @@ class PpoAgent(Agent):
         self._visits: dict[int, int] = {}
         self._rms = _Rms(n_obs)
 
-    def _head_logits(self, hidden: torch.Tensor) -> list[torch.Tensor]:
-        return [head(hidden) for head in self.heads]
+    def _head_logits(self, obs: torch.Tensor) -> list[torch.Tensor]:
+        hidden = self.encoder(obs)
+        logits = [head(hidden) for head in self.heads]
+        logits[_AIM_BIN_INDEX] = logits[_AIM_BIN_INDEX].masked_fill(aim_blocked(obs), _BLOCKED)
+        return logits
 
     def _normalize(self, obs: np.ndarray, *, update: bool) -> torch.Tensor:
         if update:
@@ -221,8 +242,7 @@ class PpoAgent(Agent):
         squeezed = obs.ndim == 1
         batch = obs[None, :] if squeezed else obs
         with self.torch.no_grad():
-            hidden = self.encoder(self._normalize(batch, update=explore))
-            logits = self._head_logits(hidden)
+            logits = self._head_logits(self._normalize(batch, update=explore))
             actions = self._sample_heads(logits, in_workshop_obs(batch), explore=explore)
         return actions[0] if squeezed else actions
 
@@ -285,11 +305,11 @@ class PpoAgent(Agent):
 
     def _log_probs(
         self,
-        hidden: torch.Tensor,
+        obs: torch.Tensor,
         act: torch.Tensor,
         workshops: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        logits = self._head_logits(hidden)
+        logits = self._head_logits(obs)
         log_probs = torch.zeros(act.shape[0])
         entropies = torch.zeros(act.shape[0])
         fire_on = act[:, 4] == 1
@@ -383,7 +403,7 @@ class PpoAgent(Agent):
         extra_t = torch.as_tensor(extras, dtype=torch.float32)
         skills = self._skill_ids(infos)
         with torch.no_grad():
-            old_log, _ = self._log_probs(self.encoder(obs), act, ws)
+            old_log, _ = self._log_probs(obs, act, ws)
             old_val = self._values(obs, extra_t, ws, skills)
         return _Batch(
             obs=obs,
@@ -421,8 +441,7 @@ class PpoAgent(Agent):
         self._np_rng.shuffle(order)
         for start in range(0, len(batch.ret), minibatch):
             mb = order[start : start + minibatch]
-            hidden = self.encoder(batch.obs[mb])
-            log_probs, entropies = self._log_probs(hidden, batch.act[mb], batch.ws[mb])
+            log_probs, entropies = self._log_probs(batch.obs[mb], batch.act[mb], batch.ws[mb])
             values = self._values(batch.obs[mb], batch.extra[mb], batch.ws[mb], batch.skills[mb])
             logratio = log_probs - batch.old_log[mb]
             ratio = torch.exp(logratio)
@@ -467,7 +486,7 @@ class PpoAgent(Agent):
             pred = self._values(batch.obs, batch.extra, batch.ws, batch.skills)
             var_y = float(batch.ret.var().item())
             explained = 1.0 - float((batch.ret - pred).var().item()) / (var_y + _VAR_EPS)
-            logits = self._head_logits(self.encoder(batch.obs))[:COMBAT_HEADS]
+            logits = self._head_logits(batch.obs)[:COMBAT_HEADS]
             spread = [
                 float(self.torch.distributions.Categorical(logits=logit).entropy().mean())
                 for logit in logits

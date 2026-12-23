@@ -72,6 +72,10 @@ class HeldKind(IntEnum):
     OTHER = 3
 
 
+ENEMY_IN_SIGHT = 4
+ENEMY_FEATURES = 5
+
+
 class EnemyKind(IntEnum):
     NONE = 0
     MELEE = 1
@@ -353,7 +357,7 @@ IN_WORKSHOP_INDEX = BODY_SIZE + STAIN_SIZE + MATERIAL_SIZE
 DEPTH_INDEX = IN_WORKSHOP_INDEX + 1
 PREFIX_SIZE = IN_WORKSHOP_INDEX + META_SIZE + QUICK_SLOTS + WAND_SPELLS
 ENEMY_START = PREFIX_SIZE
-GOLD_START = ENEMY_START + 4 * ENEMY_SLOTS
+GOLD_START = ENEMY_START + ENEMY_FEATURES * ENEMY_SLOTS
 RAY_START = GOLD_START + 3 * GOLD_SLOTS
 LIQUID_START = RAY_START + RAYS
 MEMORY_START = LIQUID_START + RAYS
@@ -406,9 +410,10 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
         e = packet.enemies[slot] if slot < len(packet.enemies) else None
         kind = packet.enemy_kinds[slot] if slot < len(packet.enemy_kinds) else 0
         if e:
-            values += [e.dx / scale, e.dy / scale, e.hp, float(kind == EnemyKind.RANGED)]
+            ranged = kind % ENEMY_IN_SIGHT == EnemyKind.RANGED
+            values += [e.dx / scale, e.dy / scale, e.hp, ranged, kind >= ENEMY_IN_SIGHT]
         else:
-            values += [0.0, 0.0, 0.0, 0.0]
+            values += [0.0] * ENEMY_FEATURES
     for slot in range(GOLD_SLOTS):
         g = packet.golds[slot] if slot < len(packet.golds) else None
         values += [g.dx / scale, g.dy / scale, 1.0] if g else [0.0, 0.0, 0.0]
