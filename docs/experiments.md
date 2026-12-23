@@ -75,6 +75,8 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | n1-real | PPO from scratch | the Mines only, 8M moves | on-policy control with approximation (ch. 13) | none, this is the reference | reaches the mine and gets deeper over training |
 | n1-rooms | curriculum transfer (Narvekar 2020) | 3M moves in generated mine rooms, then 5M in the Mines | same task class, different start distribution | where the first 3M moves are spent | after 8M total moves it gets deeper than n1-real |
 | n1-skills | same | 1.5M moves in the older skill rooms, then the Mines (first try with 3M stopped when its node ran out of memory) | same | which rooms | gains less than n1-rooms, because those rooms have goals the agent cannot see |
+| n2-real_stall | shorter episodes | n1-real, but a life ends after 900 moves without a new 64 px cell | time limits as truncation (ch. 3.3) | `stall_limit` | gets deeper than n1-real at equal moves, because fewer moves are wasted |
+| n3-real_stall | same as n2 | n2 with the inventory panel kept shut | same | whether perks can be taken | goes further once it reaches the Holy Mountain |
 | n1-mixed | mixed start distribution | half the games in mine rooms, half in the Mines, from the first move | exploring starts (ch. 5.3) | mixing the two instead of ordering them | gets as deep as n1-rooms at equal moves |
 
 Changes in the shared commit, so they are not measured one by one: reward for a new deepest point instead of signed depth, 0.5 per enemy hp lost nearby, 0.03 per new 64 px cell, 26 memory inputs (cells visited nearby, distance below the deepest point), batches of 8192, `entropy_coef` 0.003, a floor in the input normaliser, and a starting bias towards keeping the held wand.
@@ -105,8 +107,10 @@ Each trained agent and stage played 288 lives (3 seeds, 96 each) in the same 96 
 - Rooms transfer: with no Mines practice at all, the room agents do about as well as 0.75M moves of Mines practice.
 - Rooms do not save practice: 3M room moves are worth about 0.75M Mines moves, and after equal Mines practice the arms cannot be told apart. The n1-rooms hypothesis is not supported up to 5.5M total moves.
 - n1-real stops improving after about 3M moves.
-- Reaching the Holy Mountain is where most deep lives stop. No n1-real (0 of 1440) or n1-rooms (0 of 1152) life got below y=1500. n1-skills did in 14 of 576 lives, 12 of them through the Holy Mountain (all from seeds 0 and 1) and 2 that ended at y=3277 without entering it. n2-real_stall did in 2 of 576. Why n1-skills gets through is not known.
-- About 40% of training moves in the Mines came after more than 900 moves without a new area. n2-real_stall (`stall_limit = 900`) ends those lives early. Its gain at 0.75M and 1.5M is within the noise. Evaluation never ends lives early.
+- Reaching the Holy Mountain is where most deep lives stop. No n1-real (0 of 1440) or n1-rooms (0 of 1152) life got below y=1500. n1-skills did in 14 of 576 lives, 12 of them through the Holy Mountain (all from seeds 0 and 1) and 2 that ran out of time at y=3277 without entering it, which is probably a fault rather than progress. n2-real_stall did in 2 of 576. Why n1-skills gets through is not known.
+- 26 to 28% of n1-real's training moves (seeds 0 and 2, about 6M moves) came after more than 900 moves, one minute, without a new area. n2-real_stall (`stall_limit = 900`) ends those lives early. Its gain at 0.75M and 1.5M is within the noise. Evaluation never ends lives early.
+
+n1-mixed was stopped at about 4M moves and n1-skills at about 5M to free nodes for n2 and n3. Between 5 and 22 of every 288 lives ended early because the game crashed; they are counted as they stood.
 
 Not controlled: n1-rooms and n1-skills restart the learning rate when they enter the Mines, n1-skills had a shorter room phase than n1-rooms, and n1-mixed ran one commit later.
 
