@@ -28,6 +28,7 @@ from noita_rl.catalog.curriculum import Curriculum, MixKind, Outcome, StartKind
 from noita_rl.catalog.load import load_course
 from noita_rl.catalog.nre3 import decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
+from noita_rl.cli.replay_cmd import attempt_world, find_attempt
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
     FIRE_OFF,
@@ -450,6 +451,26 @@ def test_world_seed() -> None:
     check("gym.world_seed_new", env.reset()[1]["seed"] != first["seed"])
 
 
+def test_replay() -> None:
+    env = CourseEnv(SimGame(_scratch / "replay"), random_world=True, rng_seed=3)
+    seeds = [env.reset()[1]["seed"] for _ in range(2)]
+    header = "step,env,steps,terminal,x,y,move,vert,aim_bin,aim_r,fire,alt,wand,shop"
+    ends = [(3, 4, False), (0, 4, False), (3, 8, True), (3, 4, False), (3, 8, False)]
+    ends += [(3, 8, False), (3, 4, False)]
+    rows = [
+        f"{step},{env_id},{steps},{terminal},{step}.0,0.0,2,0,0,0,0,0,0,0"
+        for step, (env_id, steps, terminal) in enumerate(ends, 1)
+    ]
+    trace = _scratch / "replay.csv"
+    trace.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+    attempt = find_attempt(trace, 5)
+    check("replay.attempt", (attempt.env_id, attempt.number) == (3, 2))
+    check("replay.moves", [move.step for move in attempt.moves] == [4, 5, 6])
+    check("replay.world", attempt_world(attempt) == seeds[1])
+    env.reset(options={"world_seed": seeds[0]})
+    check("replay.world_set", env.game.world_seed == seeds[0])
+
+
 def test_workshop_step() -> None:
     env = CourseEnv(SimGame(_scratch / "workshop"), action_repeat=4)
     env.reset(seed=0)
@@ -779,6 +800,7 @@ def main() -> int:
     test_trainer()
     test_gym_space_contains()
     test_world_seed()
+    test_replay()
     test_workshop_step()
     test_channel_lockstep()
     test_file_channel_roundtrip()

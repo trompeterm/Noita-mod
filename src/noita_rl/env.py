@@ -17,6 +17,10 @@ if TYPE_CHECKING:
 MAX_COURSE_ROOM = 999
 
 
+def draw_world_seed(rng: random.Random) -> int:
+    return rng.randrange(1, 2**31)
+
+
 class CourseEnv(gym.Env):
     metadata: ClassVar[dict[str, list[str]]] = {"render_modes": []}
 
@@ -83,7 +87,8 @@ class CourseEnv(gym.Env):
         room = (options or {}).get("room", self._progress.room)
         self._validate_room(room)
         self._needs_reset = True
-        self._world_seed = self._rng.randrange(1, 2**31) if self.random_world else None
+        self._world_seed = draw_world_seed(self._rng) if self.random_world else None
+        self._world_seed = (options or {}).get("world_seed", self._world_seed)
         if self.curriculum is not None:
             self._assignment = self.curriculum.sample(self._rng)
             packet = self.game.reset(self._assignment, world_seed=self._world_seed)

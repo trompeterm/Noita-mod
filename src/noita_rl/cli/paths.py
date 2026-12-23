@@ -17,6 +17,7 @@ class RunKind(StrEnum):
     VERIFY = "verify"
     EVALUATE = "evaluate"
     RECORD = "record"
+    REPLAY = "replay"
 
 
 def under_output(path: Path | str) -> Path:

@@ -20,6 +20,7 @@ from noita_rl.game.provision import provision
 MOD_SOURCE = Path(__file__).resolve().parents[3] / "game" / "mod"
 SKIP = {"mods", "save00", "save_shared", "logger.txt", "crashes"}
 GAMEMODE_INDEX = 4
+DRAW_OFF = ("nodraw", "noswap")
 
 
 class NoitaInstance:
@@ -39,6 +40,7 @@ class NoitaInstance:
         prefix_template: Path | None = None,
         gpu: str = "",
         fast: bool = False,
+        draw: bool = False,
         log: "Callable[[str], None]" = print,
     ) -> None:
         self.game_dir = Path(game_dir)
@@ -51,6 +53,7 @@ class NoitaInstance:
         self.world_seed: int | None = None
         self.gpu = gpu
         self.fast = fast
+        self.draw = draw
         self.mod_source = Path(mod_source)
         self.shared = self.workdir.parent / "noita_rl_shared"
         self.prefix_template = Path(prefix_template or self.shared / "wine_prefix_template")
@@ -126,7 +129,8 @@ class NoitaInstance:
         if self.fast:
             exe = self.game / "noita.exe"
             exe.unlink()
-            exe.write_bytes(patch_exe((self.game_dir / "noita.exe").read_bytes(), PATCHES))
+            names = [name for name in PATCHES if not self.draw or name not in DRAW_OFF]
+            exe.write_bytes(patch_exe((self.game_dir / "noita.exe").read_bytes(), names))
         mod = self.game / "mods" / "noita_rl"
         shutil.copytree(self.mod_source, mod)
         xml = (mod / "mod.xml").read_text(encoding="utf-8")
