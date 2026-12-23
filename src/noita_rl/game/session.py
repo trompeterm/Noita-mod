@@ -38,7 +38,11 @@ def open_headless(
     *,
     index: int = 0,
 ) -> CourseEnv:
-    curriculum = curriculum_named(params.course) if isinstance(params.course, str) else None
+    world = params.world
+    if world == "mixed":
+        world = "mines" if index % 2 else "skills"
+    skills = world == "skills" and isinstance(params.course, str)
+    curriculum = curriculum_named(params.course) if skills else None
     rooms = load_course(params.course)
     instance = NoitaInstance(
         game_dir,
@@ -46,7 +50,7 @@ def open_headless(
         rooms,
         render_threads=params.render_threads,
         overlay=params.overlay,
-        world=params.world,
+        world=world,
         gpu="" if params.fast else gpu_device(resolve_gpu(params), index),
         fast=params.fast,
     )
@@ -56,7 +60,7 @@ def open_headless(
         room=params.room,
         action_repeat=params.action_repeat,
         rng_seed=index,
-        random_world=params.world == "mines",
+        random_world=world == "mines",
     )
 
 
