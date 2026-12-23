@@ -219,6 +219,7 @@ function NoitaRun.start_room(from_snapshot)
         run.last_gold = wallet and ComponentGetValue2(wallet, "money") or 0
     end
     run.kills, run.episode_return, run.workshop_reward = 0, 0, 0
+    run.own_kills, run.own_damage = 0, 0
     local x, y = EntityGetTransform(E.player)
     run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
     run.best_phi, run.enemies = M.depth_phi(room, x - ox, y - oy), {}
@@ -361,6 +362,7 @@ function NoitaRun.update_agent(gui)
     s.steps = run.done and run.done.steps or (now - E.play_frame)
     s.max_steps = NoitaRl.world_mines() and M.mines_max_steps or M.max_steps(room)
     s.reward, s.episode_return, s.overlay = reward, run.episode_return, E.overlay
+    s.own_kills, s.own_damage = run.own_kills, run.own_damage
     s.buttons, s.aim_x, s.aim_y = E.buttons or 0, E.aim_x or 0, E.aim_y or 0
     local bytes = A.pack(s)
     local top = 0

@@ -4,7 +4,7 @@ from enum import IntEnum, StrEnum
 
 import numpy as np
 
-AGENT_VERSION = 6
+AGENT_VERSION = 8
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
@@ -27,6 +27,7 @@ _BODY = (
     + "4B"
     + f"{'H' * WAND_SPELLS}"
     + f"{'B' * ENEMY_SLOTS}"
+    + "2H"
 )
 
 
@@ -180,6 +181,8 @@ class AgentPacket:
     quick_kinds: tuple[int, ...] = field(default_factory=tuple)
     wand_spells: tuple[int, ...] = field(default_factory=tuple)
     enemy_kinds: tuple[int, ...] = field(default_factory=tuple)
+    own_kills: int = 0
+    own_damage: float = 0.0
 
 
 def _buttons_from_mask(mask: int) -> frozenset[str]:
@@ -276,6 +279,7 @@ def parse_packet(data: bytes) -> AgentPacket:
     wand_spells = tuple(int(v) for v in body_values[i : i + WAND_SPELLS])
     i += WAND_SPELLS
     enemy_kinds = tuple(int(v) for v in body_values[i : i + ENEMY_SLOTS])
+    own_kills, own_damage = body_values[i + ENEMY_SLOTS :]
     mat = tuple(int(m) for m in materials)
     return AgentPacket(
         frame=frame,
@@ -331,6 +335,8 @@ def parse_packet(data: bytes) -> AgentPacket:
         quick_kinds=quick_kinds,
         wand_spells=wand_spells,
         enemy_kinds=enemy_kinds,
+        own_kills=own_kills,
+        own_damage=own_damage / 100,
     )
 
 

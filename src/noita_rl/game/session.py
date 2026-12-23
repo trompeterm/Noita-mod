@@ -53,6 +53,7 @@ def open_headless(
         world=world,
         gpu="" if params.fast else gpu_device(resolve_gpu(params), index),
         fast=params.fast,
+        fight=params.fight,
     )
     return CourseEnv(
         HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0),

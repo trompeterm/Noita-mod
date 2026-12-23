@@ -75,6 +75,7 @@ def build_packet_bytes() -> bytes:
     body.extend([int(HeldKind.WAND)] * QUICK_SLOTS)
     body.extend([1] + [0] * (WAND_SPELLS - 1))
     body.extend([0] * ENEMY_SLOTS)
+    body.extend([2, 150])
     payload = bytearray(_HEAD_PACK.pack(*head) + _BODY_PACK.pack(*body, 0))
     length = len(payload) - 4
     payload[3:5] = length.to_bytes(2, "little")

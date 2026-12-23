@@ -132,6 +132,8 @@ EPISODE_FIELDS = [
     "hp",
     "gold",
     "stains",
+    "own_kills",
+    "own_damage",
 ]
 
 
@@ -227,6 +229,8 @@ class RunLogger:
                     "hp": round(packet.hp, 3),
                     "gold": packet.gold,
                     "stains": _stain_names(packet.stains),
+                    "own_kills": packet.own_kills,
+                    "own_damage": packet.own_damage,
                 }
             )
         writer, file = self._episodes_writer()

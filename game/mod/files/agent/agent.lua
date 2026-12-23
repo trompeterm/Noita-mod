@@ -4,7 +4,7 @@ local bit = bit
 
 dofile_once("data/scripts/status_effects/status_list.lua")
 
-A.VERSION = 6
+A.VERSION = 8
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
@@ -133,6 +133,7 @@ function A.pack(s)
     for i = 1, A.QUICK_SLOTS do w:u8((s.quick_kinds or {})[i] or 0) end
     for i = 1, A.WAND_SPELLS do w:u16((s.wand_spells or {})[i] or 0) end
     for i = 1, A.ENEMY_SLOTS do w:u8((s.enemy_kinds or {})[i] or 0) end
+    w:u16(s.own_kills); w:u16(s.own_damage * 100)
     local length = #w.bytes
     w.bytes[4], w.bytes[5] = length % 256, math.floor(length / 256)
     w:u32(A.checksum(w.bytes, length))

@@ -39,6 +39,7 @@ class NoitaInstance:
         prefix_template: Path | None = None,
         gpu: str = "",
         fast: bool = False,
+        fight: bool = False,
         log: "Callable[[str], None]" = print,
     ) -> None:
         self.game_dir = Path(game_dir)
@@ -51,6 +52,7 @@ class NoitaInstance:
         self.world_seed: int | None = None
         self.gpu = gpu
         self.fast = fast
+        self.fight = fight
         self.mod_source = Path(mod_source)
         self.shared = self.workdir.parent / "noita_rl_shared"
         self.prefix_template = Path(prefix_template or self.shared / "wine_prefix_template")
@@ -138,6 +140,7 @@ class NoitaInstance:
             raise RuntimeError(msg)
         (mod / "mod.xml").write_text(unrestricted, encoding="utf-8")
         extra: dict[str, Value] = {"noita_rl.channel": ".", "noita_rl.world": self.world}
+        extra["noita_rl.fight"] = self.fight
         if self.world_seed is not None:
             extra["noita_rl.world_seed"] = float(self.world_seed)
         provision(

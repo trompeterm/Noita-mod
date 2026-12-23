@@ -43,17 +43,36 @@ function NoitaRules.room_result(room, ox, oy)
     return nil, M.time_limits[room.time] - math.floor(steps / 60)
 end
 
+local HIT_SCRIPT, HIT_KEY = "mods/noita_rl/files/env/hit.lua", "noita_rl_hit_"
+
+local function hit_by_player(entity)
+    local hit = GlobalsGetValue(HIT_KEY .. entity, "") ~= ""
+    if hit then GlobalsSetValue(HIT_KEY .. entity, "") end
+    return hit
+end
+
 local function enemy_damage(run)
-    local seen, damage = {}, 0
+    local seen, damage, own, kills = {}, 0, 0, 0
     for _, enemy in ipairs((NoitaAgent.live_targets(NoitaRl.E.player, NoitaAgent.TARGET_RANGE))) do
-        damage = damage + math.max(0, (run.enemies[enemy.entity] or enemy.hp) - enemy.hp)
+        if not EntityHasTag(enemy.entity, "noita_rl_tracked") then
+            EntityAddTag(enemy.entity, "noita_rl_tracked")
+            EntityAddComponent2(enemy.entity, "LuaComponent",
+                {script_damage_received = HIT_SCRIPT, execute_every_n_frame = -1})
+        end
+        local lost = math.max(0, (run.enemies[enemy.entity] or enemy.hp) - enemy.hp)
+        damage = damage + lost
+        if hit_by_player(enemy.entity) then own = own + lost end
         seen[enemy.entity] = enemy.hp
     end
     for entity, hp in pairs(run.enemies) do
-        if not seen[entity] and not EntityGetIsAlive(entity) then damage = damage + hp end
+        if not seen[entity] and not EntityGetIsAlive(entity) then
+            damage = damage + hp
+            if hit_by_player(entity) then own, kills = own + hp, kills + 1 end
+        end
     end
     run.enemies = seen
-    return damage
+    run.own_damage, run.own_kills = run.own_damage + own, run.own_kills + kills
+    return damage, own, kills
 end
 
 function NoitaRules.agent_reward(run, room, success)
@@ -63,7 +82,13 @@ function NoitaRules.agent_reward(run, room, success)
     if world == "mines" or M.is_mine_room(room) then
         rewards = M.mines_rewards
         local phi = M.depth_phi(room, EntityGetTransform(E.player))
-        reward = math.max(0, phi - run.best_phi) + rewards.per_step + rewards.enemy_damage * enemy_damage(run)
+        local damage, own, kills = enemy_damage(run)
+        reward = math.max(0, phi - run.best_phi) + rewards.per_step
+        if ModSettingGet("noita_rl.fight") then
+            reward = reward + rewards.enemy_damage * own + rewards.own_kill * kills
+        else
+            reward = reward + rewards.enemy_damage * damage
+        end
         run.best_phi = math.max(phi, run.best_phi)
     else
         rewards = M.rewards[M.objectives[room.objective].id]
