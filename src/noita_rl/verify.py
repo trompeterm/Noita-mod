@@ -64,7 +64,9 @@ from noita_rl.game.sim import SimGame
 from noita_rl.game.step import StepCommand
 from noita_rl.settings import Settings
 from noita_rl.spaces import (
+    BIOMES,
     BUTTONS,
+    DEPTH_INDEX,
     ENEMY_IN_SIGHT,
     ITEM_FEATURES,
     ITEM_START,
@@ -183,6 +185,9 @@ def test_sensor_and_spaces() -> None:
     for name in ("air", "flight", "x", "y"):
         changed = sensor_vector(replace(packet, **{name: getattr(packet, name) / 2})) != vec
         check(f"sensor.{name}", changed.sum() == 1)
+    areas = [sensor_vector(replace(packet, biome_id=biome)) for biome in range(BIOMES)]
+    hot = [area[DEPTH_INDEX + 1 : DEPTH_INDEX + 1 + BIOMES] for area in areas]
+    check("sensor.biome", np.array_equal(hot, np.eye(BIOMES)))
     combat = replace(
         packet_from_fixture(),
         objective=Objective.KILL_ALL,

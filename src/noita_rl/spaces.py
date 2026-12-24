@@ -12,6 +12,7 @@ SHOT_SLOTS = 6
 SHOT_SPEED = 500.0
 ITEM_SLOTS = 6
 ITEM_PRICE = 500
+BIOMES = 13
 QUICK_SLOTS = 4
 WAND_SPELLS = 6
 WAND_POWERS = 5
@@ -432,7 +433,7 @@ def packet_legend() -> dict[str, object]:
 BODY_SIZE = 16
 STAIN_SIZE = 4
 MATERIAL_SIZE = MATERIAL_PATCH * MATERIAL_PATCH
-META_SIZE = 5
+META_SIZE = 4 + BIOMES
 IN_WORKSHOP_INDEX = BODY_SIZE + STAIN_SIZE + MATERIAL_SIZE
 DEPTH_INDEX = IN_WORKSHOP_INDEX + 1
 PREFIX_SIZE = IN_WORKSHOP_INDEX + META_SIZE + QUICK_SLOTS * (1 + WAND_POWERS)
@@ -487,7 +488,7 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
     values += [
         float(packet.in_workshop),
         packet.depth / 64.0,
-        packet.biome_id / 256.0,
+        *(float(packet.biome_id == biome) for biome in range(BIOMES)),
         packet.echo_aim_bin / 24.0,
         packet.echo_aim_r / 2.0,
     ]
