@@ -4,10 +4,12 @@ from enum import IntEnum, StrEnum
 
 import numpy as np
 
-AGENT_VERSION = 9
+AGENT_VERSION = 10
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
+SHOT_SLOTS = 6
+SHOT_SPEED = 500.0
 QUICK_SLOTS = 4
 WAND_SPELLS = 6
 WAND_POWERS = 5
@@ -30,6 +32,8 @@ _BODY = (
     + f"{'B' * ENEMY_SLOTS}"
     + "2H"
     + "HBBHB" * QUICK_SLOTS
+    + "B"
+    + "4hB" * SHOT_SLOTS
 )
 
 
@@ -77,6 +81,7 @@ class HeldKind(IntEnum):
 
 ENEMY_IN_SIGHT = 4
 ENEMY_FEATURES = 5
+SHOT_FEATURES = 6
 
 
 class EnemyKind(IntEnum):
@@ -126,6 +131,15 @@ class Target:
     dx: float
     dy: float
     hp: float = 0.0
+
+
+@dataclass(slots=True)
+class Shot:
+    dx: float
+    dy: float
+    vx: float
+    vy: float
+    blast: int = 0
 
 
 @dataclass(slots=True)
@@ -186,6 +200,7 @@ class AgentPacket:
     own_kills: int = 0
     own_damage: float = 0.0
     wands: tuple[tuple[float, ...], ...] = field(default_factory=tuple)
+    shots: list[Shot] = field(default_factory=list)
 
 
 def _buttons_from_mask(mask: int) -> frozenset[str]:
@@ -197,6 +212,14 @@ def _wands(powers: list[float]) -> tuple[tuple[float, ...], ...]:
         (powers[k] / 100, *powers[k + 1 : k + WAND_POWERS])
         for k in range(0, len(powers), WAND_POWERS)
     )
+
+
+def _shots(values: list[int]) -> list[Shot]:
+    count, *moves = values
+    return [
+        Shot(moves[k] / 10, moves[k + 1] / 10, *moves[k + 2 : k + 5])
+        for k in range(0, 5 * count, 5)
+    ]
 
 
 def parse_packet(data: bytes) -> AgentPacket:
@@ -289,7 +312,7 @@ def parse_packet(data: bytes) -> AgentPacket:
     wand_spells = tuple(int(v) for v in body_values[i : i + WAND_SPELLS])
     i += WAND_SPELLS
     enemy_kinds = tuple(int(v) for v in body_values[i : i + ENEMY_SLOTS])
-    own_kills, own_damage, *powers = body_values[i + ENEMY_SLOTS :]
+    own_kills, own_damage, *rest = body_values[i + ENEMY_SLOTS :]
     mat = tuple(int(m) for m in materials)
     return AgentPacket(
         frame=frame,
@@ -347,7 +370,8 @@ def parse_packet(data: bytes) -> AgentPacket:
         enemy_kinds=enemy_kinds,
         own_kills=own_kills,
         own_damage=own_damage / 100,
-        wands=_wands(powers),
+        wands=_wands(rest[: QUICK_SLOTS * WAND_POWERS]),
+        shots=_shots(rest[QUICK_SLOTS * WAND_POWERS :]),
     )
 
 
@@ -375,7 +399,8 @@ DEPTH_INDEX = IN_WORKSHOP_INDEX + 1
 PREFIX_SIZE = IN_WORKSHOP_INDEX + META_SIZE + QUICK_SLOTS * (1 + WAND_POWERS)
 ENEMY_START = PREFIX_SIZE
 GOLD_START = ENEMY_START + ENEMY_FEATURES * ENEMY_SLOTS
-RAY_START = GOLD_START + 3 * GOLD_SLOTS
+SHOT_START = GOLD_START + 3 * GOLD_SLOTS
+RAY_START = SHOT_START + SHOT_FEATURES * SHOT_SLOTS
 LIQUID_START = RAY_START + RAYS
 MEMORY_START = LIQUID_START + RAYS
 VISIT_CELL = 64
@@ -438,6 +463,10 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
     for slot in range(GOLD_SLOTS):
         g = packet.golds[slot] if slot < len(packet.golds) else None
         values += [g.dx / scale, g.dy / scale, 1.0] if g else [0.0, 0.0, 0.0]
+    for shot in packet.shots:
+        speeds = (max(-2.0, min(v / SHOT_SPEED, 2.0)) for v in (shot.vx, shot.vy))
+        values += [shot.dx / scale, shot.dy / scale, 1.0, *speeds, min(shot.blast, 64) / 64]
+    values += [0.0] * SHOT_FEATURES * (SHOT_SLOTS - len(packet.shots))
     values += [(d / RAY_RANGE) ** 0.5 for d in packet.rays]
     values += [(d / RAY_RANGE) ** 0.5 for d in packet.liquid_rays]
     values += [0.0] * MEMORY_SIZE

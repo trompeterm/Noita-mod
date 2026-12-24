@@ -42,6 +42,7 @@ Shaping Φ is the depth below the mine entrance over 512, and minus the distance
 | What a ray hits | no: see the `ChunkMap` row |
 | Air left, flight energy | yes (`air`, `flight`) |
 | Nearby enemies / gold (slots) | yes, player-relative `dx, dy` |
+| Shots in flight within 160 px, and our own bombs | yes, the 6 nearest: relative `dx, dy`, velocity and blast radius |
 | `biome_id`, `depth`, `y`, hp, gold, mana, stains | yes |
 | `in_workshop` | yes (holy mountain shop) |
 | Held wand spell ids (hashed) | yes |

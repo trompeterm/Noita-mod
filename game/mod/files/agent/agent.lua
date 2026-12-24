@@ -5,7 +5,7 @@ local bit = bit
 dofile_once("data/scripts/status_effects/status_list.lua")
 dofile_once("mods/noita_rl/files/agent/spells.lua")
 
-A.VERSION = 9
+A.VERSION = 10
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
@@ -19,6 +19,8 @@ A.RAY_RANGE = 512
 A.TARGET_RANGE = 160
 A.ENEMY_SLOTS = 8
 A.GOLD_SLOTS = 4
+A.SHOT_SLOTS = 6
+A.BIG_BLAST = 20
 A.FLY_LEAD = 20
 A.HOLD_FRAMES = 30
 A.PICK_RADIUS = 14
@@ -140,6 +142,11 @@ function A.pack(s)
     for i = 1, A.QUICK_SLOTS do
         local wand = s.wands[i] or {0, 0, 0, 0, 0}
         w:u16(wand[1] * 100); w:u8(wand[2]); w:u8(wand[3]); w:u16(wand[4]); w:u8(wand[5])
+    end
+    w:u8(#s.shots)
+    for i = 1, A.SHOT_SLOTS do
+        local shot = s.shots[i] or {dx = 0, dy = 0, vx = 0, vy = 0, blast = 0}
+        w:i16(shot.dx * 10); w:i16(shot.dy * 10); w:i16(shot.vx); w:i16(shot.vy); w:u8(shot.blast)
     end
     local length = #w.bytes
     w.bytes[4], w.bytes[5] = length % 256, math.floor(length / 256)
@@ -363,6 +370,23 @@ local function nearest(list, count)
     return out
 end
 
+function A.live_shots(player)
+    local wx, wy = EntityGetTransform(player)
+    local shots = {}
+    for _, ent in ipairs(EntityGetInRadiusWithTag(wx, wy, A.TARGET_RANGE, "projectile") or {}) do
+        local projectile, velocity = first(ent, "ProjectileComponent"), first(ent, "VelocityComponent")
+        local blast = projectile and ComponentObjectGetValue2(projectile, "config_explosion", "explosion_radius") or 0
+        local own = projectile and ComponentGetValue2(projectile, "mWhoShot") == player
+        if projectile and velocity and (not own or blast >= A.BIG_BLAST) then
+            local x, y = EntityGetTransform(ent)
+            local vx, vy = ComponentGetValue2(velocity, "mVelocity")
+            local dx, dy = x - wx, y - wy
+            table.insert(shots, {dx = dx, dy = dy, vx = vx, vy = vy, blast = blast, dist = math.sqrt(dx ^ 2 + dy ^ 2)})
+        end
+    end
+    return nearest(shots, A.SHOT_SLOTS)
+end
+
 function A.sense(ctx)
     local M, player, room = ctx.model, ctx.player, ctx.room
     local wx, wy = EntityGetTransform(player)
@@ -396,6 +420,7 @@ function A.sense(ctx)
     local enemies, golds = A.live_targets(player, A.TARGET_RANGE)
     s.enemies_alive, s.gold_left = #enemies, #golds
     s.enemies, s.golds = nearest(enemies, A.ENEMY_SLOTS), nearest(golds, A.GOLD_SLOTS)
+    s.shots = A.live_shots(player)
     s.enemy_kinds = {}
     for i = 1, math.min(A.ENEMY_SLOTS, #s.enemies) do
         local ex, ey = EntityGetFirstHitboxCenter(s.enemies[i].entity)

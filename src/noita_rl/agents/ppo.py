@@ -31,6 +31,9 @@ from noita_rl.spaces import (
     PREFIX_SIZE,
     RAY_START,
     SENSOR_VECTOR_SIZE,
+    SHOT_FEATURES,
+    SHOT_SLOTS,
+    SHOT_START,
 )
 
 if TYPE_CHECKING:
@@ -142,8 +145,9 @@ class CombatEncoder(nn.Module):
         self.body = mlp([PREFIX_SIZE, hidden, hidden])
         self.enemy = mlp([ENEMY_FEATURES, hidden, hidden])
         self.gold = mlp([3, hidden, hidden])
+        self.shot = mlp([SHOT_FEATURES, hidden, hidden])
         self.terrain = mlp([SENSOR_VECTOR_SIZE - RAY_START, hidden, hidden])
-        self.fuse = mlp([hidden * 4, hidden, hidden])
+        self.fuse = mlp([hidden * 5, hidden, hidden])
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
         squeezed = obs.ndim == 1
@@ -151,11 +155,14 @@ class CombatEncoder(nn.Module):
             obs = obs.unsqueeze(0)
         body = self.body(obs[:, :PREFIX_SIZE])
         enemies = _enemies(obs)
-        golds = obs[:, GOLD_START:RAY_START].reshape(obs.shape[0], GOLD_SLOTS, 3)
+        golds = obs[:, GOLD_START:SHOT_START].reshape(obs.shape[0], GOLD_SLOTS, 3)
+        shots = obs[:, SHOT_START:RAY_START].reshape(obs.shape[0], SHOT_SLOTS, SHOT_FEATURES)
         rays = obs[:, RAY_START:]
         encoded_e = _mean_present(self.enemy, enemies)
         encoded_g = _mean_present(self.gold, golds)
-        fused = self.fuse(torch.cat([body, encoded_e, encoded_g, self.terrain(rays)], dim=-1))
+        encoded_s = _mean_present(self.shot, shots)
+        parts = [body, encoded_e, encoded_g, encoded_s, self.terrain(rays)]
+        fused = self.fuse(torch.cat(parts, dim=-1))
         return fused[0] if squeezed else fused
 
 
