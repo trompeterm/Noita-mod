@@ -66,12 +66,16 @@ from noita_rl.settings import Settings
 from noita_rl.spaces import (
     BUTTONS,
     ENEMY_IN_SIGHT,
+    ITEM_FEATURES,
+    ITEM_START,
     PACKET_BYTES,
     SENSOR_VECTOR_SIZE,
     SHOT_FEATURES,
     SHOT_START,
     WAND_POWERS,
     AgentPacket,
+    Item,
+    ItemKind,
     Objective,
     Reason,
     Shot,
@@ -161,6 +165,12 @@ def test_fixture() -> None:
     check("fixture.shots", packet.shots == [Shot(30.0, -20.0, -250.0, 100.0, 60)])
     unshot = np.flatnonzero(sensor_vector(replace(packet, shots=[])) != sensor_vector(packet))
     check("sensor.shots", unshot.tolist() == list(range(SHOT_START, SHOT_START + SHOT_FEATURES)))
+    ground = Item(-40.0, 5.0, ItemKind.WAND, 230, (12.0, 10, 5, 300, 8))
+    check("fixture.items", packet.items == [ground], str(packet.items))
+    bare = sensor_vector(replace(packet, items=[]))
+    check("sensor.items", not bare[ITEM_START : ITEM_START + ITEM_FEATURES].any())
+    rich = np.flatnonzero(sensor_vector(replace(packet, gold=230)) != sensor_vector(packet))
+    check("sensor.item_affordable", rich.tolist() == [ITEM_START + 4], str(rich))
     empty = replace(packet, wands=(packet.wands[0], (0.0,) * 5, *packet.wands[2:]))
     check("sensor.other_wand", (sensor_vector(empty) != sensor_vector(packet)).sum() == WAND_POWERS)
 

@@ -5,7 +5,7 @@ local bit = bit
 dofile_once("data/scripts/status_effects/status_list.lua")
 dofile_once("mods/noita_rl/files/agent/spells.lua")
 
-A.VERSION = 10
+A.VERSION = 11
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
@@ -20,6 +20,8 @@ A.TARGET_RANGE = 160
 A.ENEMY_SLOTS = 8
 A.GOLD_SLOTS = 4
 A.SHOT_SLOTS = 6
+A.ITEM_SLOTS = 6
+A.NO_POWERS = {0, 0, 0, 0, 0}
 A.BIG_BLAST = 20
 A.FLY_LEAD = 20
 A.HOLD_FRAMES = 30
@@ -97,6 +99,10 @@ function A.checksum(bytes, count)
     return value
 end
 
+local function put_powers(w, powers)
+    w:u16(powers[1] * 100); w:u8(powers[2]); w:u8(powers[3]); w:u16(powers[4]); w:u8(powers[5])
+end
+
 function A.pack(s)
     local w = writer()
     w:u8(78); w:u8(82); w:u8(A.VERSION)
@@ -139,14 +145,17 @@ function A.pack(s)
     for i = 1, A.WAND_SPELLS do w:u16((s.wand_spells or {})[i] or 0) end
     for i = 1, A.ENEMY_SLOTS do w:u8((s.enemy_kinds or {})[i] or 0) end
     w:u16(s.own_kills); w:u16(s.own_damage * 100)
-    for i = 1, A.QUICK_SLOTS do
-        local wand = s.wands[i] or {0, 0, 0, 0, 0}
-        w:u16(wand[1] * 100); w:u8(wand[2]); w:u8(wand[3]); w:u16(wand[4]); w:u8(wand[5])
-    end
+    for i = 1, A.QUICK_SLOTS do put_powers(w, s.wands[i] or A.NO_POWERS) end
     w:u8(#s.shots)
     for i = 1, A.SHOT_SLOTS do
         local shot = s.shots[i] or {dx = 0, dy = 0, vx = 0, vy = 0, blast = 0}
         w:i16(shot.dx * 10); w:i16(shot.dy * 10); w:i16(shot.vx); w:i16(shot.vy); w:u8(shot.blast)
+    end
+    w:u8(#s.items)
+    for i = 1, A.ITEM_SLOTS do
+        local item = s.items[i] or {dx = 0, dy = 0, kind = 0, price = 0, powers = A.NO_POWERS}
+        w:i16(item.dx * 10); w:i16(item.dy * 10); w:u8(item.kind); w:u16(item.price)
+        put_powers(w, item.powers)
     end
     local length = #w.bytes
     w.bytes[4], w.bytes[5] = length % 256, math.floor(length / 256)
@@ -387,6 +396,32 @@ function A.live_shots(player)
     return nearest(shots, A.SHOT_SLOTS)
 end
 
+local ITEM_KINDS = {wand = 0, potion = 1, perk = 2, card_action = 3, item_pickup = 5}
+
+function A.ground_items(player)
+    local wx, wy = EntityGetTransform(player)
+    local items, seen = {}, {}
+    for _, tag in ipairs({"wand", "potion", "perk", "card_action", "item_pickup"}) do
+        for _, ent in ipairs(EntityGetInRadiusWithTag(wx, wy, A.TARGET_RANGE, tag) or {}) do
+            local item = first(ent, "ItemComponent")
+            if item and not seen[ent] and EntityGetRootEntity(ent) == ent and not EntityHasTag(ent, "gold_nugget") then
+                seen[ent] = true
+                local x, y = EntityGetTransform(ent)
+                local dx, dy = x - wx, y - wy
+                local cost = first(ent, "ItemCostComponent")
+                local heals = tag == "item_pickup" and ComponentGetValue2(item, "auto_pickup")
+                table.insert(items, {
+                    dx = dx, dy = dy, dist = math.sqrt(dx ^ 2 + dy ^ 2),
+                    kind = heals and 4 or ITEM_KINDS[tag],
+                    price = cost and ComponentGetValue2(cost, "cost") or 0,
+                    powers = tag == "wand" and wand_powers(ent) or A.NO_POWERS,
+                })
+            end
+        end
+    end
+    return nearest(items, A.ITEM_SLOTS)
+end
+
 function A.sense(ctx)
     local M, player, room = ctx.model, ctx.player, ctx.room
     local wx, wy = EntityGetTransform(player)
@@ -420,7 +455,7 @@ function A.sense(ctx)
     local enemies, golds = A.live_targets(player, A.TARGET_RANGE)
     s.enemies_alive, s.gold_left = #enemies, #golds
     s.enemies, s.golds = nearest(enemies, A.ENEMY_SLOTS), nearest(golds, A.GOLD_SLOTS)
-    s.shots = A.live_shots(player)
+    s.shots, s.items = A.live_shots(player), A.ground_items(player)
     s.enemy_kinds = {}
     for i = 1, math.min(A.ENEMY_SLOTS, #s.enemies) do
         local ex, ey = EntityGetFirstHitboxCenter(s.enemies[i].entity)

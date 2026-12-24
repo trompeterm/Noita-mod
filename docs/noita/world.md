@@ -43,6 +43,7 @@ Shaping Φ is the depth below the mine entrance over 512, and minus the distance
 | Air left, flight energy | yes (`air`, `flight`) |
 | Nearby enemies / gold (slots) | yes, player-relative `dx, dy` |
 | Shots in flight within 160 px, and our own bombs | yes, the 6 nearest: relative `dx, dy`, velocity and blast radius |
+| Things on the ground within 160 px | yes, the 6 nearest: relative `dx, dy`, price, whether we can pay it, kind (wand, flask, perk, spell, heal, other), and for a wand what it can do |
 | `biome_id`, `depth`, `y`, hp, gold, mana, stains | yes |
 | `in_workshop` | yes (holy mountain shop) |
 | Held wand spell ids (hashed) | yes |
@@ -50,7 +51,7 @@ Shaping Φ is the depth below the mine entrance over 512, and minus the distance
 | Live 5×5 world materials | mines: `RaytraceSurfaces` air/rock/liquid at 16 px. Skills: editor `room.tiles`. No FFI `ChunkMap` |
 | ChunkMap material ids | no (Lua has no cheap cell read; `CellFactory_GetType` takes a **name**, not `(x,y)`) |
 | Which holy mountain (1st vs 7th) | not a field; infer from `y` / `biome_id` sequence |
-| Perk list, shop prices, collapse curse | no |
+| Which perk or spell lies there, collapse curse | no |
 
 `LuaJIT` FFI `ChunkMap` (Entangled Worlds) is how mods read a dense grid. This tree does not.
 
