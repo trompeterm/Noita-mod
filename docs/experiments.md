@@ -112,7 +112,24 @@ Every checkpoint played the same Mines worlds that none of them trained in, samp
 - n7-wand does worse in the Mines, including the two seeds that did not get stuck. Seed 2 almost never gets past 512.
 - n8-memory reaches the Holy Mountain about twice as often as n7-view at both points, and none of its lives got out of the bottom of it.
 - All 19 n8-far lives below the Holy Mountain at 4M come from seed 2 (23% of its lives). Seed 0 has none.
-- n8-far s1, n8-health s0 and n8-memory s1 stopped at 2.1M to 2.2M moves when their node ran out of memory. n8-health s2 has not started.
+- n8-far s1, n8-health s0 and n8-memory s1 stopped at 2.1M to 2.2M moves when their node ran out of memory. n8-health s2 ran on Dec 24, see below.
+
+### n9 and the third n8-health seed in unseen worlds (Dec 24)
+
+Jobs 317380 to 317383 (training, 7.3M to 7.6M moves) and 317486 to 317488 (tests). Same worlds and method as above, so the 2M and 4M rows compare with that table. The 7M rows use 112 worlds and have no n7-view or n8-memory to compare with. One world fewer at 2M because five lives are missing there.
+
+| Moves | Arm | Seeds | Worlds | Past 512 | Reached Holy Mountain | Below it | Kills per life | Holy Mountain against n7-view |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2M | n8-health | 3 | 68 | 78.9% | 17.2% | 1.5% | 4.7 | +5.9 [-4.4, +16.7] |
+| 2M | n9-memory_far | 3 | 68 | 71.1% | 12.7% | 0% | 4.5 | +1.5 [-7.4, +11.3] |
+| 4M | n8-health | 2 | 84 | 73.2% | 16.7% | 4.8% | 4.4 | +4.4 [-6.0, +14.1] |
+| 4M | n9-memory_far | 3 | 84 | 79.4% | 19.0% | 0.4% | 4.9 | +6.7 [-3.2, +17.1] |
+| 7M | n8-health (s2) | 1 | 112 | 85.7% | 30.4% | 25.9% | 5.9 | |
+| 7M | n9-memory_far | 3 | 112 | 81.5% | 26.2% | 0.3% | 5.9 | |
+
+- At 7M, 29 of the 34 n8-health s2 lives that reached the Holy Mountain got out of the bottom, and 8 got past y=2700. For n9-memory_far it was 1 of 88. One n8-health seed is not enough to credit the reward: single seeds of n7-view and n8-far also learned the exit.
+- n9-memory_far is not better than n8-memory at 2M or 4M, so the hypothesis is not supported.
+- The exit is about 800 px to the right of where agents arrive (x near 120 to 200). In training, n9-memory_far s2 spent most of its time there to the left, near x=-750. No reward points to the exit before the drop, apart from new cells.
 | n1-mixed | mixed start distribution | half the games in mine rooms, half in the Mines, from the first move | exploring starts (ch. 5.3) | mixing the two instead of ordering them | gets as deep as n1-rooms at equal moves |
 
 Changes in the shared commit, so they are not measured one by one: reward for a new deepest point instead of signed depth, 0.5 per enemy hp lost nearby, 0.03 per new 64 px cell, 26 memory inputs (cells visited nearby, distance below the deepest point), batches of 8192, `entropy_coef` 0.003, a floor in the input normaliser, and a starting bias towards keeping the held wand.
