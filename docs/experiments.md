@@ -91,6 +91,8 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | n10-view, n10-memory | same as n7-view and n8-memory | two more seeds of each (3 and 4), trained to about 7M moves | same | the recurrent layer | n8-memory's gain in reaching the Holy Mountain holds with more seeds and more moves |
 | n11-holy | exploring starts (ch. 5.3) | n7-view with 4 of the 16 games starting every life in the Holy Mountain, at one of two spots on the way to its exit (`holy_every = 4`) | the agent rarely sees the exit from a normal start | where a quarter of the lives start | from normal starts in unseen worlds, gets below the Holy Mountain more often than n7-view at equal moves, in every seed |
 | n11-memory_holy | exploring starts and partial observability | n8-memory with the same starts (`transfer_memory_holy.toml`) | same | where a quarter of the lives start, against n8-memory | reaches the Holy Mountain as often as n8-memory and gets below it more often |
+| n12-pickup | bug fix | n8-memory, but the interact button really picks a wand up. Before, Noita's screen for comparing wands paused the game, and the life ended as a crash (`transfer_memory.toml` at c85068b) | an action must do what the agent thinks it does | whether wands can be picked up | fewer lives end as a crash than in n8-memory, and it gets at least as deep |
+| n13-state | state design | n12-pickup, and the state also holds the 6 nearest shots that can hurt us (own bombs included), the 6 nearest things on the ground, and one input per area (`transfer_memory.toml` at 4b52213) | the state must hold what the choice depends on (ch. 3.5) | the three state changes together; if they help, each one gets its own arm | dies less by shots and own bombs than n12-pickup, and carries more wands |
 
 ### n7 and n8 in unseen worlds (Dec 23)
 
@@ -133,6 +135,23 @@ Jobs 317380 to 317383 (training, 7.3M to 7.6M moves) and 317486 to 317488 (tests
 | n1-mixed | mixed start distribution | half the games in mine rooms, half in the Mines, from the first move | exploring starts (ch. 5.3) | mixing the two instead of ordering them | gets as deep as n1-rooms at equal moves |
 
 Changes in the shared commit, so they are not measured one by one: reward for a new deepest point instead of signed depth, 0.5 per enemy hp lost nearby, 0.03 per new 64 px cell, 26 memory inputs (cells visited nearby, distance below the deepest point), batches of 8192, `entropy_coef` 0.003, a floor in the input normaliser, and a starting bias towards keeping the held wand.
+
+### What kills the agent, and a freeze on wands (Dec 24)
+
+n8-health s2 at 7M moves, 32 lives in unseen worlds, with every hit logged. Last 100 hp of damage per life:
+
+| Main cause of death | Lives (of 27 deaths) |
+| --- | --- |
+| Own explosion | 9 |
+| Enemy shot, fire shots included | 6 |
+| Explosion, not our own | 3 |
+| Toxic or radioactive liquid | 3 |
+| Melee | 2 |
+| Drowning, lava, fire, freezing vapour | 4 |
+
+The other 5 lives ended as 4 crashes and 1 stall. One agent and one seed, so the shares are rough.
+
+Pressing interact on a wand on the ground opened Noita's compare screen ("press E again to pick the wand"). The game is paused there, so the mod never ran again and after 10 s the life was counted as a crash. This happened every time, in every version up to 883911d, in fast mode and without it, so no agent before n12 could ever pick up or buy a wand. About 10% of the test lives of n8-health s2 ended as a crash; how many of those were wands is not known. Interact now calls `GamePickUpInventoryItem`, which also takes the price in gold and refuses a wand that costs too much. With four wands in the bag nothing is picked up.
 
 ### Results
 
