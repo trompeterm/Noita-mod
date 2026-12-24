@@ -16,6 +16,7 @@ A.ENEMY_SLOTS = 8
 A.GOLD_SLOTS = 4
 A.FLY_LEAD = 20
 A.HOLD_FRAMES = 30
+A.PICK_RADIUS = 14
 A.PIXEL = "mods/noita_rl/files/agent/pixel.png"
 
 A.REASON = {none = 0, success = 1, died = 2, left_room = 3, timeout = 4, won = 5}
@@ -273,11 +274,9 @@ function A.wand_spells(player)
     local wand = inventory and ComponentGetValue2(inventory, "mActiveItem")
     local out = {}
     if not wand or wand == 0 then return out end
-    local spells = EntityGetComponent(wand, "ItemActionComponent")
-    if not spells then return out end
-    for i = 1, math.min(A.WAND_SPELLS, #spells) do
-        local id = ComponentGetValue2(spells[i], "action_id") or ""
-        out[i] = spell_vocab(id)
+    for _, card in ipairs(EntityGetAllChildren(wand) or {}) do
+        local spell = #out < A.WAND_SPELLS and first(card, "ItemActionComponent")
+        if spell then out[#out + 1] = spell_vocab(ComponentGetValue2(spell, "action_id") or "") end
     end
     return out
 end
@@ -462,6 +461,21 @@ function A.polar_aim(aim_bin, aim_r)
     return math.cos(theta), math.sin(theta), r
 end
 
+function A.take_wand(player)
+    local x, y = EntityGetTransform(player)
+    local carried = 0
+    for _, item in ipairs(quick_items(quick_inventory(player))) do
+        if item_kind(item) == 1 then carried = carried + 1 end
+    end
+    for _, wand in ipairs(EntityGetInRadiusWithTag(x, y, A.PICK_RADIUS, "wand") or {}) do
+        if EntityGetRootEntity(wand) == wand then
+            if carried < A.QUICK_SLOTS then GamePickUpInventoryItem(player, wand) end
+            return true
+        end
+    end
+    return false
+end
+
 function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
     local held, mask = A.read_buttons(from_mask)
     aim_bin, aim_r = aim_bin or 0, aim_r or 0
@@ -496,7 +510,8 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
         ComponentSetValue2(controls, "mButtonDownDelayLineFire", 1)
     end
     set("mButtonDownKick", "kick", held.kick == true)
-    set("mButtonDownInteract", "interact", held.interact == true)
+    local took = held.interact and not state.down.interact and A.take_wand(player)
+    set("mButtonDownInteract", "interact", held.interact == true and not took)
     set("mButtonDownRightClick", "spray", held.spray == true)
     set("mButtonDownThrow", "throw", held.throw == true)
     local ax, ay, radius = A.polar_aim(aim_bin, aim_r)
