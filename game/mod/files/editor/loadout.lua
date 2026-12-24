@@ -7,6 +7,7 @@ local function noita_rl_clear_inventory(player_entity, inventory)
 	end
 	for _, item_entity in ipairs(inventory_items) do
 		GameKillInventoryItem(player_entity, item_entity)
+		EntityRemoveFromParent(item_entity)
 	end
 end
 
