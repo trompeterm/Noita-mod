@@ -87,6 +87,28 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | n8-far | discount (ch. 3.3) | n7-view with `gamma` 0.999: rewards count for about 67 s instead of 13 s | the return should cover what the choice affects | `gamma` | gets deeper and dies less than n7-view at equal moves; e13 and e15 saw no gain, but those agents could not aim |
 | n8-health | reward design | n7-view, but health is worth `2 * sqrt(hp / 4)`: losing all of it costs 2 instead of 0.8, the last quarter costs 1, and healing pays (`health = true`) | reward says what, not how (ch. 3.2) | the health part of the reward | dies less and kills more per life than n7-view, at some cost in depth early on |
 | n8-memory | partial observability (ch. 17.3) | n7-view with a recurrent layer of 128 units for the policy and the value, trained on spans of 32 moves (`memory = true`) | state built from the history | the recurrent layer | gets deeper than n7-view at equal moves |
+
+### n7 and n8 in unseen worlds (Dec 23)
+
+Every checkpoint played the same Mines worlds that none of them trained in, sampling its actions, one life per world. The worlds are the ones all checkpoints of that row group finished before the job ended. Moves are total moves, so n7-wand has a quarter fewer Mines moves than the others. The interval is a 95% bootstrap over seeds and worlds against n7-view. With one to three seeds these intervals are rough.
+
+| Moves | Arm | Seeds | Worlds | Past 512 | By seed | Reached Holy Mountain | Below it | Kills per life | Past 512 against n7-view | Holy Mountain against n7-view |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2M | n7-view | 3 | 69 | 69.1% | 46, 81, 80 | 11.1% | 0.5% | 3.9 | | |
+| 2M | n7-wand | 3 | 69 | 41.5% | 61, 62, 1 | 2.4% | 0% | 2.3 | -27.5 [-65.2, +7.7] | -8.7 [-17.4, -1.0] |
+| 2M | n8-far | 3 | 69 | 64.3% | 54, 74, 65 | 11.6% | 0% | 4.0 | -4.8 [-25.1, +18.4] | +0.5 [-10.6, +13.0] |
+| 2M | n8-health | 2 | 69 | 80.4% | 81, 80 | 18.1% | 0% | 4.8 | +11.4 [-6.5, +33.3] | +7.0 [-3.6, +17.9] |
+| 2M | n8-memory | 3 | 69 | 78.7% | 81, 83, 72 | 20.3% | 0% | 4.7 | +9.7 [-8.7, +31.9] | +9.2 [+0.0, +19.3] |
+| 4M | n7-view | 3 | 84 | 76.6% | 75, 77, 77 | 12.3% | 2.4% | 4.5 | | |
+| 4M | n7-wand | 3 | 84 | 36.9% | 48, 60, 4 | 2.4% | 0% | 2.1 | -39.7 [-73.0, -14.3] | -9.9 [-18.3, -2.8] |
+| 4M | n8-far | 2 | 84 | 74.4% | 62, 87 | 16.1% | 11.3% | 4.9 | -2.2 [-22.2, +15.9] | +3.8 [-10.7, +19.0] |
+| 4M | n8-health | 1 | 84 | 76.2% | 76 | 17.9% | 1.2% | 4.6 | -0.4 [-11.1, +9.9] | +5.6 [-5.2, +14.7] |
+| 4M | n8-memory | 2 | 84 | 79.8% | 82, 77 | 25.6% | 0% | 5.5 | +3.2 [-7.1, +13.1] | +13.3 [+3.2, +24.2] |
+
+- n7-wand does worse in the Mines, including the two seeds that did not get stuck. Seed 2 almost never gets past 512.
+- n8-memory reaches the Holy Mountain about twice as often as n7-view at both points, and none of its lives got out of the bottom of it.
+- All 19 n8-far lives below the Holy Mountain at 4M come from seed 2 (23% of its lives). Seed 0 has none.
+- n8-far s1, n8-health s0 and n8-memory s1 stopped at 2.1M to 2.2M moves when their node ran out of memory. n8-health s2 has not started.
 | n1-mixed | mixed start distribution | half the games in mine rooms, half in the Mines, from the first move | exploring starts (ch. 5.3) | mixing the two instead of ordering them | gets as deep as n1-rooms at equal moves |
 
 Changes in the shared commit, so they are not measured one by one: reward for a new deepest point instead of signed depth, 0.5 per enemy hp lost nearby, 0.03 per new 64 px cell, 26 memory inputs (cells visited nearby, distance below the deepest point), batches of 8192, `entropy_coef` 0.003, a floor in the input normaliser, and a starting bias towards keeping the held wand.
