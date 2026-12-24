@@ -208,7 +208,7 @@ M.mines_rewards = {
 }
 
 M.mines_door = {885, -25}
-M.holy_starts = {{-677, 1340}, {-450, 1350}, {-100, 1400}, {80, 1400}}
+M.holy_starts = {{-677, 1340}, {-450, 1350}}
 M.room_door = {628, 96}
 
 function M.is_mine_room(room)
