@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+TEXT_ADDRESS = 0x400C00
+
 PATCHES = {
     "nowait": [("66 0f 2f d0 76 67 8b 07", "66 0f 2f d0 eb 67 8b 07")],
     "noswap": [
@@ -31,21 +33,55 @@ PATCHES = {
     "notiles": [
         (
             (
-                "55 8b ec 6a ff 68 18 42 e4 00 64 a1 00 00 00 00 50 83 ec 78 a1 00 20 15 01 33 "
-                "c5 89 45 ec 53 56 57 50 8d 45 f4 64 a3 00 00 00 00 89 4d"
+                "55 8b ec 6a ff 68 18 42 e4 00 64 a1 00 00 00 00 50 83 ec 78 a1 00 20 15 01 33 c5 "
+                "89 45 ec 53 56 57 50 8d 45 f4 64 a3 00 00 00 00 89 4d"
             ),
             (
-                "c2 04 00 03 44 24 60 03 8c 24 90 00 00 00 51 50 8b 4f 20 8b 01 ff 50 0c 89 c1 "
-                "e8 61 8c 17 00 8b 08 31 c0 85 c9 74 05 8b 01 ff 50 08 c3"
+                "c2 04 00 6a ff 68 18 42 e4 00 64 a1 00 00 00 00 50 83 ec 78 a1 00 20 15 01 33 c5 "
+                "89 45 ec 53 56 57 50 8d 45 f4 64 a3 00 00 00 00 89 4d"
+            ),
+        ),
+    ],
+    "lookups": [
+        (
+            (
+                "a1 00 20 15 01 33 c4 89 44 24 48 53 56 57 a1 00 20 15 01 33 c4 50 8d 44 24 60 64 "
+                "a3 00 00 00 00 8b f9 e8 32 9e 4d 00 8b d8 8d"
+            ),
+            (
+                "03 44 24 60 03 8c 24 90 00 00 00 51 50 8b 4f 20 8b 01 ff 50 0c 89 c1 e8 4d f5 43 "
+                "00 8b 08 31 c0 85 c9 74 05 8b 01 ff 50 08 c3"
             ),
         ),
         (
             "0f af ca 03 c8 8b 44 24 24 8b 40 18 8b 04 88 85 c0",
-            "e8 73 fd 00 00 eb 08 24 24 8b 40 18 8b 04 88 85 c0",
+            "e8 87 94 d4 ff eb 08 24 24 8b 40 18 8b 04 88 85 c0",
         ),
         (
             "8b 0f 0f af ca 03 c8 8b 47 18 8b 04 88 eb 2a",
             "03 45 e8 03 55 e4 eb 07 47 18 8b 04 88 eb 2a",
+        ),
+    ],
+    "tilerandom": [
+        (
+            (
+                "44 24 14 50 ff 15 64 70 f0 00 8b 4c 24 14 2b 0d b8 6f 20 01 8b 54 24 18 1b 15 bc "
+                "6f 20 01 e8 ab 13 9a 00 f2 0f 5e 05 a0 6f 20 01 f2 0f 11 44 24 24 f2 0f 5c 47 08 "
+                "f2 0f 11 44 24 1c f2 0f 10 05 c8 40 05 01 f2 0f 11 44"
+            ),
+            (
+                "ff 35 1c 74 20 01 ff 35 20 74 20 01 ff 35 24 74 20 01 ff 35 00 1d 15 01 ff 35 04 "
+                "1d 15 01 ff 74 24 18 e8 98 68 2c 00 8f 05 04 1d 15 01 8f 05 00 1d 15 01 8f 05 24 "
+                "74 20 01 8f 05 20 74 20 01 8f 05 1c 74 20 01 c2 04 00"
+            ),
+        ),
+        (
+            "e8 e7 00 00 00 5f 5e 5b",
+            "e8 28 98 d3 ff 5f 5e 5b",
+        ),
+        (
+            "cf e8 0e 00 00 00 5f 5e 5b",
+            "cf e8 4f 97 d3 ff 5f 5e 5b",
         ),
     ],
     "fastgrid": [
@@ -190,3 +226,12 @@ def patch_exe(exe: bytes, names: "Iterable[str]") -> bytes:
                 raise ValueError(msg)
             exe = exe.replace(old, new)
     return exe
+
+
+def undo_edits(exe: bytes, names: "Iterable[str]") -> list[tuple[int, bytes, bytes]]:
+    edits = []
+    for name in names:
+        for texts in PATCHES[name]:
+            old, new = map(bytes.fromhex, texts)
+            edits.append((TEXT_ADDRESS + exe.index(old), new, old))
+    return edits

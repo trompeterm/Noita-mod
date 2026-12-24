@@ -189,7 +189,7 @@ _rosie_job() {
   PYDEPS=/scratch/home/.local/lib/python3.12/site-packages
   OUT_ARGS=()
   case "${1:-}" in
-    train|play|dump-obs|dump-obs-all|verify|evaluate|record)
+    train|play|dump-obs|dump-obs-all|verify|evaluate|record|replay)
       OUT_ARGS=(--output "output/runs/$RUN")
       ;;
   esac
@@ -377,6 +377,14 @@ record)
   fi
   ;;
 
+replay)
+  : "${RUN_DIR:?set RUN_DIR to a run folder}" "${STEP:?set STEP to a step in its trace.csv}"
+  NAME=${NAME:-replay}
+  GPU=0
+  export SINGULARITY_BIND="$(realpath "$RUN_DIR"):/replayed:ro"
+  _rosie_job replay /replayed "$STEP" ${EXTRA:-}
+  ;;
+
 play)
   rosie_default_gpu
   NAME=${NAME:-play}
@@ -390,7 +398,7 @@ build-image)
   ;;
 
 *)
-  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record|play]" >&2
+  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record|replay|play]" >&2
   echo "  sbatch rosie          train (default)" >&2
   echo "  sbatch rosie dump       live dump-obs one course (COURSE=flat|lava|water|enemies)" >&2
   echo "  WORLD=mines sbatch rosie dump EXTRA='--video'  vanilla mines spawn" >&2

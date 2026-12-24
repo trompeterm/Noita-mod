@@ -18,6 +18,7 @@ from noita_rl.cli.ops import (
     settings_show,
 )
 from noita_rl.cli.play_cmd import play
+from noita_rl.cli.replay_cmd import replay
 from noita_rl.cli.rooms import ENCODE_NAMES
 from noita_rl.cli.rooms import bank_cmd as room_bank
 from noita_rl.cli.rooms import encode_room as room_encode
@@ -147,6 +148,7 @@ app.command(benchmark)
 app.command(dump_obs)
 app.command(dump_obs_all)
 app.command(record)
+app.command(replay)
 app.command(verify)
 app.command(headless)
 app.command(mlflow_import)

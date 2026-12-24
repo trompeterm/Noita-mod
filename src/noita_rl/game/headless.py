@@ -179,6 +179,10 @@ class HeadlessGame:
     def step(self, command: StepCommand) -> "AgentPacket":
         return self._act(command)
 
+    def start_drawing(self) -> None:
+        self._instance.start_drawing()
+        self.step_timeout_s = 60.0
+
     def close(self) -> None:
         self.channel = None
         self._instance.close()
