@@ -43,6 +43,7 @@ from noita_rl.combat import (
     polar_aim_unit,
 )
 from noita_rl.env import CourseEnv
+from noita_rl.env_params import HeadlessEnvParams
 from noita_rl.episode import CourseProgress, step_from_packets
 from noita_rl.game.channel import ACT_FILE, OBS_FILE, FileChannel, button_mask
 from noita_rl.game.dump import (
@@ -58,6 +59,7 @@ from noita_rl.game.exe_patch import PATCHES, patch_exe
 from noita_rl.game.fixture import build_packet_bytes, self_check
 from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.headless_instance import NoitaInstance
+from noita_rl.game.session import open_headless
 from noita_rl.game.sim import SimGame
 from noita_rl.game.step import StepCommand
 from noita_rl.settings import Settings
@@ -498,6 +500,15 @@ def test_world_seed() -> None:
     check("gym.world_seed_new", env.reset()[1]["seed"] != first["seed"])
 
 
+def test_holy_starts() -> None:
+    params = HeadlessEnvParams(world="mines", holy_every=4)
+    games = [open_headless(_scratch, _scratch / "holy", params, index=i).game for i in range(8)]
+    spots = [game._instance.holy for game in games]
+    check("headless.holy_every", spots == [True, False, False, False] * 2, str(spots))
+    off = open_headless(_scratch, _scratch / "holy", HeadlessEnvParams(world="mines"), index=0)
+    check("headless.holy_off", not off.game._instance.holy)
+
+
 def test_stall_limit() -> None:
     env = CourseEnv(SimGame(_scratch / "stall"), action_repeat=4, stall_limit=3)
     env.reset(seed=0)
@@ -904,6 +915,7 @@ def main() -> int:
     test_trainer()
     test_gym_space_contains()
     test_world_seed()
+    test_holy_starts()
     test_stall_limit()
     test_crash_count()
     test_workshop_step()

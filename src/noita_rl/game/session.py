@@ -55,6 +55,7 @@ def open_headless(
         fast=params.fast,
         fight=params.fight,
         health=params.health,
+        holy=world == "mines" and params.holy_every > 0 and index % params.holy_every == 0,
     )
     return CourseEnv(
         HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0),

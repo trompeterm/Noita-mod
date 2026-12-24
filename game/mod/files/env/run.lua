@@ -205,6 +205,9 @@ function NoitaRun.start_room(from_snapshot)
     if mines then
         local x, y = EntityGetTransform(E.player)
         if not E.mines_spawn then
+            if ModSettingGet("noita_rl.holy") then
+                x, y = unpack(M.holy_starts[ModSettingGet("noita_rl.world_seed") % #M.holy_starts + 1])
+            end
             E.mines_spawn = {x = x, y = y}
         end
         EntitySetTransform(E.player, E.mines_spawn.x, E.mines_spawn.y)

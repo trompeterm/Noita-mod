@@ -41,6 +41,7 @@ class NoitaInstance:
         fast: bool = False,
         fight: bool = False,
         health: bool = False,
+        holy: bool = False,
         log: "Callable[[str], None]" = print,
     ) -> None:
         self.game_dir = Path(game_dir)
@@ -55,6 +56,7 @@ class NoitaInstance:
         self.fast = fast
         self.fight = fight
         self.health = health
+        self.holy = holy
         self.mod_source = Path(mod_source)
         self.shared = self.workdir.parent / "noita_rl_shared"
         self.prefix_template = Path(prefix_template or self.shared / "wine_prefix_template")
@@ -144,6 +146,7 @@ class NoitaInstance:
         extra: dict[str, Value] = {"noita_rl.channel": ".", "noita_rl.world": self.world}
         extra["noita_rl.fight"] = self.fight
         extra["noita_rl.health"] = self.health
+        extra["noita_rl.holy"] = self.holy
         if self.world_seed is not None:
             extra["noita_rl.world_seed"] = float(self.world_seed)
         provision(
