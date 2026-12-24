@@ -87,6 +87,7 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | n8-far | discount (ch. 3.3) | n7-view with `gamma` 0.999: rewards count for about 67 s instead of 13 s | the return should cover what the choice affects | `gamma` | gets deeper and dies less than n7-view at equal moves; e13 and e15 saw no gain, but those agents could not aim |
 | n8-health | reward design | n7-view, but health is worth `2 * sqrt(hp / 4)`: losing all of it costs 2 instead of 0.8, the last quarter costs 1, and healing pays (`health = true`) | reward says what, not how (ch. 3.2) | the health part of the reward | dies less and kills more per life than n7-view, at some cost in depth early on |
 | n8-memory | partial observability (ch. 17.3) | n7-view with a recurrent layer of 128 units for the policy and the value, trained on spans of 32 moves (`memory = true`) | state built from the history | the recurrent layer | gets deeper than n7-view at equal moves |
+| n9-memory_far | partial observability and discount (ch. 17.3, 3.3) | n8-memory with `gamma` 0.999 (`transfer_memory_far.toml`) | a longer return only helps if the state holds what led up to it | `gamma` against n8-memory, the recurrent layer against n8-far | reaches the Holy Mountain as often as n8-memory and gets below it more often than n8-far at equal moves |
 
 ### n7 and n8 in unseen worlds (Dec 23)
 
