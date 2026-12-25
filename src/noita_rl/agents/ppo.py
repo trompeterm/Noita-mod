@@ -60,7 +60,9 @@ _MAX_DIFFICULTY = 3.0
 _TARGET_KL_MULT = 1.5
 _COUNT_BIN = 64.0
 _HEALTH_INDEX = 2
-_DANGER_MOVES = 64
+_DEPTH_INDEX = 14
+_AHEAD_MOVES = (8, 32, 64)
+_AHEAD_NAMES = [f"{name}_{n}" for name in ("lost", "dealt", "depth") for n in _AHEAD_MOVES]
 _HEAD_NAMES = ("move", "vertical", "aim", "reach", "fire", "alt", "wand")
 
 
@@ -105,7 +107,7 @@ class _Batch:
     old_val: torch.Tensor
     chunks: list[np.ndarray]
     starts: torch.Tensor | None
-    lost: torch.Tensor
+    goals: torch.Tensor
     known: torch.Tensor
 
     def recall(self, picked: np.ndarray) -> tuple[torch.Tensor, list[int]] | None:
@@ -114,19 +116,30 @@ class _Batch:
         return self.starts[picked], [len(self.chunks[k]) for k in picked]
 
 
-def health_ahead(steps: list[Transition]) -> tuple[np.ndarray, np.ndarray]:
+def outlook(steps: list[Transition]) -> tuple[np.ndarray, np.ndarray]:
     count = len(steps)
+    start = np.arange(count)
     ends = np.empty(count, dtype=np.int64)
-    known = np.zeros(count, dtype=bool)
-    end, died = count, False
+    died = np.zeros(count, dtype=bool)
+    end, dead = count, False
     for t in reversed(range(count)):
         if steps[t].done:
-            end, died = t + 1, steps[t].terminated
-        ends[t] = min(t + _DANGER_MOVES, end)
-        known[t] = died or t + _DANGER_MOVES <= end
-    drops = [max(0.0, float(s.obs[_HEALTH_INDEX] - s.next_obs[_HEALTH_INDEX])) for s in steps]
-    total = np.concatenate([[0.0], np.cumsum(drops)])
-    return np.minimum(total[ends] - total[:-1], 1.0), known
+            end, dead = t + 1, steps[t].terminated
+        ends[t], died[t] = end, dead
+    before = np.asarray([step.obs[[_HEALTH_INDEX, _DEPTH_INDEX]] for step in steps])
+    after = np.asarray([step.next_obs[[_HEALTH_INDEX, _DEPTH_INDEX]] for step in steps])
+    dealt = [0.0] * count
+    for t in range(1, count):
+        earlier = 0.0 if steps[t - 1].done else steps[t - 1].info["telemetry"].own_damage
+        dealt[t] = steps[t].info["telemetry"].own_damage - earlier
+    hurt = np.maximum(before[:, 0] - after[:, 0], 0.0)
+    lost, hits = (np.concatenate([[0.0], np.cumsum(x)]) for x in (hurt, dealt))
+    stops = [np.minimum(start + moves, ends) for moves in _AHEAD_MOVES]
+    goals = [lost[stop] - lost[:-1] for stop in stops]
+    goals += [hits[stop] - hits[:-1] for stop in stops]
+    goals += [after[stop - 1, 1] - before[:, 1] for stop in stops]
+    known = [died | (start + moves <= ends) for moves in _AHEAD_MOVES] * 3
+    return np.clip(np.stack(goals, axis=1), 0.0, 1.0), np.stack(known, axis=1)
 
 
 def mlp(sizes: list[int]) -> nn.Sequential:
@@ -241,9 +254,11 @@ class PpoAgent(Agent):
             params.extend(self.skill_heads.parameters())
         if self.memory is not None:
             params.extend(self.memory.parameters())
-        self.danger = nn.Linear(hidden, 1) if self.config["danger"] > 0 else None
-        if self.danger is not None:
-            params.extend(self.danger.parameters())
+        self.foresight = (
+            nn.Linear(hidden, len(_AHEAD_NAMES)) if self.config["foresight"] > 0 else None
+        )
+        if self.foresight is not None:
+            params.extend(self.foresight.parameters())
         self._learnable = params
         self.optimizer = torch.optim.Adam(params, lr=self.config["learning_rate"])
         self.generator = torch.Generator().manual_seed(seed)
@@ -269,13 +284,13 @@ class PpoAgent(Agent):
             hidden = hidden + self._remember(hidden, *recall)
         return hidden
 
-    def _danger_loss(
-        self, hidden: torch.Tensor, lost: torch.Tensor, known: torch.Tensor
+    def _foresight_loss(
+        self, hidden: torch.Tensor, goals: torch.Tensor, known: torch.Tensor
     ) -> torch.Tensor:
-        if self.danger is None or not known.any():
+        if self.foresight is None or not known.any():
             return torch.zeros(())
-        guess = self.danger(hidden[known]).squeeze(-1)
-        return nn.functional.binary_cross_entropy_with_logits(guess, lost[known])
+        guess = self.foresight(hidden)[known]
+        return nn.functional.binary_cross_entropy_with_logits(guess, goals[known])
 
     def _logits(self, hidden: torch.Tensor, obs: torch.Tensor) -> list[torch.Tensor]:
         logits = [head(hidden) for head in self.heads]
@@ -521,7 +536,8 @@ class PpoAgent(Agent):
         extra_t = self._extras(infos)
         skills = self._skill_ids(infos)
         chunks, starts = self._chunks(windows)
-        ahead = [health_ahead(window) for window in windows]
+        ahead = [outlook(window) for window in windows] if self.foresight is not None else []
+        blank = np.zeros((len(observations), 0))
         batch = _Batch(
             obs=obs,
             act=act,
@@ -534,8 +550,10 @@ class PpoAgent(Agent):
             old_val=torch.empty(0),
             chunks=chunks,
             starts=starts,
-            lost=torch.as_tensor(np.concatenate([a[0] for a in ahead]), dtype=torch.float32),
-            known=torch.as_tensor(np.concatenate([a[1] for a in ahead])),
+            goals=torch.as_tensor(
+                np.concatenate([a[0] for a in ahead] or [blank]), dtype=torch.float32
+            ),
+            known=torch.as_tensor(np.concatenate([a[1] for a in ahead] or [blank]) > 0),
         )
         with torch.no_grad():
             hidden = self._hidden(obs, batch.recall(np.arange(len(chunks))))
@@ -586,7 +604,8 @@ class PpoAgent(Agent):
                 policy_loss
                 + self.config["value_coef"] * value_loss
                 - self.config["entropy_coef"] * entropies.mean()
-                + self.config["danger"] * self._danger_loss(hidden, batch.lost[mb], batch.known[mb])
+                + self.config["foresight"]
+                * self._foresight_loss(hidden, batch.goals[mb], batch.known[mb])
             )
             self.optimizer.zero_grad()
             loss.backward()
@@ -621,14 +640,16 @@ class PpoAgent(Agent):
             recall = batch.recall(np.arange(len(batch.chunks)))
             hidden = self._hidden(batch.obs, recall)
             logits = self._logits(hidden, batch.obs)[:COMBAT_HEADS]
-            danger = {}
-            if self.danger is not None and batch.known.any():
-                lost = batch.lost[batch.known]
-                constant = nn.functional.binary_cross_entropy(lost.mean().expand(len(lost)), lost)
-                danger = {
-                    "danger_loss": float(self._danger_loss(hidden, batch.lost, batch.known)),
-                    "danger_constant": float(constant),
-                }
+            foresight = {}
+            if self.foresight is not None:
+                guesses = torch.sigmoid(self.foresight(hidden))
+                for index, name in enumerate(_AHEAD_NAMES):
+                    known = batch.known[:, index]
+                    goal = batch.goals[known, index]
+                    missed = ((guesses[known, index] - goal) ** 2).mean()
+                    foresight[f"foresight/{name}"] = 1.0 - float(
+                        missed / (goal.var(correction=0) + _VAR_EPS)
+                    )
             spread = [
                 float(self.torch.distributions.Categorical(logits=logit).entropy().mean())
                 for logit in logits
@@ -644,7 +665,7 @@ class PpoAgent(Agent):
             "batch_steps": float(len(batch.ret)),
             "lr": lr,
             "kl_stop": stopped,
-            **danger,
+            **foresight,
             **{f"entropy/{name}": e for name, e in zip(_HEAD_NAMES, spread, strict=True)},
             "action/move_idle": float((move == MOVE_IDLE).float().mean()),
             "action/move_left": float((move == MOVE_LEFT).float().mean()),
@@ -663,8 +684,8 @@ class PpoAgent(Agent):
             state["skill_heads"] = self.skill_heads.state_dict()
         if self.memory is not None:
             state["memory"] = self.memory.state_dict()
-        if self.danger is not None:
-            state["danger"] = self.danger.state_dict()
+        if self.foresight is not None:
+            state["foresight"] = self.foresight.state_dict()
         state["rms_mean"] = self.torch.as_tensor(self._rms.mean)
         state["rms_var"] = self.torch.as_tensor(self._rms.var)
         state["rms_count"] = self.torch.tensor(self._rms.count)
@@ -680,8 +701,8 @@ class PpoAgent(Agent):
             self.skill_heads.load_state_dict(state["skill_heads"])
         if self.memory is not None:
             self.memory.load_state_dict(state["memory"])
-        if self.danger is not None:
-            self.danger.load_state_dict(state["danger"])
+        if self.foresight is not None:
+            self.foresight.load_state_dict(state["foresight"])
         self.optimizer.load_state_dict(state["optimizer"])
         if "rms_mean" in state:
             self._rms.mean = state["rms_mean"].detach().cpu().numpy().astype(np.float64)

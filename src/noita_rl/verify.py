@@ -8,12 +8,13 @@ import time
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import torch
 
 from noita_rl.agents.base import Transition
-from noita_rl.agents.ppo import _mean_present, aim_blocked, health_ahead, mlp
+from noita_rl.agents.ppo import _mean_present, aim_blocked, mlp, outlook
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import agent_class
 from noita_rl.catalog.cave import (
@@ -787,40 +788,49 @@ def test_ppo_memory() -> None:
     env.close()
 
 
-def test_ppo_danger() -> None:
-    def window(count: int, drops: dict[int, float], ends: dict[int, bool]) -> list[Transition]:
-        steps = []
-        health = 1.0
-        for t in range(count):
-            before = np.array([0.0, 0.0, health], dtype=np.float32)
-            health -= drops.get(t, 0.0)
-            after = np.array([0.0, 0.0, health], dtype=np.float32)
-            terminated = ends.get(t, False)
-            steps.append(
-                Transition(before, before, 0.0, after, terminated, t in ends and not terminated)
-            )
-            health = 1.0 if t in ends else health
-        return steps
+def _outlook_window() -> list[Transition]:
+    steps = []
+    health, dealt = 1.0, 0.0
+    for t in range(300):
+        before, after = np.zeros((2, 15), dtype=np.float32)
+        before[2], before[14] = health, t / 512
+        health -= {70: 0.25, 99: 0.75}.get(t, 0.0)
+        dealt += {40: 0.5, 120: 0.25}.get(t, 0.0)
+        after[2], after[14] = health, (t + 1) / 512
+        info = {"telemetry": SimpleNamespace(own_damage=dealt)}
+        died, cut = {99: (True, False), 199: (False, True)}.get(t, (False, False))
+        steps.append(Transition(before, before, 0.0, after, died, cut, info))
+        if died or cut:
+            health, dealt = 1.0, 0.0
+    return steps
 
-    lost, known = health_ahead(window(300, {70: 0.25, 99: 0.75}, {99: True, 199: False}))
-    check("ppo.danger_ahead", np.allclose(lost[[6, 7, 36, 71]], [0.0, 0.25, 1.0, 0.75]))
-    check("ppo.danger_death_known", bool(known[:100].all()))
-    check("ppo.danger_next_life", not lost[100:].any())
-    check("ppo.danger_cut", bool(known[136]) and not known[137:200].any())
-    check("ppo.danger_window_end", bool(known[236]) and not known[237:].any())
-    env = _sim_env(_scratch / "danger", 4)
-    config = {"hidden": 32, "num_steps": 128, "epochs": 4, "memory": True, "danger": 0.1}
+
+def test_ppo_foresight() -> None:
+    goals, known = outlook(_outlook_window())
+    check("ppo.foresight_lost", np.allclose(goals[[6, 7, 36, 71], 2], [0.0, 0.25, 1.0, 0.75]))
+    check("ppo.foresight_near", np.allclose(goals[[62, 63, 70, 71], 0], [0.0, 0.25, 0.25, 0.0]))
+    check("ppo.foresight_dealt", np.allclose(goals[[8, 9, 40, 41], 4], [0.0, 0.5, 0.5, 0.0]))
+    check("ppo.foresight_dealt_next", np.allclose(goals[[99, 100, 121], 5], [0.0, 0.25, 0.0]))
+    check("ppo.foresight_depth", np.allclose(goals[[0, 0, 90], [6, 8, 8]] * 512, [8, 64, 10]))
+    check("ppo.foresight_death_known", bool(known[:100].all()))
+    check("ppo.foresight_cut", bool(known[136, 2]) and not known[137:200, 2].any())
+    check("ppo.foresight_window_end", bool(known[292, 0]) and not known[293:].any())
+    env = _sim_env(_scratch / "foresight", 4)
+    config = {"hidden": 32, "num_steps": 128, "epochs": 4, "memory": True, "foresight": 0.3}
     agent = agent_class("ppo")(env.observation_space, env.action_space, config, 0)
     obs = np.random.default_rng(0).normal(size=(129, env.observation_space.shape[0]))
     obs = obs.astype(np.float32)
     for step in range(128):
         action = agent.act_batch(obs[step : step + 1], [0])[0]
+        info = {"telemetry": SimpleNamespace(own_damage=0.0)}
         agent.observe(
-            Transition(obs[step], action, 0.0, obs[step + 1], terminated=False, truncated=False)
+            Transition(
+                obs[step], action, 0.0, obs[step + 1], terminated=False, truncated=False, info=info
+            )
         )
-    before = agent.danger.weight.clone()
+    before = agent.foresight.weight.clone()
     stats = agent.update()
-    check("ppo.danger_learns", not torch.equal(before, agent.danger.weight), str(stats))
+    check("ppo.foresight_learns", not torch.equal(before, agent.foresight.weight), str(stats))
     env.close()
 
 
@@ -969,7 +979,7 @@ def main() -> int:
     test_ppo_empty_slots()
     test_ppo_uneven_games()
     test_ppo_memory()
-    test_ppo_danger()
+    test_ppo_foresight()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()

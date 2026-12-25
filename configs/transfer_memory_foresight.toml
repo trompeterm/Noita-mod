@@ -3,7 +3,7 @@ num_envs = 16
 steps = 1000000
 seed = 0
 checkpoint_every = 250000
-name = "transfer-memory-danger"
+name = "transfer-memory-foresight"
 
 [headless]
 course = "flat"
@@ -28,4 +28,4 @@ minibatch_size = 512
 max_grad_norm = 0.5
 skill_critic = false
 memory = true
-danger = 0.1
+foresight = 0.3
