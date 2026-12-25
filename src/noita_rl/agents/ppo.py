@@ -63,6 +63,8 @@ _COUNT_BIN = 64.0
 _HEALTH_INDEX = 2
 _DEPTH_INDEX = 14
 _AHEAD_MOVES = (8, 32, 64)
+_AHEAD_BIAS = -4.0
+_AHEAD_SPREAD = 1e-3
 _AHEAD_NAMES = [f"{name}_{n}" for name in ("lost", "dealt", "depth") for n in _AHEAD_MOVES]
 _HEAD_NAMES = ("move", "vertical", "aim", "reach", "fire", "alt", "wand")
 
@@ -260,6 +262,8 @@ class PpoAgent(Agent):
             nn.Linear(hidden, len(_AHEAD_NAMES)) if self.config["foresight"] > 0 else None
         )
         if self.foresight is not None:
+            nn.init.zeros_(self.foresight.weight)
+            nn.init.constant_(self.foresight.bias, _AHEAD_BIAS)
             params.extend(self.foresight.parameters())
         self._learnable = params
         self.optimizer = torch.optim.Adam(params, lr=self.config["learning_rate"])
@@ -650,7 +654,7 @@ class PpoAgent(Agent):
                     goal = batch.goals[known, index]
                     missed = ((guesses[known, index] - goal) ** 2).mean()
                     foresight[f"foresight/{name}"] = 1.0 - float(
-                        missed / (goal.var(correction=0) + _VAR_EPS)
+                        missed / (goal.var(correction=0) + _AHEAD_SPREAD)
                     )
             spread = [
                 float(self.torch.distributions.Categorical(logits=logit).entropy().mean())
