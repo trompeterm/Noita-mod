@@ -25,7 +25,7 @@ A.NO_POWERS = {0, 0, 0, 0, 0}
 A.BIG_BLAST = 20
 A.FLY_LEAD = 20
 A.HOLD_FRAMES = 30
-A.PICK_RADIUS = 14
+A.PICK_RADIUS = 24
 A.PIXEL = "mods/noita_rl/files/agent/pixel.png"
 
 A.REASON = {none = 0, success = 1, died = 2, left_room = 3, timeout = 4, won = 5}
