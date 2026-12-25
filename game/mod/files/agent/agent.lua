@@ -5,12 +5,14 @@ local bit = bit
 dofile_once("data/scripts/status_effects/status_list.lua")
 dofile_once("mods/noita_rl/files/agent/spells.lua")
 
-A.VERSION = 11
+A.VERSION = 12
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
 A.MAX_CASTS = 20
 A.PATCH = 5
+A.MAP = 32
+A.MAP_CELL = 8
 A.CELL = 2
 A.COLS = 96
 A.ORIGIN_X, A.ORIGIN_Y = 1, 1
@@ -157,6 +159,9 @@ function A.pack(s)
         w:i16(item.dx * 10); w:i16(item.dy * 10); w:u8(item.kind); w:u16(item.price)
         put_powers(w, item.powers)
     end
+    for i = 1, A.MAP * A.MAP, 4 do
+        w:u8(s.map[i] + s.map[i + 1] * 4 + s.map[i + 2] * 16 + s.map[i + 3] * 64)
+    end
     local length = #w.bytes
     w.bytes[4], w.bytes[5] = length % 256, math.floor(length / 256)
     w:u32(A.checksum(w.bytes, length))
@@ -273,6 +278,21 @@ function A.material_patch(wx, wy)
                 local liquid = RaytraceSurfacesAndLiquiform(x, y - 4, x, y + 4)
                 out[#out + 1] = liquid and 5 or 1
             end
+        end
+    end
+    return out
+end
+
+function A.terrain_map(wx, wy)
+    local out, half, reach = {}, A.MAP / 2, A.MAP_CELL / 2
+    for row = 0, A.MAP - 1 do
+        local y = wy + (row - half) * A.MAP_CELL + reach
+        for col = 0, A.MAP - 1 do
+            local x, kind = wx + (col - half) * A.MAP_CELL + reach, 0
+            if RaytraceSurfacesAndLiquiform(x, y - reach, x, y + reach) then
+                kind = RaytraceSurfaces(x, y - reach, x, y + reach) and 2 or 1
+            end
+            out[#out + 1] = kind
         end
     end
     return out
@@ -473,6 +493,7 @@ function A.sense(ctx)
     s.stains = A.stain_flags(player)
     s.air = A.air(player)
     s.materials = A.material_patch(wx, wy)
+    s.map = A.terrain_map(wx, wy)
     s.quick_kinds = A.quick_kinds(player)
     s.wand_spells = A.wand_spells(player)
     s.wands = A.wands(player)

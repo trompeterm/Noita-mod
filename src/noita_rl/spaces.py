@@ -4,7 +4,7 @@ from enum import IntEnum, StrEnum
 
 import numpy as np
 
-AGENT_VERSION = 11
+AGENT_VERSION = 12
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
@@ -21,6 +21,7 @@ RAY_RANGE = 512.0
 MINES_DOOR_X = 885
 TARGET_RANGE = 160.0
 MATERIAL_PATCH = 5
+MAP_PATCH = 32
 LOCATOR = (78, 82, AGENT_VERSION)
 
 _HEAD = "<2sBHIIBBBHBBBIIiihhhhHHIBIhhHHhhHBBBBH25B"
@@ -39,6 +40,7 @@ _BODY = (
     + "4hB" * SHOT_SLOTS
     + "B"
     + "hhBHHBBHB" * ITEM_SLOTS
+    + "B" * (MAP_PATCH * MAP_PATCH // 4)
 )
 
 
@@ -127,6 +129,7 @@ _BODY_PACK = struct.Struct("<" + _BODY + "I")
 PACKET_BYTES = _HEAD_PACK.size + _BODY_PACK.size
 _SHOTS_AT = QUICK_SLOTS * WAND_POWERS
 _ITEMS_AT = _SHOTS_AT + 1 + 5 * SHOT_SLOTS
+_MAP_AT = _ITEMS_AT + 1 + (4 + WAND_POWERS) * ITEM_SLOTS
 
 
 class Objective(IntEnum):
@@ -230,6 +233,7 @@ class AgentPacket:
     wands: tuple[tuple[float, ...], ...] = field(default_factory=tuple)
     shots: list[Shot] = field(default_factory=list)
     items: list[Item] = field(default_factory=list)
+    terrain: tuple[int, ...] = field(default_factory=tuple)
 
 
 def _buttons_from_mask(mask: int) -> frozenset[str]:
@@ -411,7 +415,8 @@ def parse_packet(data: bytes) -> AgentPacket:
         own_damage=own_damage / 100,
         wands=_wands(rest[:_SHOTS_AT]),
         shots=_shots(rest[_SHOTS_AT:_ITEMS_AT]),
-        items=_items(rest[_ITEMS_AT:]),
+        items=_items(rest[_ITEMS_AT:_MAP_AT]),
+        terrain=tuple(cells >> shift & 3 for cells in rest[_MAP_AT:] for shift in (0, 2, 4, 6)),
     )
 
 
@@ -447,7 +452,8 @@ MEMORY_START = LIQUID_START + RAYS
 VISIT_CELL = 64
 VISIT_PATCH = 5
 MEMORY_SIZE = VISIT_PATCH * VISIT_PATCH + 1
-SENSOR_VECTOR_SIZE = MEMORY_START + MEMORY_SIZE
+MAP_START = MEMORY_START + MEMORY_SIZE
+SENSOR_VECTOR_SIZE = MAP_START + MAP_PATCH * MAP_PATCH
 
 
 def _power_values(powers: tuple[float, ...]) -> list[float]:
@@ -522,4 +528,5 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
     values += [(d / RAY_RANGE) ** 0.5 for d in packet.rays]
     values += [(d / RAY_RANGE) ** 0.5 for d in packet.liquid_rays]
     values += [0.0] * MEMORY_SIZE
+    values += [cell / 2 for cell in packet.terrain]
     return np.asarray(values, dtype=np.float32)

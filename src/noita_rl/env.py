@@ -10,6 +10,7 @@ from noita_rl.episode import CourseProgress, episode_info, step_from_packets
 from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.step import StepCommand
 from noita_rl.spaces import (
+    MAP_START,
     MEMORY_START,
     SENSOR_VECTOR_SIZE,
     VISIT_CELL,
@@ -125,7 +126,7 @@ class CourseEnv(gym.Env):
         obs = sensor_vector(packet)
         x, y = int(packet.x // VISIT_CELL), int(packet.y // VISIT_CELL)
         around = range(-(VISIT_PATCH // 2), VISIT_PATCH // 2 + 1)
-        obs[MEMORY_START:] = [
+        obs[MEMORY_START:MAP_START] = [
             *((x + dx, y + dy) in self._visited for dy in around for dx in around),
             (self._deepest - packet.y) / 512,
         ]

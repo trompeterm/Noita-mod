@@ -70,6 +70,7 @@ from noita_rl.spaces import (
     ENEMY_IN_SIGHT,
     ITEM_FEATURES,
     ITEM_START,
+    MAP_START,
     PACKET_BYTES,
     SENSOR_VECTOR_SIZE,
     SHOT_FEATURES,
@@ -173,6 +174,9 @@ def test_fixture() -> None:
     check("sensor.items", not bare[ITEM_START : ITEM_START + ITEM_FEATURES].any())
     rich = np.flatnonzero(sensor_vector(replace(packet, gold=230)) != sensor_vector(packet))
     check("sensor.item_affordable", rich.tolist() == [ITEM_START + 4], str(rich))
+    seen = np.flatnonzero(sensor_vector(packet)[MAP_START:]).tolist()
+    check("sensor.map", seen == [0, 2, 1023], str(seen))
+    check("sensor.map_kinds", (*packet.terrain[:4], packet.terrain[-1]) == (2, 0, 1, 0, 2))
     empty = replace(packet, wands=(packet.wands[0], (0.0,) * 5, *packet.wands[2:]))
     check("sensor.other_wand", (sensor_vector(empty) != sensor_vector(packet)).sum() == WAND_POWERS)
 
@@ -787,6 +791,26 @@ def test_ppo_memory() -> None:
     env.close()
 
 
+def test_ppo_map() -> None:
+    env = _sim_env(_scratch / "map", 4)
+    agent = agent_class("ppo")(env.observation_space, env.action_space, {"hidden": 32}, 0)
+    obs = np.random.default_rng(0).normal(size=(4, env.observation_space.shape[0]))
+    obs = obs.astype(np.float32)
+    obs[:, MAP_START:] = 0.0
+    walls = obs.copy()
+    walls[:, MAP_START:] = np.random.default_rng(1).integers(3, size=walls[:, MAP_START:].shape) / 2
+    clear, seen = (agent._normalize(rows, update=False) for rows in (obs, walls))
+    check("ppo.map_raw", np.array_equal(seen[:, MAP_START:].numpy(), walls[:, MAP_START:]))
+    check("ppo.map_silent", torch.equal(agent.encoder(clear), agent.encoder(seen)))
+    for _ in range(2):
+        agent.optimizer.zero_grad()
+        agent.encoder(seen).sum().backward()
+        agent.optimizer.step()
+    check("ppo.map_learns", all(p.grad.any() for p in agent.encoder.map.parameters()))
+    check("ppo.map_used", not torch.allclose(agent.encoder(clear), agent.encoder(seen)))
+    env.close()
+
+
 def _outlook_window() -> list[Transition]:
     steps = []
     health, dealt = 1.0, 0.0
@@ -979,6 +1003,7 @@ def main() -> int:
     test_ppo_uneven_games()
     test_ppo_memory()
     test_ppo_foresight()
+    test_ppo_map()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()

@@ -32,9 +32,10 @@ from noita_rl.spaces import (
     ITEM_FEATURES,
     ITEM_SLOTS,
     ITEM_START,
+    MAP_PATCH,
+    MAP_START,
     PREFIX_SIZE,
     RAY_START,
-    SENSOR_VECTOR_SIZE,
     SHOT_FEATURES,
     SHOT_SLOTS,
     SHOT_START,
@@ -60,6 +61,7 @@ _SKILL_INDEX = {skill.value: index for index, skill in enumerate(SKILLS)}
 _MAX_DIFFICULTY = 3.0
 _TARGET_KL_MULT = 1.5
 _COUNT_BIN = 64.0
+_LIQUID = 0.5
 _HEALTH_INDEX = 2
 _DEPTH_INDEX = 14
 _AHEAD_MOVES = (8, 32, 64)
@@ -178,6 +180,25 @@ def aim_blocked(obs: torch.Tensor) -> torch.Tensor:
     return in_sight.any(dim=1, keepdim=True) & (turn.abs() > 1)
 
 
+def _map_planes(obs: torch.Tensor) -> torch.Tensor:
+    cells = obs[:, MAP_START:].reshape(-1, 1, MAP_PATCH, MAP_PATCH)
+    return torch.cat([cells == 1.0, cells == _LIQUID], dim=1).float()
+
+
+def _map_net(hidden: int) -> nn.Sequential:
+    net = nn.Sequential(
+        nn.Conv2d(2, 16, 4, stride=4),
+        nn.Tanh(),
+        nn.Conv2d(16, 32, 3, stride=2),
+        nn.Tanh(),
+        nn.Flatten(),
+        nn.Linear(288, hidden),
+    )
+    nn.init.zeros_(net[-1].weight)
+    nn.init.zeros_(net[-1].bias)
+    return net
+
+
 class CombatEncoder(nn.Module):
     def __init__(self, hidden: int) -> None:
         super().__init__()
@@ -186,8 +207,9 @@ class CombatEncoder(nn.Module):
         self.gold = mlp([3, hidden, hidden])
         self.shot = mlp([SHOT_FEATURES, hidden, hidden])
         self.item = mlp([ITEM_FEATURES, hidden, hidden])
-        self.terrain = mlp([SENSOR_VECTOR_SIZE - RAY_START, hidden, hidden])
+        self.terrain = mlp([MAP_START - RAY_START, hidden, hidden])
         self.fuse = mlp([hidden * 6, hidden, hidden])
+        self.map: nn.Sequential | None = None
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
         squeezed = obs.ndim == 1
@@ -198,13 +220,13 @@ class CombatEncoder(nn.Module):
         golds = obs[:, GOLD_START:SHOT_START].reshape(obs.shape[0], GOLD_SLOTS, 3)
         shots = obs[:, SHOT_START:ITEM_START].reshape(obs.shape[0], SHOT_SLOTS, SHOT_FEATURES)
         items = obs[:, ITEM_START:RAY_START].reshape(obs.shape[0], ITEM_SLOTS, ITEM_FEATURES)
-        rays = obs[:, RAY_START:]
+        rays = obs[:, RAY_START:MAP_START]
         encoded_e = _mean_present(self.enemy, enemies)
         encoded_g = _mean_present(self.gold, golds)
         encoded_s = _mean_present(self.shot, shots)
         encoded_i = _mean_present(self.item, items)
         parts = [body, encoded_e, encoded_g, encoded_s, encoded_i, self.terrain(rays)]
-        fused = self.fuse(torch.cat(parts, dim=-1))
+        fused = self.fuse(torch.cat(parts, dim=-1)) + self.map(_map_planes(obs))
         return fused[0] if squeezed else fused
 
 
@@ -265,6 +287,8 @@ class PpoAgent(Agent):
             nn.init.zeros_(self.foresight.weight)
             nn.init.constant_(self.foresight.bias, _AHEAD_BIAS)
             params.extend(self.foresight.parameters())
+        self.encoder.map = _map_net(hidden)
+        params.extend(self.encoder.map.parameters())
         self._learnable = params
         self.optimizer = torch.optim.Adam(params, lr=self.config["learning_rate"])
         self.generator = torch.Generator().manual_seed(seed)
@@ -308,6 +332,7 @@ class PpoAgent(Agent):
             self._rms.update(obs)
         scaled = self._rms.normalize(obs)
         scaled[:, ENEMY_START:RAY_START] = obs[:, ENEMY_START:RAY_START]
+        scaled[:, MAP_START:] = obs[:, MAP_START:]
         return self.torch.as_tensor(scaled, dtype=self.torch.float32)
 
     def _sample_heads(

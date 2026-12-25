@@ -5,6 +5,7 @@ from noita_rl.spaces import (
     ENEMY_SLOTS,
     GOLD_SLOTS,
     ITEM_SLOTS,
+    MAP_PATCH,
     MATERIAL_PATCH,
     PACKET_BYTES,
     QUICK_SLOTS,
@@ -87,6 +88,7 @@ def build_packet_bytes() -> bytes:
     body.extend([0] * 5 * (SHOT_SLOTS - 1))
     body.extend([1, -400, 50, int(ItemKind.WAND), 230, 1200, 10, 5, 300, 8])
     body.extend([0] * (4 + WAND_POWERS) * (ITEM_SLOTS - 1))
+    body.extend([2 + 16] + [0] * (MAP_PATCH * MAP_PATCH // 4 - 2) + [128])
     payload = bytearray(_HEAD_PACK.pack(*head) + _BODY_PACK.pack(*body, 0))
     length = len(payload) - 4
     payload[3:5] = length.to_bytes(2, "little")
