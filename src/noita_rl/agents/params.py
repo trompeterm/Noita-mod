@@ -19,7 +19,7 @@ class PpoParams:
     target_kl: float = 0.015
     count_coef: float = 0.0
     memory: bool = False
-    danger: float = 0.0
+    foresight: float = 0.0
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:
