@@ -8,7 +8,6 @@ import time
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import torch
@@ -795,9 +794,9 @@ def _outlook_window() -> list[Transition]:
         before, after = np.zeros((2, 15), dtype=np.float32)
         before[2], before[14] = health, t / 512
         health -= {70: 0.25, 99: 0.75}.get(t, 0.0)
+        info = {"own_damage": dealt}
         dealt += {40: 0.5, 120: 0.25}.get(t, 0.0)
         after[2], after[14] = health, (t + 1) / 512
-        info = {"telemetry": SimpleNamespace(own_damage=dealt)}
         died, cut = {99: (True, False), 199: (False, True)}.get(t, (False, False))
         steps.append(Transition(before, before, 0.0, after, died, cut, info))
         if died or cut:
@@ -822,7 +821,7 @@ def test_ppo_foresight() -> None:
     obs = obs.astype(np.float32)
     for step in range(128):
         action = agent.act_batch(obs[step : step + 1], [0])[0]
-        info = {"telemetry": SimpleNamespace(own_damage=0.0)}
+        info = {"own_damage": 0.0}
         agent.observe(
             Transition(
                 obs[step], action, 0.0, obs[step + 1], terminated=False, truncated=False, info=info
