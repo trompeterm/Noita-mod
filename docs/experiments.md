@@ -93,6 +93,9 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | n11-memory_holy | exploring starts and partial observability | n8-memory with the same starts (`transfer_memory_holy.toml`) | same | where a quarter of the lives start, against n8-memory | reaches the Holy Mountain as often as n8-memory and gets below it more often |
 | n12-pickup | bug fix | n8-memory, but the interact button really picks a wand up. Before, Noita's screen for comparing wands paused the game, and the life ended as a crash (`transfer_memory.toml` at c85068b) | an action must do what the agent thinks it does | whether wands can be picked up | fewer lives end as a crash than in n8-memory, and it gets at least as deep |
 | n13-state | state design | n12-pickup, and the state also holds the 6 nearest shots that can hurt us (own bombs included), the 6 nearest things on the ground, and one input per area (`transfer_memory.toml` at 4b52213) | the state must hold what the choice depends on (ch. 3.5) | the three state changes together; if they help, each one gets its own arm | dies less by shots and own bombs than n12-pickup, and carries more wands |
+| n14-health | reward design | n13-state, but health is worth `2 * sqrt(hp / 4)` as in n8-health (`transfer_memory_health.toml`) | reward says what, not how (ch. 3.2) | the health part of the reward | loses less health per kill and dies less than n13-state at equal moves. If it hides instead, more lives end by stalling and kills drop (cowardice, Bakos & Davoudi 2022) |
+| n14-foresight | auxiliary prediction (Dosovitskiy & Koltun 2017, Jaderberg 2017) | n13-state, and the shared layer also predicts the health lost, the damage dealt and the depth gained over the next 8, 32 and 64 moves (`transfer_memory_foresight.toml`) | many predictions about the future are knowledge about the world (ch. 17.1, 17.2) | the prediction loss | loses less health per kill than n13-state at equal moves |
+| n14-holy | exploring starts (ch. 5.3) | n13-state with 4 of the 16 games starting every life in the Holy Mountain (`transfer_memory_holy.toml`). n11-memory_holy never got to train | the agent rarely sees the exit from a normal start | where a quarter of the lives start | from normal starts in unseen worlds, gets below the Holy Mountain more often than n13-state at equal moves |
 
 ### n7 and n8 in unseen worlds (Dec 23)
 
@@ -187,3 +190,23 @@ n1-mixed was stopped at about 4M moves and n1-skills at about 5M to free nodes f
 Not controlled: n1-rooms and n1-skills restart the learning rate when they enter the Mines, n1-skills had a shorter room phase than n1-rooms, and n1-mixed ran one commit later.
 
 Every agent above played with the inventory panel stuck open from the end of the Holy Mountain shop onwards, so none could take a perk. The panel is now kept shut. n3-real_stall repeats n2-real_stall with that fix.
+
+### n12 and n13 at 2M moves, and how the agents lose health (Dec 24)
+
+Every agent played the same 48 unseen Mines worlds, one life per world, sampling its actions, with `stall_limit = 900`. Jobs 317515 to 317518. The n8-memory row holds n8-memory s0, s1, s2 and n10-memory s4. n12-pickup and n13-state have two seeds each. Health is on the shown scale, 100 at the start.
+
+| Arm | Lives | Past 512 | Reached Holy Mountain | Below it | Kills per life | Health lost per life | Per kill | Own explosions, share of damage |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| n8-memory | 192 | 68% | 12.5% | 0.5% | 3.8 | 77 | 20 | 19% |
+| n12-pickup | 96 | 76% | 20% | 6% | 5.0 | 94 | 19 | 17% |
+| n13-state | 96 | 70% | 16% | 6% | 4.3 | 83 | 19 | 11% |
+
+- n13-state against n12-pickup: past 512 -6 [-23, +10], Holy Mountain -4 [-18, +9], kills -0.7 [-1.9, +0.6]. The new state shows no gain at 2M. All lives below the Holy Mountain in both arms come from seed 0.
+- n12-pickup against n8-memory: past 512 +8 [-5, +22], Holy Mountain +7 [-5, +20], kills +1.1 [-0.1, +2.4]. Not settled either.
+- Fire deals 21% of all damage and the last hit in 120 of 273 deaths. Toxic sludge (radioactive damage) has 42, drowning 14. The last hit is not always the main cause.
+- 95% of the moves that fire use the same wand slot, and lives with more than the two starting wands are rare (18 of 384).
+- Memory cleared before every move, same agents and 24 worlds (90 pairs of lives, n12 and n13 together): deaths +10 points [+1, +19], moves survived -131 [-268, -2], Holy Mountain -3 [-12, +4], kills +0.7 [-0.4, +1.7]. The agents use their memory a little, to stay alive longer.
+
+n12-pickup was also replayed without eyes: the same moves in the same 72 unseen worlds, but chosen for another life. At 1.25M to 1.5M moves the agents got past 512 in 76% of lives, the blind replay in 22%, random buttons in 0%. The gap of 54 points [42, 67] shows the moves depend on what the agent sees.
+
+n14 runs keep the 14 px wand reach of n12 and n13 (`overnight` has 24 px since 0733984), so about 1% of lives still end in Noita's compare screen.
