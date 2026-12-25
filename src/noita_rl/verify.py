@@ -5,6 +5,8 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
+from base64 import b64decode
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -70,6 +72,7 @@ from noita_rl.spaces import (
     ENEMY_IN_SIGHT,
     ITEM_FEATURES,
     ITEM_START,
+    MAP_PATCH,
     MAP_START,
     PACKET_BYTES,
     SENSOR_VECTOR_SIZE,
@@ -901,7 +904,10 @@ def test_trainer() -> None:
     check("trainer.steps", trainer.step >= _TRAIN_STEPS)
     check("trainer.saved", (output / "latest" / "agent.json").is_file())
     with (output / "trace.csv").open(encoding="utf-8") as file:
-        check("trainer.trace", len(list(csv.DictReader(file))) == trainer.step)
+        rows = list(csv.DictReader(file))
+    check("trainer.trace", len(rows) == trainer.step)
+    maps = [zlib.decompress(b64decode(row["terrain"])) for row in rows if row["terrain"]]
+    check("trainer.trace_map", bool(maps) and all(len(cells) == MAP_PATCH**2 for cells in maps))
     with (output / "metrics.csv").open(encoding="utf-8") as file:
         rates = [float(row["value"]) for row in csv.DictReader(file) if row["key"] == "lr"]
     check("trainer.lr_falls", rates[-1] < rates[0] / 2, f"{rates[0]} to {rates[-1]}")

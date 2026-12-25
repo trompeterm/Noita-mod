@@ -27,6 +27,7 @@
   #agents tbody tr.chosen { background: #5a3414; }
   #agents button { all: unset; cursor: pointer; padding: 0 4px; }
   #agents button:focus-visible { outline: 2px solid #fff; }
+  #seen { position: static; width: 100%; height: auto; cursor: default; image-rendering: pixelated; border: 1px solid #383835; }
   #detail td:first-child { text-align: left; color: #c3c2b7; }
   footer { grid-column: 1 / 3; border-top: 1px solid #383835; padding: 8px 14px; display: flex;
     gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -51,6 +52,11 @@
   <h2>Finished attempts by deepest depth</h2>
   <div id="summary"></div>
   <h2 id="chosen">Click an agent to see its last decision</h2>
+  <figure id="sight" hidden style="margin: 0 0 8px">
+    <canvas id="seen" width="32" height="32" aria-label="Ground the chosen agent sees around it"></canvas>
+    <figcaption class="quiet">The ground it sees, 128 px each way. <span style="color:#d9a066">■</span> solid
+      <span style="color:#4fa3ff">■</span> liquid <span style="color:#f28a3c">■</span> agent</figcaption>
+  </figure>
   <table id="detail"></table>
   <p id="missing" class="quiet"></p>
 </aside>
@@ -87,7 +93,8 @@ let buffer = new ArrayBuffer(ROW << 16), u32, f32, u16, u8;
 let count = 0, now = 0, done = 0, mode = "follow", status = { reasons: [""], columns: [] };
 let agents = new Map(), ends = [], seen = new Set();
 let extent = [Infinity, Infinity, -Infinity, -Infinity], world = null, cell = 4, visits, heat = document.createElement("canvas"), image;
-let view = null, chosen = asked.has("agent") ? +asked.get("agent") : null, detailRow = -1, busy = false;
+let view = null, chosen = asked.has("agent") ? +asked.get("agent") : null, detailRow = -1, busy = false, sight = null;
+const SIGHT = 256, GROUND = [[0, 0, 0, 0], [79, 163, 255, 170], [217, 160, 102, 170]], sightCells = new OffscreenCanvas(32, 32);
 
 const step = i => u32[i * 5], X = i => f32[i * 5 + 1], Y = i => f32[i * 5 + 2];
 const attempt = i => u32[i * 5 + 3], env = i => u16[i * 10 + 8], ending = i => u8[i * ROW + 18];
@@ -199,6 +206,12 @@ function draw() {
     ctx.fillText(`x ${x}`, px(x), height - 6);
   }
 
+  if (sight) {
+    ctx.drawImage(sightCells, px(sight[0] - SIGHT / 2), py(sight[1] - SIGHT / 2), SIGHT * view.scale, SIGHT * view.scale);
+    ctx.strokeStyle = "#f28a3c";
+    ctx.strokeRect(px(sight[0] - SIGHT / 2), py(sight[1] - SIGHT / 2), SIGHT * view.scale, SIGHT * view.scale);
+  }
+
   for (const [end, deepest] of ends) {
     const x = px(X(end)), y = py(Y(end)), dx = px(X(deepest)), dy = py(Y(deepest));
     ctx.lineWidth = 1.5;
@@ -242,7 +255,7 @@ function draw() {
 }
 
 function choose(id) {
-  chosen = id; detailRow = -1;
+  chosen = id; detailRow = -1; sight = null; $("sight").hidden = true;
 }
 
 function panel() {
@@ -295,6 +308,26 @@ const FIELDS = [
   ["Free space down", r => r.ray_down],
 ];
 
+async function look(row) {
+  if (!row.terrain) return null;
+  const packed = Uint8Array.from(atob(row.terrain), letter => letter.charCodeAt(0));
+  const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("deflate"));
+  const cells = new Uint8Array(await new Response(stream).arrayBuffer()), picture = new ImageData(32, 32);
+  cells.forEach((kind, n) => picture.data.set(GROUND[kind], n * 4));
+  return { at: [+row.seen_x, +row.seen_y], picture };
+}
+
+function show(seen) {
+  $("sight").hidden = !seen;
+  sight = seen && seen.at;
+  if (!seen) return;
+  sightCells.getContext("2d").putImageData(seen.picture, 0, 0);
+  const small = $("seen").getContext("2d");
+  small.putImageData(seen.picture, 0, 0);
+  small.fillStyle = "#f28a3c";
+  small.fillRect(15, 14, 2, 3);
+}
+
 async function detail() {
   const last = agents.get(chosen)?.last;
   if (last === undefined || last === detailRow || busy) return;
@@ -302,7 +335,9 @@ async function detail() {
   const id = chosen;
   try {
     const row = await (await fetch(`/row?i=${last}`)).json();
+    const seen = await look(row);
     if (id !== chosen) return;
+    show(seen);
     $("chosen").textContent = `Agent ${id}: last decision and what it saw`;
     $("detail").replaceChildren(...FIELDS.flatMap(([label, get, show = v => v]) => {
       const value = get(row);

@@ -1,5 +1,7 @@
 import csv
 import json
+import zlib
+from base64 import b64encode
 from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
@@ -66,13 +68,21 @@ TRACE_FIELDS = [
     "buttons",
     "reason",
     "terminal",
+    "terrain",
 ]
 _TRACE_FLUSH = 256
+_TERRAIN_FRAMES = 16
 
 
 def _stain_names(stains: int) -> str:
     names = [bit.name.lower() for bit in _STAIN_BITS if stains & int(bit)]
     return "+".join(names)
+
+
+def _terrain(packet: AgentPacket) -> str:
+    if packet.steps % _TERRAIN_FRAMES >= _TERRAIN_FRAMES // 4:
+        return ""
+    return b64encode(zlib.compress(bytes(packet.terrain))).decode()
 
 
 def _ray(values: list[float] | tuple[float, ...], index: int) -> float | str:
@@ -311,6 +321,7 @@ class RunLogger:
                 "buttons": "+".join(sorted(packet.buttons)) if packet.buttons else "",
                 "reason": packet.reason.name.lower(),
                 "terminal": packet.terminal,
+                "terrain": _terrain(packet),
             }
         )
         self._trace_rows += 1

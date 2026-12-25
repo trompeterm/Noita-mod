@@ -94,7 +94,7 @@ With replayed actions and no updates, the limit was 1,711 steps/s in the Mines a
 
 ## Live view
 
-`scripts/watch_swarm.py` (#11) shows all agents of a run on one map, live or as a replay. It reads `trace.csv`, which has one row per agent and move, from a local folder or over ssh. It shows where agents spend time, where attempts end and how deep each one got. It does not show the game's picture. It was tested on runs e11 and e15, and by following a copy of e11 that was written a bit at a time. The [README](../README.md#watch-a-run) has the commands.
+`scripts/watch_swarm.py` (#11) shows all agents of a run on one map, live or as a replay. It reads `trace.csv`, which has one row per agent and move, from a local folder or over ssh. It shows where agents spend time, where attempts end and how deep each one got. It does not show the game's picture. For a chosen agent it also draws the ground that agent sees (its 32 by 32 terrain map), from packet v12 on. The trace keeps that map for one move in four, so it can be up to three moves old. It was tested on runs e11 and e15, and by following a copy of e11 that was written a bit at a time. The [README](../README.md#watch-a-run) has the commands.
 
 ## Bugs that affected results
 

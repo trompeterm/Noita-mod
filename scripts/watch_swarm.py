@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 CHUNK = 4 << 20
 POLL_S = 2
 NUL_POLLS = 15
+TERRAIN_BACK = 2000
 ROW = struct.Struct("<IffIHBB")
 ROWS_PER_REPLY = 200_000
 REQUIRED = ("step", "env", "x", "y")
@@ -229,6 +230,22 @@ class Trace:
             line = self.text.readline().decode("utf-8", "replace")
         return dict(zip(self.columns, next(csv.reader([line])), strict=True))
 
+    def seen_row(self, number: int) -> dict[str, str]:
+        row = self.full_row(number)
+        if "terrain" not in row:
+            return row
+        life = ROW.unpack_from(self.rows, number * ROW.size)[3:5]
+        for back in range(number, max(-1, number - TERRAIN_BACK), -1):
+            if ROW.unpack_from(self.rows, back * ROW.size)[3:5] == life:
+                seen = self.full_row(back)
+                if seen["terrain"]:
+                    return row | {
+                        "terrain": seen["terrain"],
+                        "seen_x": seen["x"],
+                        "seen_y": seen["y"],
+                    }
+        return row
+
 
 def handler_for(trace: Trace, name: str) -> type[BaseHTTPRequestHandler]:
     page = Path(__file__).with_suffix(".html").read_bytes()
@@ -247,7 +264,7 @@ def handler_for(trace: Trace, name: str) -> type[BaseHTTPRequestHandler]:
                     kind = "application/octet-stream"
                     body = trace.packed_rows(max(0, int(query["from"][0])))
                 elif url.path == "/row":
-                    body = json.dumps(trace.full_row(max(0, int(query["i"][0])))).encode()
+                    body = json.dumps(trace.seen_row(max(0, int(query["i"][0])))).encode()
                 else:
                     self.send_error(404)
                     return
@@ -310,6 +327,11 @@ def self_check() -> None:
         assert rows(trace) == expected
         assert trace.full_row(0)["wand_spells"] == "A,B"
         assert trace.full_row(1)["reason"] == "died"
+
+    trace = Trace(LocalFile(Path()))
+    trace.take(b"step,env,x,y,terrain\n0,0,1,2,AA\n1,1,3,4,BB\n2,0,5,6,\n3,1,7,8,CC\n4,2,9,9,\n")
+    assert [trace.seen_row(2)[name] for name in ("x", "terrain", "seen_x")] == ["5", "AA", "1"]
+    assert not trace.seen_row(4)["terrain"]
 
     trace = Trace(LocalFile(Path()))
     hole = header + first + b"\0" * len(death) + after + reset
