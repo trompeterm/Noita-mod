@@ -96,6 +96,7 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | n14-health | reward design | n13-state, but health is worth `2 * sqrt(hp / 4)` as in n8-health (`transfer_memory_health.toml`) | reward says what, not how (ch. 3.2) | the health part of the reward | loses less health per kill and dies less than n13-state at equal moves. If it hides instead, more lives end by stalling and kills drop (cowardice, Bakos & Davoudi 2022) |
 | n14-foresight | auxiliary prediction (Dosovitskiy & Koltun 2017, Jaderberg 2017) | n13-state, and the shared layer also predicts the health lost, the damage dealt and the depth gained over the next 8, 32 and 64 moves (`transfer_memory_foresight.toml`) | many predictions about the future are knowledge about the world (ch. 17.1, 17.2) | the prediction loss | loses less health per kill than n13-state at equal moves |
 | n14-holy | exploring starts (ch. 5.3) | n13-state with 4 of the 16 games starting every life in the Holy Mountain (`transfer_memory_holy.toml`). n11-memory_holy never got to train | the agent rarely sees the exit from a normal start | where a quarter of the lives start | from normal starts in unseen worlds, gets below the Holy Mountain more often than n13-state at equal moves |
+| n15-map | state representation (ch. 9.5, 17.3) | n13-state plus a 32 by 32 map of solid and liquid cells, 8 px each, centred on the player (branch `night-map`, packet v12). The map's output starts at zero, so the actor starts equal to n13-state's with the same seed. The critic's first layer is wider, so its start differs | the rays stop at the first wall and the 5 by 5 patch reaches 32 px, so the way over the ledge before the Holy Mountain exit is not in the state | the map | from normal starts in unseen worlds, seeds 1 and 2 get below the Holy Mountain, which n13-state does not at equal moves |
 
 ### n7 and n8 in unseen worlds (Dec 23)
 
@@ -210,3 +211,32 @@ Every agent played the same 48 unseen Mines worlds, one life per world, sampling
 n12-pickup was also replayed without eyes: the same moves in the same 72 unseen worlds, but chosen for another life. At 1.25M to 1.5M moves the agents got past 512 in 76% of lives, the blind replay in 22%, random buttons in 0%. The gap of 54 points [42, 67] shows the moves depend on what the agent sees.
 
 n14 runs keep the 14 px wand reach of n12 and n13 (`overnight` has 24 px since 0733984), so about 1% of lives still end in Noita's compare screen.
+
+## The Holy Mountain exit, and fire (Dec 25)
+
+**The exit.** To leave, the player walks to the right end (x about 138), flies about 90 px up a shaft, goes over a ledge at y about 1340 and drops at x about 170 to 200. Training logs from 2.5M moves on, stays that ended by leaving or dying (stalled lives are not counted):
+
+| Agent | Left | Died inside | Of those, reached x >= 128 |
+|---|---|---|---|
+| n13-state s0 | 149 | 8 | 4 |
+| n13-state s1 | 2 | 166 | 113 |
+| n13-state s2 | 0 | 164 | 143 |
+| n12-pickup s1 | 2 | 166 | 160 |
+
+- In the 48 unseen worlds at 4M, seed 0 runs left in 45 of 50 lives that arrived, seeds 1 and 2 in 0 of 27.
+- In a recorded life, n13-state s1 stood at x=142 with 3 px free above it. The open shaft was about 5 px to its left. From the foot of the shaft no ray reaches the opening at the top.
+- The climb earns no depth reward.
+
+**Fire.** n13-state (3 seeds) in the same 48 worlds, 144 lives per column, with some actions blocked. 95% intervals for the difference to normal come from resampling worlds.
+
+| | Normal | No bombs | No shooting |
+|---|---|---|---|
+| Caught fire at least once | 73% | 66% [-17, +4] | 37% [-48, -23] |
+| Health lost while burning | 28 | 24 [-10, +2] | 15 [-19, -6] |
+| Died | 72% | 47% [-35, -15] | 79% [0, +13] |
+| Stalled | 26% | 49% | 20% |
+| Kills per life | 5.4 | 4.7 [-1.3, +0.1] | 0 |
+
+- The agents' own shooting causes much of the fire. Lives without shooting are also shorter and end less deep, which explains part of the gap.
+- A lantern, barrel or other prop broke within 150 px in the 10 s before 49% of the fires in normal play and 15% without shooting. What lit each fire was not recorded.
+- Bombs raise the death rate, but agents without them stall about twice as often. The agents never trained this way.
