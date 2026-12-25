@@ -59,6 +59,8 @@ _SKILL_INDEX = {skill.value: index for index, skill in enumerate(SKILLS)}
 _MAX_DIFFICULTY = 3.0
 _TARGET_KL_MULT = 1.5
 _COUNT_BIN = 64.0
+_HEALTH_INDEX = 2
+_DANGER_MOVES = 64
 _HEAD_NAMES = ("move", "vertical", "aim", "reach", "fire", "alt", "wand")
 
 
@@ -103,11 +105,28 @@ class _Batch:
     old_val: torch.Tensor
     chunks: list[np.ndarray]
     starts: torch.Tensor | None
+    lost: torch.Tensor
+    known: torch.Tensor
 
     def recall(self, picked: np.ndarray) -> tuple[torch.Tensor, list[int]] | None:
         if self.starts is None:
             return None
         return self.starts[picked], [len(self.chunks[k]) for k in picked]
+
+
+def health_ahead(steps: list[Transition]) -> tuple[np.ndarray, np.ndarray]:
+    count = len(steps)
+    ends = np.empty(count, dtype=np.int64)
+    known = np.zeros(count, dtype=bool)
+    end, died = count, False
+    for t in reversed(range(count)):
+        if steps[t].done:
+            end, died = t + 1, steps[t].terminated
+        ends[t] = min(t + _DANGER_MOVES, end)
+        known[t] = died or t + _DANGER_MOVES <= end
+    drops = [max(0.0, float(s.obs[_HEALTH_INDEX] - s.next_obs[_HEALTH_INDEX])) for s in steps]
+    total = np.concatenate([[0.0], np.cumsum(drops)])
+    return np.minimum(total[ends] - total[:-1], 1.0), known
 
 
 def mlp(sizes: list[int]) -> nn.Sequential:
@@ -222,6 +241,9 @@ class PpoAgent(Agent):
             params.extend(self.skill_heads.parameters())
         if self.memory is not None:
             params.extend(self.memory.parameters())
+        self.danger = nn.Linear(hidden, 1) if self.config["danger"] > 0 else None
+        if self.danger is not None:
+            params.extend(self.danger.parameters())
         self._learnable = params
         self.optimizer = torch.optim.Adam(params, lr=self.config["learning_rate"])
         self.generator = torch.Generator().manual_seed(seed)
@@ -239,13 +261,21 @@ class PpoAgent(Agent):
         kept = torch.arange(len(padded))[:, None] < torch.as_tensor(lengths)
         return output.transpose(0, 1)[kept.T]
 
-    def _head_logits(
-        self, obs: torch.Tensor, recall: tuple[torch.Tensor, list[int]] | None = None
-    ) -> list[torch.Tensor]:
+    def _hidden(
+        self, obs: torch.Tensor, recall: tuple[torch.Tensor, list[int]] | None
+    ) -> torch.Tensor:
         hidden = self.encoder(obs)
         if self.memory is not None:
             hidden = hidden + self._remember(hidden, *recall)
-        return self._logits(hidden, obs)
+        return hidden
+
+    def _danger_loss(
+        self, hidden: torch.Tensor, lost: torch.Tensor, known: torch.Tensor
+    ) -> torch.Tensor:
+        if self.danger is None or not known.any():
+            return torch.zeros(())
+        guess = self.danger(hidden[known]).squeeze(-1)
+        return nn.functional.binary_cross_entropy_with_logits(guess, lost[known])
 
     def _logits(self, hidden: torch.Tensor, obs: torch.Tensor) -> list[torch.Tensor]:
         logits = [head(hidden) for head in self.heads]
@@ -381,13 +411,8 @@ class PpoAgent(Agent):
         return float(self._values(batch, extra, workshops, skills)[0])
 
     def _log_probs(
-        self,
-        obs: torch.Tensor,
-        act: torch.Tensor,
-        workshops: torch.Tensor,
-        recall: tuple[torch.Tensor, list[int]] | None = None,
+        self, logits: list[torch.Tensor], act: torch.Tensor, workshops: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        logits = self._head_logits(obs, recall)
         log_probs = torch.zeros(act.shape[0])
         entropies = torch.zeros(act.shape[0])
         fire_on = act[:, 4] == 1
@@ -496,6 +521,7 @@ class PpoAgent(Agent):
         extra_t = self._extras(infos)
         skills = self._skill_ids(infos)
         chunks, starts = self._chunks(windows)
+        ahead = [health_ahead(window) for window in windows]
         batch = _Batch(
             obs=obs,
             act=act,
@@ -508,9 +534,12 @@ class PpoAgent(Agent):
             old_val=torch.empty(0),
             chunks=chunks,
             starts=starts,
+            lost=torch.as_tensor(np.concatenate([a[0] for a in ahead]), dtype=torch.float32),
+            known=torch.as_tensor(np.concatenate([a[1] for a in ahead])),
         )
         with torch.no_grad():
-            batch.old_log, _ = self._log_probs(obs, act, ws, batch.recall(np.arange(len(chunks))))
+            hidden = self._hidden(obs, batch.recall(np.arange(len(chunks))))
+            batch.old_log, _ = self._log_probs(self._logits(hidden, obs), act, ws)
             batch.old_val = self._values(obs, extra_t, ws, skills)
         return batch
 
@@ -541,9 +570,9 @@ class PpoAgent(Agent):
         for start in range(0, len(order), minibatch):
             picked = order[start : start + minibatch]
             mb = np.concatenate([batch.chunks[k] for k in picked])
-            log_probs, entropies = self._log_probs(
-                batch.obs[mb], batch.act[mb], batch.ws[mb], batch.recall(picked)
-            )
+            hidden = self._hidden(batch.obs[mb], batch.recall(picked))
+            logits = self._logits(hidden, batch.obs[mb])
+            log_probs, entropies = self._log_probs(logits, batch.act[mb], batch.ws[mb])
             values = self._values(batch.obs[mb], batch.extra[mb], batch.ws[mb], batch.skills[mb])
             logratio = log_probs - batch.old_log[mb]
             ratio = torch.exp(logratio)
@@ -557,6 +586,7 @@ class PpoAgent(Agent):
                 policy_loss
                 + self.config["value_coef"] * value_loss
                 - self.config["entropy_coef"] * entropies.mean()
+                + self.config["danger"] * self._danger_loss(hidden, batch.lost[mb], batch.known[mb])
             )
             self.optimizer.zero_grad()
             loss.backward()
@@ -589,7 +619,16 @@ class PpoAgent(Agent):
             var_y = float(batch.ret.var().item())
             explained = 1.0 - float((batch.ret - pred).var().item()) / (var_y + _VAR_EPS)
             recall = batch.recall(np.arange(len(batch.chunks)))
-            logits = self._head_logits(batch.obs, recall)[:COMBAT_HEADS]
+            hidden = self._hidden(batch.obs, recall)
+            logits = self._logits(hidden, batch.obs)[:COMBAT_HEADS]
+            danger = {}
+            if self.danger is not None and batch.known.any():
+                lost = batch.lost[batch.known]
+                constant = nn.functional.binary_cross_entropy(lost.mean().expand(len(lost)), lost)
+                danger = {
+                    "danger_loss": float(self._danger_loss(hidden, batch.lost, batch.known)),
+                    "danger_constant": float(constant),
+                }
             spread = [
                 float(self.torch.distributions.Categorical(logits=logit).entropy().mean())
                 for logit in logits
@@ -605,6 +644,7 @@ class PpoAgent(Agent):
             "batch_steps": float(len(batch.ret)),
             "lr": lr,
             "kl_stop": stopped,
+            **danger,
             **{f"entropy/{name}": e for name, e in zip(_HEAD_NAMES, spread, strict=True)},
             "action/move_idle": float((move == MOVE_IDLE).float().mean()),
             "action/move_left": float((move == MOVE_LEFT).float().mean()),
@@ -623,6 +663,8 @@ class PpoAgent(Agent):
             state["skill_heads"] = self.skill_heads.state_dict()
         if self.memory is not None:
             state["memory"] = self.memory.state_dict()
+        if self.danger is not None:
+            state["danger"] = self.danger.state_dict()
         state["rms_mean"] = self.torch.as_tensor(self._rms.mean)
         state["rms_var"] = self.torch.as_tensor(self._rms.var)
         state["rms_count"] = self.torch.tensor(self._rms.count)
@@ -638,6 +680,8 @@ class PpoAgent(Agent):
             self.skill_heads.load_state_dict(state["skill_heads"])
         if self.memory is not None:
             self.memory.load_state_dict(state["memory"])
+        if self.danger is not None:
+            self.danger.load_state_dict(state["danger"])
         self.optimizer.load_state_dict(state["optimizer"])
         if "rms_mean" in state:
             self._rms.mean = state["rms_mean"].detach().cpu().numpy().astype(np.float64)

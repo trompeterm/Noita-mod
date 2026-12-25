@@ -13,7 +13,7 @@ import numpy as np
 import torch
 
 from noita_rl.agents.base import Transition
-from noita_rl.agents.ppo import _mean_present, aim_blocked, mlp
+from noita_rl.agents.ppo import _mean_present, aim_blocked, health_ahead, mlp
 from noita_rl.agents.random_agent import RandomAgent
 from noita_rl.agents.registry import agent_class
 from noita_rl.catalog.cave import (
@@ -787,6 +787,43 @@ def test_ppo_memory() -> None:
     env.close()
 
 
+def test_ppo_danger() -> None:
+    def window(count: int, drops: dict[int, float], ends: dict[int, bool]) -> list[Transition]:
+        steps = []
+        health = 1.0
+        for t in range(count):
+            before = np.array([0.0, 0.0, health], dtype=np.float32)
+            health -= drops.get(t, 0.0)
+            after = np.array([0.0, 0.0, health], dtype=np.float32)
+            terminated = ends.get(t, False)
+            steps.append(
+                Transition(before, before, 0.0, after, terminated, t in ends and not terminated)
+            )
+            health = 1.0 if t in ends else health
+        return steps
+
+    lost, known = health_ahead(window(300, {70: 0.25, 99: 0.75}, {99: True, 199: False}))
+    check("ppo.danger_ahead", np.allclose(lost[[6, 7, 36, 71]], [0.0, 0.25, 1.0, 0.75]))
+    check("ppo.danger_death_known", bool(known[:100].all()))
+    check("ppo.danger_next_life", not lost[100:].any())
+    check("ppo.danger_cut", bool(known[136]) and not known[137:200].any())
+    check("ppo.danger_window_end", bool(known[236]) and not known[237:].any())
+    env = _sim_env(_scratch / "danger", 4)
+    config = {"hidden": 32, "num_steps": 128, "epochs": 4, "memory": True, "danger": 0.1}
+    agent = agent_class("ppo")(env.observation_space, env.action_space, config, 0)
+    obs = np.random.default_rng(0).normal(size=(129, env.observation_space.shape[0]))
+    obs = obs.astype(np.float32)
+    for step in range(128):
+        action = agent.act_batch(obs[step : step + 1], [0])[0]
+        agent.observe(
+            Transition(obs[step], action, 0.0, obs[step + 1], terminated=False, truncated=False)
+        )
+    before = agent.danger.weight.clone()
+    stats = agent.update()
+    check("ppo.danger_learns", not torch.equal(before, agent.danger.weight), str(stats))
+    env.close()
+
+
 def test_game_pool() -> None:
     slow, fast = _scratch / "slow", _scratch / "fast"
     games = GamePool([partial(_slow_env, slow), partial(_sim_env, fast, 4)])
@@ -932,6 +969,7 @@ def main() -> int:
     test_ppo_empty_slots()
     test_ppo_uneven_games()
     test_ppo_memory()
+    test_ppo_danger()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()
