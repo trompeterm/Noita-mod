@@ -34,7 +34,7 @@ After any change to the agent packet, loadout, env run/rules, builtins, or
 `src/noita_rl/spaces.py`, run live dump-obs on all builtins:
 `sbatch rosie dump-all` (flat, lava, water, enemies — 14 combat buttons + polar heads).
 Packet version must match: `NoitaAgent.VERSION` in `agent.lua` and `AGENT_VERSION` in
-`spaces.py` (v5: polar aim, ray materials, wand spells, depth; v9: what each carried wand can do).
+`spaces.py` (v5: polar aim, ray materials, wand spells, depth; v9: what each carried wand can do; v12: 32 by 32 map of solid and liquid cells).
 
 `data/entities/...` files are not in this repository. Do not describe how a
 slime, zombie, or nugget moves, shoots, or pays.
