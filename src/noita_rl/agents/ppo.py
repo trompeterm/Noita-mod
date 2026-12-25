@@ -1,4 +1,5 @@
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -128,10 +129,11 @@ def outlook(steps: list[Transition]) -> tuple[np.ndarray, np.ndarray]:
         ends[t], died[t] = end, dead
     before = np.asarray([step.obs[[_HEALTH_INDEX, _DEPTH_INDEX]] for step in steps])
     after = np.asarray([step.next_obs[[_HEALTH_INDEX, _DEPTH_INDEX]] for step in steps])
-    dealt = [0.0] * count
-    for t in range(1, count):
-        earlier = 0.0 if steps[t - 1].done else steps[t - 1].info["telemetry"].own_damage
-        dealt[t] = steps[t].info["telemetry"].own_damage - earlier
+    dealt = [
+        0.0 if step.done else later.info["own_damage"] - step.info["own_damage"]
+        for step, later in pairwise(steps)
+    ]
+    dealt.append(0.0)
     hurt = np.maximum(before[:, 0] - after[:, 0], 0.0)
     lost, hits = (np.concatenate([[0.0], np.cumsum(x)]) for x in (hurt, dealt))
     stops = [np.minimum(start + moves, ends) for moves in _AHEAD_MOVES]
