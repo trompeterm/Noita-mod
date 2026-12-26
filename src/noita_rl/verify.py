@@ -168,7 +168,7 @@ def test_fixture() -> None:
     packet = parse_packet(raw)
     check("fixture.own_kills", (packet.own_kills, packet.own_damage) == (2, 1.5))
     check("fixture.wands", packet.wands[:2] == ((0.12, 0, 0, 512, 20), (5.0, 60, 60, 180, 3)))
-    check("fixture.shots", packet.shots == [Shot(30.0, -20.0, -250.0, 100.0, 60)])
+    check("fixture.shots", packet.shots == [Shot(30.0, -20.0, -250.0, 100.0, 60, 90, 1)])
     unshot = np.flatnonzero(sensor_vector(replace(packet, shots=[])) != sensor_vector(packet))
     check("sensor.shots", unshot.tolist() == list(range(SHOT_START, SHOT_START + SHOT_FEATURES)))
     ground = Item(-40.0, 5.0, ItemKind.WAND, 230, (12.0, 10, 5, 300, 8))

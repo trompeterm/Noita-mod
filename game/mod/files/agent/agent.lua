@@ -5,7 +5,7 @@ local bit = bit
 dofile_once("data/scripts/status_effects/status_list.lua")
 dofile_once("mods/noita_rl/files/agent/spells.lua")
 
-A.VERSION = 13
+A.VERSION = 14
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
@@ -150,8 +150,9 @@ function A.pack(s)
     for i = 1, A.QUICK_SLOTS do put_powers(w, s.wands[i] or A.NO_POWERS) end
     w:u8(#s.shots)
     for i = 1, A.SHOT_SLOTS do
-        local shot = s.shots[i] or {dx = 0, dy = 0, vx = 0, vy = 0, blast = 0}
+        local shot = s.shots[i] or {dx = 0, dy = 0, vx = 0, vy = 0, blast = 0, fuse = 0}
         w:i16(shot.dx * 10); w:i16(shot.dy * 10); w:i16(shot.vx); w:i16(shot.vy); w:u8(shot.blast)
+        w:u8(shot.fuse); w:u8(shot.own and 1 or 0)
     end
     w:u8(#s.items)
     for i = 1, A.ITEM_SLOTS do
@@ -410,7 +411,9 @@ function A.live_shots(player)
             local x, y = EntityGetTransform(ent)
             local vx, vy = ComponentGetValue2(velocity, "mVelocity")
             local dx, dy = x - wx, y - wy
-            table.insert(shots, {dx = dx, dy = dy, vx = vx, vy = vy, blast = blast, dist = math.sqrt(dx ^ 2 + dy ^ 2)})
+            local fuse = ComponentGetValue2(projectile, "lifetime")
+            table.insert(shots, {dx = dx, dy = dy, vx = vx, vy = vy, blast = blast, own = own,
+                fuse = fuse < 0 and 255 or math.min(fuse, 255), dist = math.sqrt(dx ^ 2 + dy ^ 2)})
         end
     end
     return nearest(shots, A.SHOT_SLOTS)

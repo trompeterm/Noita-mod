@@ -11,6 +11,7 @@ from noita_rl.spaces import (
     QUICK_SLOTS,
     RAYS,
     SENSOR_VECTOR_SIZE,
+    SHOT_FIELDS,
     SHOT_SLOTS,
     WAND_POWERS,
     WAND_SPELLS,
@@ -84,8 +85,8 @@ def build_packet_bytes() -> bytes:
     body.extend([12, 0, 0, 512, 20])
     body.extend([500, 60, 60, 180, 3])
     body.extend([0] * WAND_POWERS * (QUICK_SLOTS - 2))
-    body.extend([1, 300, -200, -250, 100, 60])
-    body.extend([0] * 5 * (SHOT_SLOTS - 1))
+    body.extend([1, 300, -200, -250, 100, 60, 90, 1])
+    body.extend([0] * SHOT_FIELDS * (SHOT_SLOTS - 1))
     body.extend([1, -400, 50, int(ItemKind.WAND), 230, 1200, 10, 5, 300, 8])
     body.extend([0] * (4 + WAND_POWERS) * (ITEM_SLOTS - 1))
     body.extend([2 + 16] + [0] * (MAP_PATCH * MAP_PATCH // 4 - 2) + [128])

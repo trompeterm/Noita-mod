@@ -4,12 +4,14 @@ from enum import IntEnum, StrEnum
 
 import numpy as np
 
-AGENT_VERSION = 13
+AGENT_VERSION = 14
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
 SHOT_SLOTS = 6
 SHOT_SPEED = 500.0
+SHOT_FIELDS = 7
+MAX_FUSE = 255
 ITEM_SLOTS = 6
 ITEM_PRICE = 500
 BIOMES = 13
@@ -37,7 +39,7 @@ _BODY = (
     + "2H"
     + "HBBHB" * QUICK_SLOTS
     + "B"
-    + "4hB" * SHOT_SLOTS
+    + "4h3B" * SHOT_SLOTS
     + "B"
     + "hhBHHBBHB" * ITEM_SLOTS
     + "B" * (MAP_PATCH * MAP_PATCH // 4)
@@ -88,7 +90,7 @@ class HeldKind(IntEnum):
 
 ENEMY_IN_SIGHT = 4
 ENEMY_FEATURES = 5
-SHOT_FEATURES = 6
+SHOT_FEATURES = 8
 
 
 class EnemyKind(IntEnum):
@@ -128,7 +130,7 @@ _HEAD_PACK = struct.Struct(_HEAD)
 _BODY_PACK = struct.Struct("<" + _BODY + "I")
 PACKET_BYTES = _HEAD_PACK.size + _BODY_PACK.size
 _SHOTS_AT = QUICK_SLOTS * WAND_POWERS
-_ITEMS_AT = _SHOTS_AT + 1 + 5 * SHOT_SLOTS
+_ITEMS_AT = _SHOTS_AT + 1 + SHOT_FIELDS * SHOT_SLOTS
 _MAP_AT = _ITEMS_AT + 1 + (4 + WAND_POWERS) * ITEM_SLOTS
 
 
@@ -162,6 +164,8 @@ class Shot:
     vx: float
     vy: float
     blast: int = 0
+    fuse: int = 0
+    own: int = 0
 
 
 @dataclass(slots=True)
@@ -260,8 +264,8 @@ def _items(values: list[int]) -> list[Item]:
 def _shots(values: list[int]) -> list[Shot]:
     count, *moves = values
     return [
-        Shot(moves[k] / 10, moves[k + 1] / 10, *moves[k + 2 : k + 5])
-        for k in range(0, 5 * count, 5)
+        Shot(moves[k] / 10, moves[k + 1] / 10, *moves[k + 2 : k + SHOT_FIELDS])
+        for k in range(0, SHOT_FIELDS * count, SHOT_FIELDS)
     ]
 
 
@@ -518,6 +522,7 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
     for shot in packet.shots:
         speeds = (max(-2.0, min(v / SHOT_SPEED, 2.0)) for v in (shot.vx, shot.vy))
         values += [shot.dx / scale, shot.dy / scale, 1.0, *speeds, min(shot.blast, 64) / 64]
+        values += [shot.fuse / MAX_FUSE, float(shot.own)]
     values += [0.0] * SHOT_FEATURES * (SHOT_SLOTS - len(packet.shots))
     for item in packet.items:
         values += [item.dx / scale, item.dy / scale, 1.0]
