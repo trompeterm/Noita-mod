@@ -4,7 +4,7 @@ from enum import IntEnum, StrEnum
 
 import numpy as np
 
-AGENT_VERSION = 12
+AGENT_VERSION = 13
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
@@ -24,7 +24,7 @@ MATERIAL_PATCH = 5
 MAP_PATCH = 32
 LOCATOR = (78, 82, AGENT_VERSION)
 
-_HEAD = "<2sBHIIBBBHBBBIIiihhhhHHIBIhhHHhhHBBBBH25B"
+_HEAD = "<2sBHIIBBBHBBBIIiiiihhHHIBIhhHHhhHBBBBH25B"
 _BODY = (
     "hhH" * ENEMY_SLOTS
     + "hh" * GOLD_SLOTS

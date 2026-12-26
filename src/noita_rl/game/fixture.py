@@ -46,7 +46,7 @@ def build_packet_bytes() -> bytes:
         0,
         0,
         240,
-        160,
+        60000,
         0,
         0,
         10000,
@@ -101,7 +101,7 @@ def build_packet_bytes() -> bytes:
 
 
 _FIXTURE_X = 24.0
-_FIXTURE_Y = 16.0
+_FIXTURE_Y = 6000.0
 _FIXTURE_GOAL_DX = 120.0
 
 
