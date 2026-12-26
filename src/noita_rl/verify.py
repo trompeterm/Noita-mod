@@ -55,6 +55,8 @@ from noita_rl.game.dump import (
 )
 from noita_rl.game.exe_patch import PATCHES, patch_exe
 from noita_rl.game.fixture import build_packet_bytes, self_check
+from noita_rl.game.headless import HeadlessGame
+from noita_rl.game.headless_instance import NoitaInstance
 from noita_rl.game.sim import SimGame
 from noita_rl.game.step import StepCommand
 from noita_rl.generator import make_room
@@ -459,6 +461,18 @@ def test_world_seed() -> None:
     check("gym.world_seed_new", env.reset()[1]["seed"] != first["seed"])
 
 
+def test_crash_count() -> None:
+    game = HeadlessGame(NoitaInstance(_scratch / "game", _scratch / "crash", []))
+    game.restarts = 3
+    counts = []
+    for terminal in (False, True):
+        packet = packet_from_fixture(terminal=terminal)
+        game._act = lambda _command, packet=packet: packet
+        game.step(StepCommand(repeat=1))
+        counts.append(game.restarts)
+    check("headless.crashes_in_a_row", counts == [3, 0], str(counts))
+
+
 def test_workshop_step() -> None:
     env = CourseEnv(SimGame(_scratch / "workshop"), action_repeat=4)
     env.reset(seed=0)
@@ -816,6 +830,7 @@ def main() -> int:
     test_trainer()
     test_gym_space_contains()
     test_world_seed()
+    test_crash_count()
     test_workshop_step()
     test_channel_lockstep()
     test_file_channel_roundtrip()
