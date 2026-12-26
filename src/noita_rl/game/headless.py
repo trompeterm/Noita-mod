@@ -66,8 +66,8 @@ class HeadlessGame:
                     self.restarts += 1
                     if self.restarts > self.max_restarts:
                         msg = (
-                            f"Noita crashed {self.restarts} times in {self._instance.workdir}; "
-                            "giving up"
+                            f"Noita crashed {self.restarts} times in a row "
+                            f"in {self._instance.workdir}; giving up"
                         )
                         raise RuntimeError(msg)
                 self._instance.restart()
@@ -177,7 +177,10 @@ class HeadlessGame:
         raise RuntimeError(msg)
 
     def step(self, command: StepCommand) -> "AgentPacket":
-        return self._act(command)
+        packet = self._act(command)
+        if packet.terminal:
+            self.restarts = 0
+        return packet
 
     def close(self) -> None:
         self.channel = None
