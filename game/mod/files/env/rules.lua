@@ -86,6 +86,8 @@ function NoitaRules.agent_reward(run, room, success)
         reward = math.max(0, phi - run.best_phi) + rewards.per_step
         if ModSettingGet("noita_rl.fight") then
             reward = reward + rewards.enemy_damage * own + rewards.own_kill * kills
+        elseif ModSettingGet("noita_rl.fair") then
+            reward = reward + rewards.enemy_damage * own
         else
             reward = reward + rewards.enemy_damage * damage
         end
@@ -109,7 +111,8 @@ function NoitaRules.agent_reward(run, room, success)
     if ModSettingGet("noita_rl.health") then
         reward = reward + M.health_value * (math.sqrt(math.max(0, hp) / 4) - math.sqrt(run.last_hp / 4))
     elseif hp < run.last_hp - 0.0001 then
-        reward = reward + rewards.damage_taken * (run.last_hp - hp)
+        local cost = ModSettingGet("noita_rl.fair") and -rewards.enemy_damage or rewards.damage_taken
+        reward = reward + cost * (run.last_hp - hp)
     end
     run.last_hp = math.max(0, hp)
     local wallet = NoitaRl.component("WalletComponent")

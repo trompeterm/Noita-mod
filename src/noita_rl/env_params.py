@@ -16,6 +16,7 @@ class HeadlessEnvParams:
     room_every: int = 2
     fight: bool = False
     health: bool = False
+    fair: bool = False
     holy_every: int = 0
 
     @classmethod
