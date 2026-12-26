@@ -2,7 +2,7 @@ NoitaAgent = {}
 local A = NoitaAgent
 local bit = bit
 
-A.VERSION = 5
+A.VERSION = 6
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
@@ -99,7 +99,7 @@ function A.pack(s)
     w:u8(s.terminal and 1 or 0); w:u8(s.reason)
     w:u32(s.steps); w:u32(s.max_steps)
     w:i32(s.reward * 1000); w:i32(s.episode_return * 1000)
-    w:i16(s.x * 10); w:i16(s.y * 10); w:i16(s.vx * 10); w:i16(s.vy * 10)
+    w:i32(s.x * 10); w:i32(s.y * 10); w:i16(s.vx * 10); w:i16(s.vy * 10)
     w:u16(s.hp * 100); w:u16(s.max_hp * 100); w:u32(s.gold)
     local flags = (s.on_ground and 1 or 0) + (s.has_goal and 2 or 0) + (s.in_goal and 4 or 0)
         + (s.overlay and 8 or 0)
