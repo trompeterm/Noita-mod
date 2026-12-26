@@ -216,6 +216,12 @@ n12-pickup was also replayed without eyes: the same moves in the same 72 unseen 
 
 n14 runs keep the 14 px wand reach of n12 and n13 (`overnight` has 24 px since 0733984), so about 1% of lives still end in Noita's compare screen.
 
+## Position stopped at 3276.7 (Dec 25)
+
+Packets up to v12 (v5 on `main`) sent x and y as 16-bit tenths of a pixel, so y never read more than 3276.7, about where the Snowy Depths start. Below that the y input stood still, the memory of visited cells mixed up places, and a move straight up or down did not count as new ground, so `stall_limit` could end a life that was still moving. The depth reward and the `depth` column come from the game and were right. In a test with the player at y=6024, v5 read 3276.7, and v13 (and v6, the same fix on `main`) read 6024.0.
+
+All runs up to n18 have this fault, so the `y` in their logs is wrong below 3276.7. Use `depth` there. It rarely mattered: 27 of about 6,500 n15-map lives got below y=3584. The deepest life so far, n14-holy s3 from a normal start, died in the Hiisi Base at `depth` 12 (y between 5632 and 6144) or just above it.
+
 ## The Holy Mountain exit, and fire (Dec 25)
 
 **The exit.** To leave, the player walks to the right end (x about 138), flies about 90 px up a shaft, goes over a ledge at y about 1340 and drops at x about 170 to 200. Training logs from 2.5M moves on, stays that ended by leaving or dying (stalled lives are not counted):
