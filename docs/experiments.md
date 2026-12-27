@@ -252,3 +252,19 @@ All runs up to n18 have this fault, so the `y` in their logs is wrong below 3276
 - The agents' own shooting causes much of the fire. Lives without shooting are also shorter and end less deep, which explains part of the gap.
 - A lantern, barrel or other prop broke within 150 px in the 10 s before 49% of the fires in normal play and 15% without shooting. What lit each fire was not recorded.
 - Bombs raise the death rate, but agents without them stall about twice as often. The agents never trained this way.
+
+### Results of n18 and n19 (Dec 26)
+
+48 unseen worlds per seed. n15-map to n19 at 4M moves, n18-all at 15M. 95% ranges resample worlds and seeds. "Own blast" is health lost per life to the agent's own explosions.
+
+| Run | Reaches the first Holy Mountain | Gets past it (by seed) | Dies | Stalls | Kills | Own blast |
+|---|---|---|---|---|---|---|
+| n15-map | 24% | 22% (23, 19, 25) | 83% | 12% | 5.3 | 18.8 |
+| n18-all | 34% | 31% (46, 21, 24) | 82% | 16% | 6.0 | not computed |
+| n19-fuse | 22% | 19% (8, 25, 23) | 81% | 17% | 5.3 | 15.2 |
+| n19-fair | 24% | 19% (15, 23, 19) | 66% | 33% | 5.4 | 3.5 |
+
+- n18-all against n15-map: +8 points past the Holy Mountain [-9, +27]. One seed carries the gain. 11 of the 48 lives of seed 2 were unreadable.
+- n19-fair loses less health to its own explosions (-15 [-23, -8]) and dies less (-17 points [-31, -4]), but stalls more (+21 points [+8, +34]). It fires 2 shots per life with the second slot, where the bomb wand starts, against 44 for n15-map.
+- n19-fuse shows no clear difference from n15-map.
+- In the finished n15-map agents, their own `bomb.xml` caused 61% of explosion damage. With bombs blocked and no retraining, 63% instead of 84% of lives got past y=512.
