@@ -2,6 +2,8 @@
 
 One seed is a debug run. Jobs bind a git worktree. Technique pages: [index/](index/README.md). Amounts stay in Lua [agents.md](../agents.md) names. Vanilla path: [noita/](noita/README.md).
 
+For an implementation map, merge notes and campaign reproduction, see the [reward branch handoff](reward-branch-handoff.md).
+
 Skills curriculum reward experiments start with [Experiment 01 — Contextual reward weights](experiment-01-contextual-rewards.md).
 The wand firing comparison is [Experiment 02 — Aimed wand shots](experiment-02-aimed-wand-shots.md).
 The damage comparison is [Experiment 03 — Player projectile damage](experiment-03-projectile-damage.md).
