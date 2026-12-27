@@ -257,6 +257,36 @@ All runs up to n18 have this fault, so the `y` in their logs is wrong below 3276
 - A lantern, barrel or other prop broke within 150 px in the 10 s before 49% of the fires in normal play and 15% without shooting. What lit each fire was not recorded.
 - Bombs raise the death rate, but agents without them stall about twice as often. The agents never trained this way.
 
+### Results of n20 and n21 (Dec 27)
+
+48 unseen worlds per seed at 4M moves, the same worlds as below. No ranges were computed.
+
+| Run | Reaches the first Holy Mountain | Gets past it (by seed) | Dies | Stalls | Kills | Own blast |
+|---|---|---|---|---|---|---|
+| n20-both | 24% | 20% (17, 25, 19) | 61% | 38% | 4.8 | 5.1 |
+| n21-holy | 22% | 19% (25, 12, 19) | 80% | 18% | 4.9 | 20.4 |
+| n21-heal | 21% | 20% (29, 17, 15) | 86% | 12% | 4.4 | 30.5 |
+| n21-shop | 18% | 17% (10, 17, 23) | 84% | 14% | 4.4 | 21.9 |
+
+What the n21 lives did in the Holy Mountain. Practice lives (24 per seed) start there at 25, 50 or 75 health with 0 to 300 gold. "Hurt" is under 60% health on arrival. "Reaches the second" is y > 2600.
+
+| | n21-holy | n21-heal | n21-shop |
+|---|---|---|---|
+| Hurt and then healed, normal lives | 6 of 21 (0/11, 3/4, 3/6) | 20 of 21 | 19 of 20 |
+| Hurt and then healed, practice | 26 of 49 (1/17, 16/17, 9/15) | 49 of 49 | 47 of 47 |
+| Took a perk, normal lives | 1 of 29 | 0 of 27 | 24 of 25 |
+| Took a perk, practice | 1 of 72 | 3 of 72 | 71 of 72 |
+| Bought something, practice | 7 of 72 | 3 of 72 | 44 of 72 |
+| Loaded a bought spell, practice | 2 of 72 | 2 of 72 | 6 of 72 |
+| Reaches the second Holy Mountain, normal lives | 6 of 144 (1, 3, 2) | 12 of 144 (3, 4, 5) | 10 of 144 (1, 4, 5) |
+
+- Paying for health and perks works in every seed: the agents heal and take perks almost every time.
+- With the fixed inputs alone, two of three seeds learned to heal in part.
+- More n21-heal lives reach the second Holy Mountain than n21-holy lives, in every seed, but the counts are small and n16-mapholy also had 12 of 144.
+- Paying for purchases teaches buying, not using: n21-shop made 125 purchases in practice lives and loaded 7 spells.
+- Nothing here gets more lives to the first Holy Mountain. That is decided in the Mines.
+- n20-both missed its targets: it stalls more than n19-fair and gets no further than n15-map. Two of three seeds stopped using the bomb wand (median shots per life 4, 0 and 0).
+
 ### Results of n18 and n19 (Dec 26)
 
 48 unseen worlds per seed. n15-map to n19 at 4M moves, n18-all at 15M. 95% ranges resample worlds and seeds. "Own blast" is health lost per life to the agent's own explosions.
