@@ -107,6 +107,9 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | n21-holy | control | n15-map with Holy Mountain practice on packet v15 (`transfer_memory_holy.toml` at 21d6922), 4M moves, seeds 0, 1 and 2. v15 lets the agent see and use the shop: ground spells show their powers, the heart no longer looks like the spell refresh, bought spells can be loaded into the held wand, a fourth wand swaps with the held one, and shop wands cost gold | the state should hold what the next reward depends on (Markov state, ch. 3.5) | none, this is the control for the next two | rarely heals in the Holy Mountain, because healing earns nothing |
 | n21-heal | reward design | n21-holy, but gaining health earns 0.2 per hp, the same as losing it costs, and practice starts are at 25, 50 or 75 health on the left of the heart (`heal = true`) | reward says what, not how (ch. 3.2); exploring starts (ch. 5.3) | healing is worth something | a larger share of Holy Mountain visits under 60% health end healed than in n21-holy, and more lives get past the second area |
 | n21-shop | reward design | n21-heal, but the first pick-up of each perk earns 1.0 and each purchase 0.3, and practice starts have 0, 100, 200 or 300 gold (`shop = true`) | reward says what, not how (ch. 3.2). This one does say how, so it may buy without using what it buys | the perk and purchase rewards | takes a perk in most Holy Mountain visits, without getting less deep than n21-heal |
+| n22-base | control | n21-shop without the purchase reward: healing earns 0.2 per hp and the first pick-up of each perk 1.0 (`transfer_memory_shop.toml` at bd393c5), 4M moves, seeds 0, 1 and 2 | reward says what, not how (ch. 3.2) | none, this is the control for the next two | heals and takes perks like n21-shop |
+| n22-blast | reward design | n22-base, but health lost to its own explosions costs 0.5 per hp in total instead of 0.2 (`own_blast = 0.3`, `transfer_memory_blast.toml`). Other damage costs the same as before | reward says what, not how (ch. 3.2) | the cost of its own explosions | fewer self-hits per bomb than n22-base (30% in n21-heal) with about as many bombs per life (2.1 in the Mines). It has failed if bombs per life collapse and stalls rise, as in n19-fair and n20-both. Reaching the first Holy Mountain is secondary: 3 seeds of 48 worlds only show changes of about 15 points |
+| n22-blast-high | reward design | n22-blast at 1.0 per hp in total (`own_blast = 0.8`, `transfer_memory_blast_high.toml`) | reward says what, not how (ch. 3.2) | the size of the cost | fewer self-hits than n22-blast, but more likely to stop using bombs |
 
 ### n7 and n8 in unseen worlds (Dec 23)
 
@@ -287,6 +290,23 @@ What the n21 lives did in the Holy Mountain. Practice lives (24 per seed) start 
 - Nothing here gets more lives to the first Holy Mountain. That is decided in the Mines.
 - n20-both missed its targets: it stalls more than n19-fair and gets no further than n15-map. Two of three seeds stopped using the bomb wand (median shots per life 4, 0 and 0).
 
+### One cause of damage switched off (Dec 27)
+
+The three n21-heal agents at 4M moves in the same 48 worlds, with no retraining. "Nothing" pools two runs of the unchanged agents (288 lives), the others have 144 lives. 95% ranges resample worlds and seeds.
+
+| Switched off | Reaches the first Holy Mountain | Change | Gets past it | Dies | Stalls |
+|---|---|---|---|---|---|
+| Nothing | 18% | | 17% | 88% | 11% |
+| Own explosions | 35% (38, 40, 27 by seed) | +17 [+7, +27] | 31% | 76% | 22% |
+| Fire | 26% | +8 [-3, +22] | 22% | 75% | 22% |
+| Toxic sludge | 22% | +4 [-5, +15] | 22% | 84% | 15% |
+| Own explosions and fire | 38% | +19 [+6, +32] | 35% | 68% | 29% |
+
+- Damage from its own explosions costs the agent about half of its trips to the first Holy Mountain. Fire and sludge alone show no clear effect.
+- Unchanged, the agents throw about 2 bombs per life in the Mines and 30% of them hit the agent. 58% of lives have at least one self-hit.
+- The agent had moved a median of 31 px since the throw when the bomb hit it, and 101 px when it missed. The blast reaches 60 px.
+- A self-hit takes 44 of 100 health but cost only 0.35 reward, about 180 px of depth.
+
 ### Results of n18 and n19 (Dec 26)
 
 48 unseen worlds per seed. n15-map to n19 at 4M moves, n18-all at 15M. 95% ranges resample worlds and seeds. "Own blast" is health lost per life to the agent's own explosions.
@@ -298,7 +318,7 @@ What the n21 lives did in the Holy Mountain. Practice lives (24 per seed) start 
 | n19-fuse | 22% | 19% (8, 25, 23) | 81% | 17% | 5.3 | 15.2 |
 | n19-fair | 24% | 19% (15, 23, 19) | 66% | 33% | 5.4 | 3.5 |
 
-- n18-all against n15-map: +8 points past the Holy Mountain [-9, +27]. One seed carries the gain. 11 of the 48 lives of seed 2 were unreadable.
+- n18-all against n15-map: +8 points past the Holy Mountain [-9, +27]. One seed carries the gain. 11 of the 48 lives of seed 2 looked unreadable from the login node and are missing here. The file is intact when read from a compute node.
 - n19-fair loses less health to its own explosions (-15 [-23, -8]) and dies less (-17 points [-31, -4]), but stalls more (+21 points [+8, +34]). It fires fewer shots with the second slot, where the bomb wand starts, in every seed: median per life 0, 1 and 0, against 3, 62 and 5 for n15-map. The means are 2 and 44, but seed 1 carries the 44.
 - n19-fuse shows no clear difference from n15-map.
 - In the finished n15-map agents, their own `bomb.xml` caused 61% of explosion damage. With bombs blocked and no retraining, 63% instead of 84% of lives got past y=512.
