@@ -103,7 +103,7 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | n18-all | combination | n15-map with Holy Mountain practice and look-ahead (`transfer_memory_all.toml`), 15M moves, seeds 0, 1 and 2. The learning rate falls over 15M moves instead of 8M, so its 4M save is not a matched comparison | each part helped with the exit in at least one seed | none, this is the long run | at 15M moves it reaches the Holy Mountain more often than at 4M |
 | n19-fuse | state design | n15-map, but each live shot also carries the frames until it goes off and whether it is the agent's own (packet v14) | the state should hold what the next reward depends on (Markov state, ch. 3.5) | the two shot inputs | less damage from its own bombs, and more lives past the first Holy Mountain than n15-map at 4M. Own bombs were 61% of explosion damage |
 | n19-fair | reward design | n15-map, but losing health costs 0.5 per hp instead of 0.2, the same as dealing damage earns, and only the agent's own damage pays (`fair = true`) | reward says what, not how (ch. 3.2) | the damage part of the reward | loses less health per life than n15-map at 4M, perhaps with fewer kills |
-| n20-both | combination | n15-map with both n19 changes: the shot timer and the even damage reward (`transfer_memory_fair.toml` at 48c8090), 4M moves, seeds 0, 1 and 2 | the reward gives a reason to avoid its own blasts and the state shows them coming (ch. 3.2, 3.5) | the timer against n19-fair, the reward against n19-fuse | keeps using the bomb wand (n19-fair fired it 2 times per life, n15-map 44), with less damage from its own bombs than n15-map and fewer stalls than n19-fair |
+| n20-both | combination | n15-map with both n19 changes: the shot timer and the even damage reward (`transfer_memory_fair.toml` at 48c8090), 4M moves, seeds 0, 1 and 2 | the reward gives a reason to avoid its own blasts and the state shows them coming (ch. 3.2, 3.5) | the timer against n19-fair, the reward against n19-fuse | keeps using the bomb wand (median shots per life by seed: n19-fair 0, 1, 0; n15-map 3, 62, 5), with less damage from its own bombs than n15-map and fewer stalls than n19-fair |
 
 ### n7 and n8 in unseen worlds (Dec 23)
 
@@ -266,6 +266,6 @@ All runs up to n18 have this fault, so the `y` in their logs is wrong below 3276
 | n19-fair | 24% | 19% (15, 23, 19) | 66% | 33% | 5.4 | 3.5 |
 
 - n18-all against n15-map: +8 points past the Holy Mountain [-9, +27]. One seed carries the gain. 11 of the 48 lives of seed 2 were unreadable.
-- n19-fair loses less health to its own explosions (-15 [-23, -8]) and dies less (-17 points [-31, -4]), but stalls more (+21 points [+8, +34]). It fires 2 shots per life with the second slot, where the bomb wand starts, against 44 for n15-map.
+- n19-fair loses less health to its own explosions (-15 [-23, -8]) and dies less (-17 points [-31, -4]), but stalls more (+21 points [+8, +34]). It fires fewer shots with the second slot, where the bomb wand starts, in every seed: median per life 0, 1 and 0, against 3, 62 and 5 for n15-map. The means are 2 and 44, but seed 1 carries the 44.
 - n19-fuse shows no clear difference from n15-map.
 - In the finished n15-map agents, their own `bomb.xml` caused 61% of explosion damage. With bombs blocked and no retraining, 63% instead of 84% of lives got past y=512.
