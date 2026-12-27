@@ -75,6 +75,23 @@ local function enemy_damage(run)
     return damage, own, kills
 end
 
+function NoitaRules.perks(player)
+    local count = 0
+    for _, child in ipairs(EntityGetAllChildren(player) or {}) do
+        if EntityHasTag(child, "perk_entity") then count = count + 1 end
+    end
+    return count
+end
+
+local function shop_reward(run, gold)
+    local E, A, rewards, reward = NoitaRl.E, NoitaAgent, NoitaRl.M.shop_rewards, 0
+    local perks, goods = NoitaRules.perks(E.player), #A.bag(E.player) + A.wand_count(E.player)
+    if perks > run.perks then reward = reward + rewards.perk end
+    if gold < run.last_gold and goods > run.goods then reward = reward + rewards.buy end
+    run.perks, run.goods = math.max(run.perks, perks), goods
+    return reward
+end
+
 function NoitaRules.agent_reward(run, room, success)
     local E, M = NoitaRl.E, NoitaRl.M
     local world = ModSettingGet("noita_rl.world") or "skills"
@@ -110,7 +127,7 @@ function NoitaRules.agent_reward(run, room, success)
     local hp = damage and ComponentGetValue2(damage, "hp") or 0
     if ModSettingGet("noita_rl.health") then
         reward = reward + M.health_value * (math.sqrt(math.max(0, hp) / 4) - math.sqrt(run.last_hp / 4))
-    elseif hp < run.last_hp - 0.0001 then
+    elseif hp < run.last_hp - 0.0001 or ModSettingGet("noita_rl.heal") then
         local cost = ModSettingGet("noita_rl.fair") and -rewards.enemy_damage or rewards.damage_taken
         reward = reward + cost * (run.last_hp - hp)
     end
@@ -118,6 +135,7 @@ function NoitaRules.agent_reward(run, room, success)
     local wallet = NoitaRl.component("WalletComponent")
     local gold = wallet and ComponentGetValue2(wallet, "money") or 0
     if gold > run.last_gold then reward = reward + rewards.pickup_gold * (gold - run.last_gold) end
+    if world == "mines" and ModSettingGet("noita_rl.shop") then reward = reward + shop_reward(run, gold) end
     run.last_gold = gold
     local alive_now = 0
     for _, spawned in ipairs(E.spawned) do

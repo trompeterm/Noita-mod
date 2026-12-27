@@ -35,6 +35,7 @@ from noita_rl.catalog.nre3 import Material, Room, decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
+    ALT_LOAD,
     FIRE_OFF,
     MOVE_RIGHT,
     MOVEMENT_ACTIONS,
@@ -167,6 +168,11 @@ def test_fixture() -> None:
     check("fixture.parse_round_trip", parse_packet(raw).has_goal)
     packet = parse_packet(raw)
     check("fixture.own_kills", (packet.own_kills, packet.own_damage) == (2, 1.5))
+    check("fixture.bag", (packet.bag, packet.free_slots) == (1, 2))
+    load = idle_combat_action()
+    load[5] = ALT_LOAD
+    mask = combat_to_wire(load)[0]
+    check("combat.load", mask == 1 << BUTTONS.index("load"), str(mask))
     check("fixture.wands", packet.wands[:2] == ((0.12, 0, 0, 512, 20), (5.0, 60, 60, 180, 3)))
     check("fixture.shots", packet.shots == [Shot(30.0, -20.0, -250.0, 100.0, 60, 90, 1)])
     unshot = np.flatnonzero(sensor_vector(replace(packet, shots=[])) != sensor_vector(packet))

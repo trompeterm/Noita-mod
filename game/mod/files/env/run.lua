@@ -178,6 +178,18 @@ function NoitaRun.write_snapshot(ox, oy)
     if file then file:write(table.concat(lines, "\n")); file:close() end
 end
 
+local function practice_shape(run)
+    local seed = ModSettingGet("noita_rl.world_seed")
+    if ModSettingGet("noita_rl.heal") then
+        run.last_hp = seed % 3 + 1
+        ComponentSetValue2(NoitaRl.component("DamageModelComponent"), "hp", run.last_hp)
+    end
+    if ModSettingGet("noita_rl.shop") then
+        run.last_gold = math.floor(seed / 3) % 4 * 100
+        ComponentSetValue2(NoitaRl.component("WalletComponent"), "money", run.last_gold)
+    end
+end
+
 function NoitaRun.start_room(from_snapshot)
     local E, M = NoitaRl.E, NoitaRl.M
     local run = E.run
@@ -206,7 +218,8 @@ function NoitaRun.start_room(from_snapshot)
         local x, y = EntityGetTransform(E.player)
         if not E.mines_spawn then
             if ModSettingGet("noita_rl.holy") then
-                x, y = unpack(M.holy_starts[ModSettingGet("noita_rl.world_seed") % #M.holy_starts + 1])
+                local pick = ModSettingGet("noita_rl.heal") and 0 or ModSettingGet("noita_rl.world_seed")
+                x, y = unpack(M.holy_starts[pick % #M.holy_starts + 1])
             end
             E.mines_spawn = {x = x, y = y}
         end
@@ -251,6 +264,8 @@ function NoitaRun.start_room(from_snapshot)
     run.best_phi, run.enemies = M.depth_phi(room, x - ox, y - oy), {}
     NoitaRl.controls(false)
     NoitaRl.heal(60)
+    if mines and ModSettingGet("noita_rl.holy") then practice_shape(run) end
+    run.perks, run.goods = NoitaRules.perks(E.player), #NoitaAgent.bag(E.player) + NoitaAgent.wand_count(E.player)
     GameSetCameraFree(E.agent == true)
 end
 

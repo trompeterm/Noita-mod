@@ -27,7 +27,7 @@ class WorkshopOp(IntEnum):
 
 
 WORKSHOP_OP_COUNT = int(WorkshopOp.BUY_SHOP_5) + 1
-COMBAT_HEAD_SIZES = (3, 3, 24, 3, 2, 5, 5)
+COMBAT_HEAD_SIZES = (3, 3, 24, 3, 2, 6, 5)
 ACTION_HEAD_SIZES = (*COMBAT_HEAD_SIZES, WORKSHOP_OP_COUNT)
 COMBAT_HEADS = len(COMBAT_HEAD_SIZES)
 SHOP_HEAD_INDEX = len(COMBAT_HEAD_SIZES)
@@ -42,7 +42,7 @@ _WAND_SLOT_CAP = 4
 MOVE_IDLE, MOVE_LEFT, MOVE_RIGHT = 0, 1, 2
 VERT_IDLE, VERT_UP, VERT_DOWN = 0, 1, 2
 FIRE_OFF, FIRE_ON = 0, 1
-ALT_NONE, ALT_KICK, ALT_INTERACT, ALT_SPRAY, ALT_THROW = 0, 1, 2, 3, 4
+ALT_NONE, ALT_KICK, ALT_INTERACT, ALT_SPRAY, ALT_THROW, ALT_LOAD = 0, 1, 2, 3, 4, 5
 WAND_KEEP = 0
 
 _WORKSHOP_SENSOR_ON = 0.5
@@ -90,6 +90,8 @@ def _combat_action_buttons(fire: int, alt: int, wand: int) -> list[str]:
         buttons.append("spray")
     elif alt == ALT_THROW:
         buttons.append("throw")
+    elif alt == ALT_LOAD:
+        buttons.append("load")
     if wand > WAND_KEEP:
         slot = min(wand, _WAND_SLOT_CAP)
         buttons.append(f"slot_{slot}")
@@ -128,6 +130,8 @@ def _modifier_from_names(names: set[str], action: np.ndarray) -> None:
         action[5] = ALT_SPRAY
     elif "throw" in names:
         action[5] = ALT_THROW
+    elif "load" in names:
+        action[5] = ALT_LOAD
     for slot in range(1, 5):
         if f"slot_{slot}" in names:
             action[6] = slot
@@ -168,4 +172,5 @@ COMBAT_BUTTON_SWEEPS = (
     ("slot_2",),
     ("slot_3",),
     ("slot_4",),
+    ("load",),
 )

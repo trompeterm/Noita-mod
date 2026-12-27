@@ -4,7 +4,7 @@ from enum import IntEnum, StrEnum
 
 import numpy as np
 
-AGENT_VERSION = 14
+AGENT_VERSION = 15
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
@@ -36,7 +36,7 @@ _BODY = (
     + "4B"
     + f"{'H' * WAND_SPELLS}"
     + f"{'B' * ENEMY_SLOTS}"
-    + "2H"
+    + "2B2H"
     + "HBBHB" * QUICK_SLOTS
     + "B"
     + "4h3B" * SHOT_SLOTS
@@ -65,6 +65,7 @@ class Button(StrEnum):
     slot_2 = "slot_2"
     slot_3 = "slot_3"
     slot_4 = "slot_4"
+    load = "load"
 
 
 BUTTONS = tuple(Button)
@@ -232,6 +233,8 @@ class AgentPacket:
     quick_kinds: tuple[int, ...] = field(default_factory=tuple)
     wand_spells: tuple[int, ...] = field(default_factory=tuple)
     enemy_kinds: tuple[int, ...] = field(default_factory=tuple)
+    bag: int = 0
+    free_slots: int = 0
     own_kills: int = 0
     own_damage: float = 0.0
     wands: tuple[tuple[float, ...], ...] = field(default_factory=tuple)
@@ -359,7 +362,7 @@ def parse_packet(data: bytes) -> AgentPacket:
     wand_spells = tuple(int(v) for v in body_values[i : i + WAND_SPELLS])
     i += WAND_SPELLS
     enemy_kinds = tuple(int(v) for v in body_values[i : i + ENEMY_SLOTS])
-    own_kills, own_damage, *rest = body_values[i + ENEMY_SLOTS :]
+    bag, free_slots, own_kills, own_damage, *rest = body_values[i + ENEMY_SLOTS :]
     mat = tuple(int(m) for m in materials)
     return AgentPacket(
         frame=frame,
@@ -415,6 +418,8 @@ def parse_packet(data: bytes) -> AgentPacket:
         quick_kinds=quick_kinds,
         wand_spells=wand_spells,
         enemy_kinds=enemy_kinds,
+        bag=bag,
+        free_slots=free_slots,
         own_kills=own_kills,
         own_damage=own_damage / 100,
         wands=_wands(rest[:_SHOTS_AT]),
@@ -442,7 +447,7 @@ def packet_legend() -> dict[str, object]:
 BODY_SIZE = 16
 STAIN_SIZE = 4
 MATERIAL_SIZE = MATERIAL_PATCH * MATERIAL_PATCH
-META_SIZE = 4 + BIOMES
+META_SIZE = 6 + BIOMES
 IN_WORKSHOP_INDEX = BODY_SIZE + STAIN_SIZE + MATERIAL_SIZE
 DEPTH_INDEX = IN_WORKSHOP_INDEX + 1
 PREFIX_SIZE = IN_WORKSHOP_INDEX + META_SIZE + QUICK_SLOTS * (1 + WAND_POWERS)
@@ -501,6 +506,8 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
         *(float(packet.biome_id == biome) for biome in range(BIOMES)),
         packet.echo_aim_bin / 24.0,
         packet.echo_aim_r / 2.0,
+        min(packet.bag, QUICK_SLOTS) / QUICK_SLOTS,
+        min(packet.free_slots, QUICK_SLOTS) / QUICK_SLOTS,
     ]
     for kind in packet.quick_kinds[:QUICK_SLOTS]:
         values.append(kind / float(HeldKind.OTHER))

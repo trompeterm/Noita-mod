@@ -5,7 +5,7 @@ local bit = bit
 dofile_once("data/scripts/status_effects/status_list.lua")
 dofile_once("mods/noita_rl/files/agent/spells.lua")
 
-A.VERSION = 14
+A.VERSION = 15
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
@@ -49,6 +49,7 @@ A.BUTTONS = {
     {name = "spray", key = 0}, {name = "throw", key = 0},
     {name = "slot_1", key = 0}, {name = "slot_2", key = 0},
     {name = "slot_3", key = 0}, {name = "slot_4", key = 0},
+    {name = "load", key = 0},
 }
 
 local function clamp(v, lo, hi)
@@ -146,6 +147,7 @@ function A.pack(s)
     for i = 1, A.QUICK_SLOTS do w:u8((s.quick_kinds or {})[i] or 0) end
     for i = 1, A.WAND_SPELLS do w:u16((s.wand_spells or {})[i] or 0) end
     for i = 1, A.ENEMY_SLOTS do w:u8((s.enemy_kinds or {})[i] or 0) end
+    w:u8(s.bag); w:u8(s.free_slots)
     w:u16(s.own_kills); w:u16(s.own_damage * 100)
     for i = 1, A.QUICK_SLOTS do put_powers(w, s.wands[i] or A.NO_POWERS) end
     w:u8(#s.shots)
@@ -192,14 +194,14 @@ local function cast(fn, x, y, dx, dy)
     return math.min(A.RAY_RANGE, math.sqrt((hx - x) ^ 2 + (hy - y) ^ 2))
 end
 
-local function quick_inventory(player)
-    local children = EntityGetAllChildren(player)
-    if not children then return nil end
-    for _, child in ipairs(children) do
-        if EntityGetName(child) == "inventory_quick" then return child end
+local function named_child(player, name)
+    for _, child in ipairs(EntityGetAllChildren(player) or {}) do
+        if EntityGetName(child) == name then return child end
     end
     return nil
 end
+
+local function quick_inventory(player) return named_child(player, "inventory_quick") end
 
 local function item_kind(entity)
     if not entity or entity == 0 then return 0 end
@@ -208,12 +210,19 @@ local function item_kind(entity)
     return 3
 end
 
+local function item_slot(entity)
+    local item = first(entity, "ItemComponent")
+    return item and (ComponentGetValue2(item, "inventory_slot")) or 0
+end
+
 local function quick_items(quick)
     local items = EntityGetAllChildren(quick) or {}
     table.sort(items, function(a, b)
         local ka, kb = item_kind(a), item_kind(b)
-        if ka == kb then return a < b end
-        return ka < kb
+        if ka ~= kb then return ka < kb end
+        local sa, sb = item_slot(a), item_slot(b)
+        if sa == sb then return a < b end
+        return sa < sb
     end)
     return items
 end
@@ -328,22 +337,79 @@ function A.quick_kinds(player)
     return out
 end
 
+local function card_powers(card, mana)
+    local action, item = first(card, "ItemActionComponent"), first(card, "ItemComponent")
+    local spell = action and NOITA_RL_SPELLS[ComponentGetValue2(action, "action_id") or ""]
+    local uses = item and ComponentGetValue2(item, "uses_remaining") or -1
+    if not spell or uses == 0 then return A.NO_POWERS end
+    local casts = spell[5] > 0 and math.floor(mana / spell[5]) or A.MAX_CASTS
+    if uses > 0 then casts = math.min(casts, uses) end
+    return {spell[1], spell[2], spell[3], spell[4], math.min(casts, A.MAX_CASTS)}
+end
+
 local function wand_powers(wand)
     local ability = first(wand, "AbilityComponent")
     local mana = ability and ComponentGetValue2(ability, "mana") or 0
     local best = {0, 0, 0, 0, 0}
     for _, card in ipairs(EntityGetAllChildren(wand) or {}) do
-        local action, item = first(card, "ItemActionComponent"), first(card, "ItemComponent")
-        local spell = action and NOITA_RL_SPELLS[ComponentGetValue2(action, "action_id") or ""]
-        local uses = item and ComponentGetValue2(item, "uses_remaining") or -1
-        if spell and uses ~= 0 then
-            local casts = spell[5] > 0 and math.floor(mana / spell[5]) or A.MAX_CASTS
-            if uses > 0 then casts = math.min(casts, uses) end
-            for i = 1, 4 do best[i] = math.max(best[i], spell[i]) end
-            best[5] = math.max(best[5], math.min(casts, A.MAX_CASTS))
-        end
+        for i, power in ipairs(card_powers(card, mana)) do best[i] = math.max(best[i], power) end
     end
     return best
+end
+
+function A.bag(player)
+    local bag = named_child(player, "inventory_full")
+    return bag and EntityGetAllChildren(bag) or {}
+end
+
+function A.wand_count(player)
+    local count = 0
+    for _, kind in ipairs(A.quick_kinds(player)) do count = count + (kind == 1 and 1 or 0) end
+    return count
+end
+
+local function in_shop(player)
+    local x, y = EntityGetTransform(player)
+    for _, shop in ipairs(EntityGetWithTag("workshop") or {}) do
+        local box, sx, sy = first(shop, "HitboxComponent"), EntityGetTransform(shop)
+        if box and x >= sx + ComponentGetValue2(box, "aabb_min_x") and x <= sx + ComponentGetValue2(box, "aabb_max_x")
+            and y >= sy + ComponentGetValue2(box, "aabb_min_y") and y <= sy + ComponentGetValue2(box, "aabb_max_y") then
+            return true
+        end
+    end
+    return false
+end
+
+local function held_wand(player)
+    local inventory = first(player, "Inventory2Component")
+    local held = inventory and ComponentGetValue2(inventory, "mActiveItem") or 0
+    return item_kind(held) == 1 and held or nil, inventory
+end
+
+function A.free_slots(player)
+    local wand = held_wand(player)
+    if not wand or not in_shop(player) then return 0 end
+    local free = ComponentObjectGetValue2(first(wand, "AbilityComponent"), "gun_config", "deck_capacity")
+    for _, card in ipairs(EntityGetAllChildren(wand) or {}) do
+        if first(card, "ItemActionComponent") then free = free - 1 end
+    end
+    return math.max(0, free)
+end
+
+function A.load_spell(player)
+    local card = A.bag(player)[1]
+    if not card or A.free_slots(player) == 0 then return end
+    local wand, inventory = held_wand(player)
+    local slot = 0
+    for _, other in ipairs(EntityGetAllChildren(wand) or {}) do
+        local item = first(other, "ItemComponent")
+        if item then slot = math.max(slot, (ComponentGetValue2(item, "inventory_slot")) + 1) end
+    end
+    EntityRemoveFromParent(card)
+    EntityAddChild(wand, card)
+    ComponentSetValue2(first(card, "ItemComponent"), "inventory_slot", slot, 0)
+    ComponentSetValue2(inventory, "mForceRefresh", true)
+    ComponentSetValue2(inventory, "mActualActiveItem", 0)
 end
 
 function A.wands(player)
@@ -424,6 +490,7 @@ local ITEM_KINDS = {wand = 0, potion = 1, perk = 2, card_action = 3, item_pickup
 function A.ground_items(player)
     local wx, wy = EntityGetTransform(player)
     local items, seen = {}, {}
+    local _, mana_max = active_wand_mana(player)
     for _, tag in ipairs({"wand", "potion", "perk", "card_action", "item_pickup"}) do
         for _, ent in ipairs(EntityGetInRadiusWithTag(wx, wy, A.TARGET_RANGE, tag) or {}) do
             local item = first(ent, "ItemComponent")
@@ -432,12 +499,12 @@ function A.ground_items(player)
                 local x, y = EntityGetTransform(ent)
                 local dx, dy = x - wx, y - wy
                 local cost = first(ent, "ItemCostComponent")
-                local heals = tag == "item_pickup" and ComponentGetValue2(item, "auto_pickup")
+                local heals = tag == "item_pickup" and string.find(EntityGetFilename(ent), "/heart", 1, true)
                 table.insert(items, {
                     dx = dx, dy = dy, dist = math.sqrt(dx ^ 2 + dy ^ 2),
                     kind = heals and 4 or ITEM_KINDS[tag],
                     price = cost and ComponentGetValue2(cost, "cost") or 0,
-                    powers = tag == "wand" and wand_powers(ent) or A.NO_POWERS,
+                    powers = tag == "wand" and wand_powers(ent) or card_powers(ent, mana_max),
                 })
             end
         end
@@ -500,6 +567,7 @@ function A.sense(ctx)
     s.quick_kinds = A.quick_kinds(player)
     s.wand_spells = A.wand_spells(player)
     s.wands = A.wands(player)
+    s.bag, s.free_slots = #A.bag(player), A.free_slots(player)
     if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
         s.depth = wy < 0 and 0 or (1 + math.max(0, math.floor(wy / 512)))
     else
@@ -549,15 +617,39 @@ function A.polar_aim(aim_bin, aim_r)
     return math.cos(theta), math.sin(theta), r
 end
 
+local function pay(player, wand)
+    local cost, wallet = first(wand, "ItemCostComponent"), first(player, "WalletComponent")
+    if not cost then return true end
+    local left = ComponentGetValue2(wallet, "money") - ComponentGetValue2(cost, "cost")
+    if left < 0 then return false end
+    ComponentSetValue2(wallet, "money", left)
+    for _, part in ipairs(EntityGetAllComponents(wand)) do
+        if ComponentHasTag(part, "shop_cost") then EntityRemoveComponent(wand, part) end
+    end
+    return true
+end
+
+local function drop_wand(player, wand)
+    local x, y = EntityGetTransform(player)
+    EntityRemoveFromParent(wand)
+    EntitySetComponentsWithTagEnabled(wand, "enabled_in_hand", false)
+    EntitySetComponentsWithTagEnabled(wand, "enabled_in_inventory", false)
+    EntitySetComponentsWithTagEnabled(wand, "enabled_in_world", true)
+    EntitySetTransform(wand, x, y)
+end
+
 function A.take_wand(player)
     local x, y = EntityGetTransform(player)
-    local carried = 0
-    for _, item in ipairs(quick_items(quick_inventory(player))) do
-        if item_kind(item) == 1 then carried = carried + 1 end
-    end
     for _, wand in ipairs(EntityGetInRadiusWithTag(x, y, A.PICK_RADIUS, "wand") or {}) do
         if EntityGetRootEntity(wand) == wand then
-            if carried < A.QUICK_SLOTS then GamePickUpInventoryItem(player, wand) end
+            local full, held = A.wand_count(player) >= A.QUICK_SLOTS, held_wand(player)
+            if (held or not full) and pay(player, wand) then
+                if full then drop_wand(player, held) end
+                GamePickUpInventoryItem(player, wand)
+                for slot, item in ipairs(full and quick_items(quick_inventory(player)) or {}) do
+                    if item == wand then A.select_slot(player, slot) end
+                end
+            end
             return true
         end
     end
@@ -598,8 +690,10 @@ function A.apply_controls(player, controls, state, from_mask, aim_bin, aim_r)
         ComponentSetValue2(controls, "mButtonDownDelayLineFire", 1)
     end
     set("mButtonDownKick", "kick", held.kick == true)
-    local took = held.interact and not state.down.interact and A.take_wand(player)
-    set("mButtonDownInteract", "interact", held.interact == true and not took)
+    if not held.interact then state.took = nil elseif state.took == nil then state.took = A.take_wand(player) end
+    set("mButtonDownInteract", "interact", held.interact == true and not state.took)
+    if held.load and not state.down.load then A.load_spell(player) end
+    state.down.load = held.load
     set("mButtonDownRightClick", "spray", held.spray == true)
     set("mButtonDownThrow", "throw", held.throw == true)
     local ax, ay, radius = A.polar_aim(aim_bin, aim_r)

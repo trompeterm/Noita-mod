@@ -81,7 +81,7 @@ def build_packet_bytes() -> bytes:
     body.extend([int(HeldKind.WAND)] * QUICK_SLOTS)
     body.extend([1] + [0] * (WAND_SPELLS - 1))
     body.extend([0] * ENEMY_SLOTS)
-    body.extend([2, 150])
+    body.extend([1, 2, 2, 150])
     body.extend([12, 0, 0, 512, 20])
     body.extend([500, 60, 60, 180, 3])
     body.extend([0] * WAND_POWERS * (QUICK_SLOTS - 2))
