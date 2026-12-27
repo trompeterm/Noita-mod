@@ -207,7 +207,7 @@ M.mines_rewards = {
     enemy_damage = 0.5, own_kill = 0.5,
 }
 
-M.shop_rewards = {perk = 1.0, buy = 0.3}
+M.perk_reward = 1.0
 
 M.mines_door = {885, -25}
 M.holy_starts = {{-677, 1340}, {-450, 1350}}

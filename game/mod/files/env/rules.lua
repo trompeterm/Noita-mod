@@ -83,15 +83,6 @@ function NoitaRules.perks(player)
     return count
 end
 
-local function shop_reward(run, gold)
-    local E, A, rewards, reward = NoitaRl.E, NoitaAgent, NoitaRl.M.shop_rewards, 0
-    local perks, goods = NoitaRules.perks(E.player), #A.bag(E.player) + A.wand_count(E.player)
-    if perks > run.perks then reward = reward + rewards.perk end
-    if gold < run.last_gold and goods > run.goods then reward = reward + rewards.buy end
-    run.perks, run.goods = math.max(run.perks, perks), goods
-    return reward
-end
-
 function NoitaRules.agent_reward(run, room, success)
     local E, M = NoitaRl.E, NoitaRl.M
     local world = ModSettingGet("noita_rl.world") or "skills"
@@ -135,8 +126,12 @@ function NoitaRules.agent_reward(run, room, success)
     local wallet = NoitaRl.component("WalletComponent")
     local gold = wallet and ComponentGetValue2(wallet, "money") or 0
     if gold > run.last_gold then reward = reward + rewards.pickup_gold * (gold - run.last_gold) end
-    if world == "mines" and ModSettingGet("noita_rl.shop") then reward = reward + shop_reward(run, gold) end
     run.last_gold = gold
+    if world == "mines" and ModSettingGet("noita_rl.shop") then
+        local perks = NoitaRules.perks(E.player)
+        if perks > run.perks then reward = reward + M.perk_reward end
+        run.perks = math.max(run.perks, perks)
+    end
     local alive_now = 0
     for _, spawned in ipairs(E.spawned) do
         if M.entities[spawned.kind].enemy and EntityGetIsAlive(spawned.entity) then alive_now = alive_now + 1 end

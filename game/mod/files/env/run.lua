@@ -265,7 +265,7 @@ function NoitaRun.start_room(from_snapshot)
     NoitaRl.controls(false)
     NoitaRl.heal(60)
     if mines and ModSettingGet("noita_rl.holy") then practice_shape(run) end
-    run.perks, run.goods = NoitaRules.perks(E.player), #NoitaAgent.bag(E.player) + NoitaAgent.wand_count(E.player)
+    run.perks = NoitaRules.perks(E.player)
     GameSetCameraFree(E.agent == true)
 end
 
