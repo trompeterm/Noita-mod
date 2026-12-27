@@ -19,6 +19,7 @@ class HeadlessEnvParams:
     fair: bool = False
     heal: bool = False
     shop: bool = False
+    own_blast: float = 0.0
     holy_every: int = 0
 
     @classmethod

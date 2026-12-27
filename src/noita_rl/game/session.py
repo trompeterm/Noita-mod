@@ -58,6 +58,7 @@ def open_headless(
         fair=params.fair,
         heal=params.heal,
         shop=params.shop,
+        own_blast=params.own_blast,
         holy=world == "mines" and params.holy_every > 0 and index % params.holy_every == 0,
     )
     return CourseEnv(

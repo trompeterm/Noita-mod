@@ -75,6 +75,17 @@ local function enemy_damage(run)
     return damage, own, kills
 end
 
+local OWN_BLAST = "noita_rl_own_blast"
+
+function NoitaRules.watch_own_blast(player)
+    GlobalsSetValue(OWN_BLAST, "0")
+    if EntityGetFirstComponentIncludingDisabled(player, "LuaComponent", OWN_BLAST) then return end
+    EntityAddComponent2(player, "LuaComponent", {
+        _tags = OWN_BLAST, execute_every_n_frame = -1,
+        script_damage_received = "mods/noita_rl/files/env/own_blast.lua",
+    })
+end
+
 function NoitaRules.perks(player)
     local count = 0
     for _, child in ipairs(EntityGetAllChildren(player) or {}) do
@@ -121,6 +132,11 @@ function NoitaRules.agent_reward(run, room, success)
     elseif hp < run.last_hp - 0.0001 or ModSettingGet("noita_rl.heal") then
         local cost = ModSettingGet("noita_rl.fair") and -rewards.enemy_damage or rewards.damage_taken
         reward = reward + cost * (run.last_hp - hp)
+    end
+    if run.own_blast_cost > 0 then
+        local blast = tonumber(GlobalsGetValue(OWN_BLAST, "0"))
+        reward = reward - run.own_blast_cost * math.min(blast, math.max(0, run.last_hp - math.max(0, hp)))
+        GlobalsSetValue(OWN_BLAST, "0")
     end
     run.last_hp = math.max(0, hp)
     local wallet = NoitaRl.component("WalletComponent")

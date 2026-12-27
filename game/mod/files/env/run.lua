@@ -266,6 +266,8 @@ function NoitaRun.start_room(from_snapshot)
     NoitaRl.heal(60)
     if mines and ModSettingGet("noita_rl.holy") then practice_shape(run) end
     run.perks = NoitaRules.perks(E.player)
+    run.own_blast_cost = ModSettingGet("noita_rl.own_blast") or 0
+    if run.own_blast_cost > 0 then NoitaRules.watch_own_blast(E.player) end
     GameSetCameraFree(E.agent == true)
 end
 

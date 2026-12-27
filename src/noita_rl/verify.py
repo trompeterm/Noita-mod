@@ -394,6 +394,11 @@ def test_load_course_and_config() -> None:
     check("config.num_envs", cfg.num_envs == _TRAIN_NUM_ENVS)
     check("config.world", cfg.headless.world == "mines")
     check("config.fast", cfg.headless.fast)
+    cost = [
+        Settings.from_toml(repo / "configs" / f"transfer_memory_{name}.toml").headless.own_blast
+        for name in ("shop", "blast", "blast_high")
+    ]
+    check("config.own_blast", cost[0] == 0.0 and cost[0] < cost[1] < cost[2], str(cost))
 
 
 def _way_down(room: Room) -> bool:
