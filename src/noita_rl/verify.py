@@ -25,7 +25,7 @@ from noita_rl.catalog.cave import (
     build_workshop_drill,
     steel_ratio,
 )
-from noita_rl.catalog.curriculum import Curriculum, MixKind, Outcome, StartKind
+from noita_rl.catalog.curriculum import Curriculum, MixKind, Outcome, StartKind, curriculum_named
 from noita_rl.catalog.load import load_course
 from noita_rl.catalog.nre3 import decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
@@ -398,6 +398,7 @@ def test_catalog() -> None:
         )
     check("curriculum.all_skills", seen == set(SKILLS))
     check("curriculum.has_rehearsal", MixKind.REHEARSAL in mixes)
+    check("curriculum.skills_default", MixKind.COMBAT not in mixes)
     hold = Curriculum(failure_p=0.0)
     seeds = {hold.sample(random.Random(0)).seed for _ in range(_HELDOUT_SAMPLES)}
     check("curriculum.heldout", seeds.isdisjoint(hold.evaluate_seeds()))
@@ -438,6 +439,47 @@ def test_catalog() -> None:
     starts = {fail.sample(random.Random(i)).start for i in range(20)}
     check("curriculum.failure_restart", StartKind.FAILURE in starts)
     check("catalog.roundtrip", decode(encode(big)).spawn == big.spawn)
+
+
+def test_combat_curricula() -> None:
+    focus = curriculum_named("combat_focus")
+    weighted = curriculum_named("combat_weighted")
+    check("curriculum.combat_focus", isinstance(focus, Curriculum))
+    check("curriculum.combat_weighted", isinstance(weighted, Curriculum))
+    if not isinstance(focus, Curriculum) or not isinstance(weighted, Curriculum):
+        return
+    drill_probability = 0.5
+    check("curriculum.combat_split", focus.combat_p == weighted.combat_p == drill_probability)
+    check(
+        "curriculum.combat_weights",
+        (focus.combat_weights, weighted.combat_weights) == ((1, 1, 1), (7, 2, 1)),
+    )
+    control_rng, weighted_rng = random.Random(42), random.Random(42)
+    draws = [focus.sample(control_rng) for _ in range(_CURRICULUM_ROUNDS)]
+    treatment = [weighted.sample(weighted_rng) for _ in range(_CURRICULUM_ROUNDS)]
+    check(
+        "curriculum.combat_matched",
+        [(a.seed, a.mix) for a in draws] == [(a.seed, a.mix) for a in treatment],
+    )
+    check(
+        "curriculum.combat_easier",
+        sum(a.difficulty for a in treatment) < sum(a.difficulty for a in draws),
+    )
+    draws.extend(treatment)
+    combat = [a for a in draws if a.mix is MixKind.COMBAT]
+    check("curriculum.combat_mixed", 0 < len(combat) < len(draws))
+    check("curriculum.combat_levels", {a.difficulty for a in combat} == {1, 2, 3})
+    check(
+        "curriculum.combat_live",
+        all(
+            a.start is StartKind.LIVE
+            and a.skill is Skill.ENEMIES
+            and a.second is None
+            and a.seed not in focus.evaluate_seeds()
+            and len(a.room.objects) == 1 + 2 * a.difficulty
+            for a in combat
+        ),
+    )
 
 
 def test_gym_space_contains() -> None:
@@ -798,6 +840,7 @@ def main() -> int:
     test_fixture()
     test_load_course_and_config()
     test_catalog()
+    test_combat_curricula()
     test_sensor_and_spaces()
     test_manufactured_episodes()
     test_reason_stats()

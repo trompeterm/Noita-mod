@@ -150,6 +150,9 @@ class PpoAgent(Agent):
         torch.manual_seed(seed)
         torch.set_num_threads(1)
         self.torch = torch
+        self.device = torch.device(
+            "cuda" if self.config["cuda"] and torch.cuda.is_available() else "cpu"
+        )
         n_obs = observation_space.shape[0]
         hidden = self.config["hidden"]
         self.encoder = CombatEncoder(hidden)
@@ -162,6 +165,13 @@ class PpoAgent(Agent):
             self.value_combat = mlp([n_obs + 2, hidden, hidden, 1])
             self.skill_heads = None
         self.value_workshop = mlp([n_obs + 2, hidden, hidden, 1])
+        modules = [self.encoder, self.heads, self.value_combat, self.value_workshop]
+        if self.skill_heads is not None:
+            modules.append(self.skill_heads)
+        for module in modules:
+            module.to(self.device)
+        if self.config["cuda"]:
+            print(f"PPO device: {self.device}", flush=True)
         params = [
             *self.encoder.parameters(),
             *self.heads.parameters(),
@@ -172,7 +182,7 @@ class PpoAgent(Agent):
             params.extend(self.skill_heads.parameters())
         self._learnable = params
         self.optimizer = torch.optim.Adam(params, lr=self.config["learning_rate"])
-        self.generator = torch.Generator().manual_seed(seed)
+        self.generator = torch.Generator(device=self.device).manual_seed(seed)
         self._np_rng = np.random.RandomState(seed)
         self._rollout: dict[int, list[Transition]] = {}
         self._visits: dict[int, int] = {}
@@ -184,7 +194,9 @@ class PpoAgent(Agent):
     def _normalize(self, obs: np.ndarray, *, update: bool) -> torch.Tensor:
         if update:
             self._rms.update(obs)
-        return self.torch.as_tensor(self._rms.normalize(obs), dtype=self.torch.float32)
+        return self.torch.as_tensor(
+            self._rms.normalize(obs), dtype=self.torch.float32, device=self.device
+        )
 
     def _sample_heads(
         self,
@@ -201,7 +213,7 @@ class PpoAgent(Agent):
             ]
         else:
             choices = [torch.argmax(logit, dim=-1, keepdim=True) for logit in logits]
-        actions = torch.cat(choices, dim=1).numpy()
+        actions = torch.cat(choices, dim=1).cpu().numpy()
         actions[workshop, :SHOP_HEAD_INDEX] = 0
         actions[~workshop, SHOP_HEAD_INDEX] = 0
         no_aim = actions[:, _FIRE_INDEX] != FIRE_ON
@@ -248,7 +260,7 @@ class PpoAgent(Agent):
             raw = info.get("skill", "")
             name = raw if isinstance(raw, str) else getattr(raw, "value", str(raw))
             ids.append(_SKILL_INDEX.get(name, 0))
-        return torch.as_tensor(ids, dtype=torch.int64)
+        return torch.as_tensor(ids, dtype=torch.int64, device=self.device)
 
     def _values(
         self,
@@ -270,8 +282,8 @@ class PpoAgent(Agent):
     def _value_at(self, obs: np.ndarray, info: dict[str, Any]) -> float:
         torch = self.torch
         batch = self._normalize(obs[None, :], update=False)
-        extra = torch.as_tensor([self._extra_tuple(info)], dtype=torch.float32)
-        workshops = torch.as_tensor([bool(info.get("in_workshop", False))])
+        extra = torch.as_tensor([self._extra_tuple(info)], dtype=torch.float32, device=self.device)
+        workshops = torch.as_tensor([bool(info.get("in_workshop", False))], device=self.device)
         skills = self._skill_ids([info])
         return float(self._values(batch, extra, workshops, skills)[0])
 
@@ -282,8 +294,8 @@ class PpoAgent(Agent):
         workshops: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         logits = self._head_logits(hidden)
-        log_probs = torch.zeros(act.shape[0])
-        entropies = torch.zeros(act.shape[0])
+        log_probs = torch.zeros(act.shape[0], device=self.device)
+        entropies = torch.zeros(act.shape[0], device=self.device)
         fire_on = act[:, 4] == 1
         for index, logit in enumerate(logits):
             dist = torch.distributions.Categorical(logits=logit, validate_args=False)
@@ -305,8 +317,12 @@ class PpoAgent(Agent):
         combat_gamma = float(self.config["gamma"])
         raw = np.asarray([t.obs for t in steps])
         obs = self._normalize(raw, update=False)
-        extra = torch.as_tensor([self._extra_tuple(t.info) for t in steps], dtype=torch.float32)
-        ws = torch.as_tensor([bool(t.info.get("in_workshop", False)) for t in steps])
+        extra = torch.as_tensor(
+            [self._extra_tuple(t.info) for t in steps], dtype=torch.float32, device=self.device
+        )
+        ws = torch.as_tensor(
+            [bool(t.info.get("in_workshop", False)) for t in steps], device=self.device
+        )
         skills = self._skill_ids([t.info for t in steps])
         with torch.no_grad():
             values = self._values(obs, extra, ws, skills)
@@ -321,9 +337,11 @@ class PpoAgent(Agent):
         returns: list[float] = []
         gae = 0.0
         next_v = bootstrap
+        values = values.cpu().tolist()
+        workshop_flags = ws.cpu().tolist()
         for t in reversed(range(len(steps))):
             step = steps[t]
-            gamma = GAMMA_WORKSHOP if bool(ws[t]) else combat_gamma
+            gamma = GAMMA_WORKSHOP if workshop_flags[t] else combat_gamma
             if step.terminated:
                 boot = 0.0
                 mask = 0.0
@@ -333,11 +351,11 @@ class PpoAgent(Agent):
             else:
                 boot = next_v
                 mask = 1.0
-            delta = step.reward + gamma * boot - float(values[t])
+            delta = step.reward + gamma * boot - values[t]
             gae = delta + gamma * lam * mask * gae
             advantages.insert(0, gae)
-            returns.insert(0, gae + float(values[t]))
-            next_v = float(values[t])
+            returns.insert(0, gae + values[t])
+            next_v = values[t]
         return advantages, returns
 
     def _take_windows(self) -> list[list[Transition]]:
@@ -365,14 +383,14 @@ class PpoAgent(Agent):
                 workshops.append(bool(step.info.get("in_workshop", False)))
                 extras.append(self._extra_tuple(step.info))
                 infos.append(step.info)
-        adv_t = torch.as_tensor(advantages, dtype=torch.float32)
+        adv_t = torch.as_tensor(advantages, dtype=torch.float32, device=self.device)
         if len(adv_t) > 1:
             adv_t = (adv_t - adv_t.mean()) / (adv_t.std() + _ADV_EPS)
         raw = np.asarray(observations)
         obs = self._normalize(raw, update=False)
-        act = torch.as_tensor(np.asarray(actions), dtype=torch.int64)
-        ws = torch.as_tensor(workshops)
-        extra_t = torch.as_tensor(extras, dtype=torch.float32)
+        act = torch.as_tensor(np.asarray(actions), dtype=torch.int64, device=self.device)
+        ws = torch.as_tensor(workshops, device=self.device)
+        extra_t = torch.as_tensor(extras, dtype=torch.float32, device=self.device)
         skills = self._skill_ids(infos)
         with torch.no_grad():
             old_log, _ = self._log_probs(self.encoder(obs), act, ws)
@@ -381,7 +399,7 @@ class PpoAgent(Agent):
             obs=obs,
             act=act,
             adv=adv_t,
-            ret=torch.as_tensor(returns, dtype=torch.float32),
+            ret=torch.as_tensor(returns, dtype=torch.float32, device=self.device),
             extra=extra_t,
             ws=ws,
             skills=skills,
@@ -490,7 +508,9 @@ class PpoAgent(Agent):
         self.torch.save(state, Path(directory) / WEIGHTS_FILE)
 
     def load_weights(self, directory: Path) -> None:
-        state = self.torch.load(Path(directory) / WEIGHTS_FILE, weights_only=True)
+        state = self.torch.load(
+            Path(directory) / WEIGHTS_FILE, weights_only=True, map_location="cpu"
+        )
         self.encoder.load_state_dict(state["encoder"])
         self.heads.load_state_dict(state["heads"])
         self.value_combat.load_state_dict(state["value_combat"])

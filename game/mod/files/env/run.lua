@@ -7,6 +7,11 @@ local STARTING_ITEMS = {
     {entity = "data/entities/items/starting_bomb_wand.xml"},
     {entity = "data/entities/items/pickup/potion_water.xml"},
 }
+local FIXED_ITEMS = {
+    {entity = "data/entities/items/wand_level_01.xml", spells = {"LIGHT_BULLET"}},
+    {entity = "data/entities/items/wand_level_01.xml", spells = {"BOMB"}},
+    STARTING_ITEMS[3],
+}
 
 local function run_origin(run)
     local E = NoitaRl.E
@@ -62,7 +67,7 @@ local function room_is_workshop(room)
     return room and room.name and string.sub(room.name, 1, 9) == "workshop_"
 end
 
-local function apply_loadout(room)
+local function apply_loadout(room, items)
     local E = NoitaRl.E
     if room and room.level and not room.level.legacy then
         noita_rl_apply_loadout(E.player, {player = {
@@ -75,7 +80,7 @@ local function apply_loadout(room)
     local gold = room and room_is_workshop(room) and 320 or 0
     noita_rl_apply_loadout(E.player, {player = {
         hp = 4, gold = gold,
-        inventory = STARTING_ITEMS,
+        inventory = items,
     }})
     local wallet = NoitaRl.component("WalletComponent")
     if wallet then ComponentSetValue2(wallet, "money", gold) end
@@ -200,15 +205,16 @@ function NoitaRun.start_room(from_snapshot)
     local snap = from_snapshot and read_channel_text(SNAP_FILE) or nil
     local snap_player, snap_entities, snap_loadout = nil, {}, nil
     if snap then snap_player, snap_entities, snap_loadout = parse_snap(snap) end
+    local items = ModSettingGet("noita_rl.fixed_wand_spells") == true and FIXED_ITEMS or STARTING_ITEMS
     if snap_loadout then
         local hp, gold = string.match(snap_loadout, "hp=([%d%.%-]+),gold=(%d+)")
         noita_rl_apply_loadout(E.player, {player = {
             hp = hp and tonumber(hp) or 4,
             gold = gold and tonumber(gold) or 0,
-            inventory = STARTING_ITEMS,
+            inventory = items,
         }})
     else
-        apply_loadout(room)
+        apply_loadout(room, items)
     end
     enter_workshop(room)
     if open then
@@ -251,9 +257,61 @@ function NoitaRun.start_room(from_snapshot)
         run.last_gold = wallet and ComponentGetValue2(wallet, "money") or 0
     end
     run.kills, run.episode_return, run.workshop_reward = 0, 0, 0
+    run.exit_only_reward = ModSettingGet("noita_rl.exit_only_reward") == true
+    run.contextual_rewards = not open and not E.in_workshop
+        and ModSettingGet("noita_rl.contextual_rewards") == true
+    run.nearby_enemies, run.nearby_gold = 0, false
+    local combat = E.agent and not open and not E.in_workshop
+        and (room.level and NoitaLevel.counts(room.level) or M.counts(room)) > 0
+    run.combat_stall_penalty = combat and ModSettingGet("noita_rl.combat_stall_penalty") == true
+    run.stall_frame = nil
+    local aimed_shot_bonus = combat and ModSettingGet("noita_rl.aimed_shot_bonus") == true
+    local counterattack = combat and ModSettingGet("noita_rl.counterattack_bonus") == true
+    local attack_listener = EntityGetFirstComponentIncludingDisabled(E.player, "LuaComponent", "noita_rl_recent_attacker")
+    if counterattack and not attack_listener then
+        attack_listener = EntityAddComponent2(E.player, "LuaComponent", {
+            _tags = "noita_rl_recent_attacker",
+            execute_every_n_frame = -1,
+            script_damage_received = "mods/noita_rl/files/env/recent_attacker.lua",
+        })
+    end
+    if attack_listener then EntitySetComponentIsEnabled(E.player, attack_listener, counterattack) end
+    GlobalsSetValue("noita_rl.recent_attacker", "-1")
+    GlobalsSetValue("noita_rl.attacker_frame", "-1")
+    GlobalsSetValue("noita_rl.counterattack_window", tostring(counterattack and M.counterattack_bonus.window_frames or 0))
+    GlobalsSetValue("noita_rl.counterattack_damage", "0")
+    run.counterattack_bonus = counterattack and 0 or nil
+    run.damage_bonus = nil
+    if combat and ModSettingGet("noita_rl.projectile_damage_bonus") == true then run.damage_bonus = 0 end
+    if run.damage_bonus or counterattack then
+        GlobalsSetValue("noita_rl.damage_player", tostring(E.player))
+        GlobalsSetValue("noita_rl.projectile_damage", "0")
+        for _, spawned in ipairs(E.spawned) do
+            if NoitaRules.spawned_enemy(spawned) then
+                EntityAddComponent2(spawned.entity, "LuaComponent", {
+                    execute_every_n_frame = -1,
+                    script_damage_received = "mods/noita_rl/files/env/enemy_damage.lua",
+                })
+            end
+        end
+    end
+    local shot_listener = EntityGetFirstComponentIncludingDisabled(E.player, "LuaComponent", "noita_rl_wand_shot")
+    if aimed_shot_bonus and not shot_listener then
+        shot_listener = EntityAddComponent2(E.player, "LuaComponent", {
+            _tags = "noita_rl_wand_shot",
+            execute_every_n_frame = -1,
+            script_shot = "mods/noita_rl/files/env/wand_shot.lua",
+        })
+    end
+    if shot_listener then EntitySetComponentIsEnabled(E.player, shot_listener, aimed_shot_bonus == true) end
+    run.rewarded_shots = aimed_shot_bonus and 0 or nil
+    run.last_rewarded_shot, run.shot_targets, run.shot_has_target = -math.huge, nil, false
     local x, y = EntityGetTransform(E.player)
     run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
     run.last_phi = M.mines_phi(y)
+    run.forest_progress_reward = open and ModSettingGet("noita_rl.forest_progress_reward") == true
+    run.entered_mines = false
+    run.last_forest_phi = run.forest_progress_reward and M.forest_phi(x) or 0
     NoitaRl.controls(false)
     NoitaRl.heal(60)
     GameSetCameraFree(false)
@@ -384,6 +442,16 @@ function NoitaRun.update_agent(gui)
     local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, spawned = E.spawned, model = M,
         in_workshop = E.in_workshop, shop_legal = E.shop_legal,
         echo_aim_bin = E.echo_aim_bin or 0, echo_aim_r = E.echo_aim_r or 0})
+    if run.contextual_rewards or run.combat_stall_penalty then
+        local nearby_enemies = 0
+        for _, enemy in ipairs(s.enemies) do
+            if enemy.dist > A.RAY_RANGE then break end
+            nearby_enemies = nearby_enemies + 1
+        end
+        run.nearby_enemies = nearby_enemies
+        run.nearby_gold = s.golds[1] ~= nil and s.golds[1].dist <= A.RAY_RANGE
+    end
+    if run.rewarded_shots then run.shot_targets = s.enemies end
     s.frame, s.episode, s.cmd_seq = now, E.episode, E.cmd_seq
     s.room_index, s.room_count, s.attempt, s.objective = run.index, #run.rooms, run.attempts, room.objective
     s.terminal, s.reason = run.done ~= nil, run.done and run.done.reason or 0

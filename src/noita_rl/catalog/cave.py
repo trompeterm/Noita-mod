@@ -363,6 +363,34 @@ def build_cave(
     return room
 
 
+def build_detour(*, seed: int, left: bool) -> Room:
+    width, height = 32, 20
+    rng = random.Random(seed)
+    ledge = rng.randint(6, 8)
+    shaft_edge = rng.randint(7, 10)
+    start = rng.randint(22, 26)
+    floor = rng.randint(16, 18)
+    tiles = [int(Material.STEEL)] * (width * height)
+    for y in range(2, floor):
+        for x in range(2, width - 2):
+            if not (ledge <= y < ledge + 3 and x >= shaft_edge):
+                column = x if left else width - 1 - x
+                tiles[y * width + column] = AIR
+    column = start if left else width - 1 - start
+    direction = "left" if left else "right"
+    return Room(
+        width=width,
+        height=height,
+        tiles=tiles,
+        objects={},
+        spawn=(ledge - 1) * width + column + 1,
+        objective=Objective.REACH_GOAL,
+        time=2,
+        name=f"detour_{direction}_{seed}",
+        goal=Goal(column - 1, floor - 3, column + 1, floor - 1),
+    )
+
+
 def build_workshop_drill(*, difficulty: int, seed: int) -> Room:
     width, height = difficulty_size(min(difficulty, 1))
     tiles = [ROCK] * (width * height)

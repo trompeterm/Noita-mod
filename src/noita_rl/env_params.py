@@ -12,6 +12,14 @@ class HeadlessEnvParams:
     overlay: bool = False
     gpu: str = ""
     fast: bool = False
+    contextual_rewards: bool = False
+    forest_progress_reward: bool = False
+    exit_only_reward: bool = False
+    counterattack_bonus: bool = False
+    combat_stall_penalty: bool = False
+    aimed_shot_bonus: bool = False
+    projectile_damage_bonus: bool = False
+    fixed_wand_spells: bool = False
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:

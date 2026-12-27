@@ -4,7 +4,14 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from noita_rl.catalog.cave import SKILLS, Skill, build_cave, build_workshop_drill, placeholder
+from noita_rl.catalog.cave import (
+    SKILLS,
+    Skill,
+    build_cave,
+    build_detour,
+    build_workshop_drill,
+    placeholder,
+)
 from noita_rl.catalog.nre3 import Room, decode, encode
 from noita_rl.curriculum import make_curriculum, make_task_blueprint, sample_task
 
@@ -27,6 +34,7 @@ DEFAULT_WORKSHOP_P = 0.12
 
 
 class MixKind(StrEnum):
+    COMBAT = "combat"
     FRONTIER = "frontier"
     REHEARSAL = "rehearsal"
     COMPOSE = "compose"
@@ -90,6 +98,9 @@ class Curriculum:
     failure_p: float = 0.5
     workshop_p: float = DEFAULT_WORKSHOP_P
     held_out: bool = False
+    detours: bool = False
+    combat_p: float = 0.0
+    combat_weights: tuple[int, int, int] = (1, 1, 1)
     _state: dict[Skill, _SkillState] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -100,7 +111,7 @@ class Curriculum:
         return tuple(sorted(HELDOUT_SEEDS))
 
     def observe(self, outcome: Outcome) -> None:
-        if self.held_out:
+        if self.held_out or outcome.mix is MixKind.COMBAT:
             return
         st = self._state[outcome.skill]
         st.visits += 1
@@ -129,25 +140,41 @@ class Curriculum:
                 return snap
         return None
 
-    def _sample_held_out(self, rng: "random.Random") -> Assignment:
-        skill = rng.choice(list(SKILLS))
-        seed = rng.choice(self.evaluate_seeds())
-        difficulty = rng.randint(0, MAX_DIFFICULTY)
+    @staticmethod
+    def _live_cave(skill: Skill, seed: int, difficulty: int, mix: MixKind) -> Assignment:
         room = build_cave(skill=skill, difficulty=difficulty, seed=seed)
         return Assignment(
             skill=skill,
             second=None,
             difficulty=difficulty,
             seed=seed,
-            mix=MixKind.REHEARSAL,
+            mix=mix,
             start=StartKind.LIVE,
             room=room,
             blueprint=encode(room),
         )
 
     def sample(self, rng: "random.Random") -> Assignment:
+        if self.detours:
+            seed = rng.randrange(9000)
+            room = build_detour(seed=seed, left=bool(rng.getrandbits(1)))
+            return Assignment(
+                Skill.GAP, None, 0, seed, MixKind.REHEARSAL, StartKind.LIVE, room, encode(room)
+            )
         if self.held_out:
-            return self._sample_held_out(rng)
+            return self._live_cave(
+                rng.choice(list(SKILLS)),
+                rng.choice(self.evaluate_seeds()),
+                rng.randint(0, MAX_DIFFICULTY),
+                MixKind.REHEARSAL,
+            )
+        if self.combat_p > 0 and rng.random() < self.combat_p:
+            seed = rng.randrange(9000)
+            difficulty = rng.choices((1, 2, 3), weights=self.combat_weights)[0]
+            return self._live_cave(Skill.ENEMIES, seed, difficulty, MixKind.COMBAT)
+        return self._sample_skills(rng)
+
+    def _sample_skills(self, rng: "random.Random") -> Assignment:
         if self.workshop_p > 0 and rng.random() < self.workshop_p:
             seed = rng.randrange(0, 9000)
             room = build_workshop_drill(difficulty=0, seed=seed)
@@ -273,8 +300,8 @@ class GeneratedCurriculum:
 
 
 def curriculum_named(name: str) -> Curriculum | GeneratedCurriculum | None:
-    if name == "skills":
-        return Curriculum()
+    if name in {"skills", "detours"}:
+        return Curriculum(name=name, detours=name == "detours")
     if name == "movement":
         rule = make_curriculum({"rule": "fixed", "track": "movement", "difficulty": 0.3})
         if rule is None:
@@ -287,4 +314,8 @@ def curriculum_named(name: str) -> Curriculum | GeneratedCurriculum | None:
             msg = "skill_ladder curriculum is missing"
             raise RuntimeError(msg)
         return GeneratedCurriculum(rule)
+    if name == "combat_focus":
+        return Curriculum(name=name, combat_p=0.5)
+    if name == "combat_weighted":
+        return Curriculum(name=name, combat_p=0.5, combat_weights=(7, 2, 1))
     return None

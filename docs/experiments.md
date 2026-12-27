@@ -2,6 +2,12 @@
 
 One seed is a debug run. Jobs bind a git worktree. Technique pages: [index/](index/README.md). Amounts stay in Lua [agents.md](../agents.md) names. Vanilla path: [noita/](noita/README.md).
 
+Skills curriculum reward experiments start with [Experiment 01 — Contextual reward weights](experiment-01-contextual-rewards.md).
+The wand firing comparison is [Experiment 02 — Aimed wand shots](experiment-02-aimed-wand-shots.md).
+The damage comparison is [Experiment 03 — Player projectile damage](experiment-03-projectile-damage.md).
+The curriculum comparison is [Experiment 04 — Multi-enemy practice](experiment-04-combat-focus.md).
+The difficulty comparison is [Experiment 05 — More three-enemy practice](experiment-05-combat-difficulty.md).
+
 ## Main stack (`caleb-agent`)
 
 This is the log. Fork new jobs from **this** SHA, not from e3 / e10 / e12.

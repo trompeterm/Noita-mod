@@ -43,6 +43,14 @@ class NoitaInstance:
         prefix_template: Path | None = None,
         gpu: str = "",
         fast: bool = False,
+        contextual_rewards: bool = False,
+        forest_progress_reward: bool = False,
+        exit_only_reward: bool = False,
+        counterattack_bonus: bool = False,
+        combat_stall_penalty: bool = False,
+        aimed_shot_bonus: bool = False,
+        projectile_damage_bonus: bool = False,
+        fixed_wand_spells: bool = False,
         log: "Callable[[str], None]" = print,
     ) -> None:
         self.game_dir = Path(game_dir)
@@ -56,6 +64,14 @@ class NoitaInstance:
         self.world_frames: int | None = None
         self.gpu = gpu
         self.fast = fast
+        self.contextual_rewards = contextual_rewards
+        self.forest_progress_reward = forest_progress_reward
+        self.exit_only_reward = exit_only_reward
+        self.counterattack_bonus = counterattack_bonus
+        self.combat_stall_penalty = combat_stall_penalty
+        self.aimed_shot_bonus = aimed_shot_bonus
+        self.projectile_damage_bonus = projectile_damage_bonus
+        self.fixed_wand_spells = fixed_wand_spells
         self.mod_source = Path(mod_source)
         self.shared = self.workdir.parent / "noita_rl_shared"
         self.prefix_template = Path(prefix_template or self.shared / "wine_prefix_template")
@@ -143,7 +159,18 @@ class NoitaInstance:
             msg = f"Can't enable the file channel: no request_no_api_restrictions in {mod}"
             raise RuntimeError(msg)
         (mod / "mod.xml").write_text(unrestricted, encoding="utf-8")
-        extra: dict[str, Value] = {"noita_rl.channel": ".", "noita_rl.world": self.world}
+        extra: dict[str, Value] = {
+            "noita_rl.channel": ".",
+            "noita_rl.world": self.world,
+            "noita_rl.contextual_rewards": self.contextual_rewards,
+            "noita_rl.forest_progress_reward": self.forest_progress_reward,
+            "noita_rl.exit_only_reward": self.exit_only_reward,
+            "noita_rl.counterattack_bonus": self.counterattack_bonus,
+            "noita_rl.combat_stall_penalty": self.combat_stall_penalty,
+            "noita_rl.aimed_shot_bonus": self.aimed_shot_bonus,
+            "noita_rl.projectile_damage_bonus": self.projectile_damage_bonus,
+            "noita_rl.fixed_wand_spells": self.fixed_wand_spells,
+        }
         if self.world_seed is not None:
             extra["noita_rl.world_seed"] = float(self.world_seed)
         if self.world_frames is not None:

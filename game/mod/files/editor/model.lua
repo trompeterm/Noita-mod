@@ -199,7 +199,13 @@ function M.goal_distance(room, ox, oy, x, y)
 end
 
 M.goal_progress_scale = 0.01
+M.contextual_rewards = {combat_per_enemy = 0.5, max_combat_enemies = 3, quiet_gold = 0.5}
+M.combat_stall_penalty = {radius = 12, grace_frames = 60, per_frame = -0.001}
+M.aimed_shot_bonus = {reward = 0.01, max_shots = 10, cooldown_frames = 12, aim_cos = math.cos(math.pi / 6)}
+M.counterattack_bonus = {window_frames = 120, per_hp = 0.125, max_reward = 0.25}
+M.projectile_damage_bonus = {per_hp = 0.25, max_reward = 0.5}
 M.mines_depth_scale = 1.0
+M.forest_progress = {start_x = 230, entrance_x = 1050, reward = 2.0}
 M.mines_max_steps = 40 * 60 * 60
 M.mines_rewards = {
     per_step = 0.0, pickup_gold = 0.02, enemy_kill = 0.0, damage_taken = -0.2, goal_reached = 5.0,
@@ -220,6 +226,12 @@ function M.biome_id(name)
         if string.find(lower, key, 1, true) then return i end
     end
     return 0
+end
+
+function M.forest_phi(x)
+    local settings = M.forest_progress
+    local fraction = (x - settings.start_x) / (settings.entrance_x - settings.start_x)
+    return settings.reward * math.max(0, math.min(1, fraction))
 end
 
 function M.in_the_work(name)

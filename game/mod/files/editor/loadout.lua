@@ -28,6 +28,14 @@ local function noita_rl_add_spells_to_wand(wand_entity, spells)
 	if spells == nil or #spells == 0 then
 		return
 	end
+	if ModSettingGet("noita_rl.fixed_wand_spells") == true then
+		for _, card in ipairs(EntityGetAllChildren(wand_entity) or {}) do
+			if EntityGetFirstComponentIncludingDisabled(card, "ItemActionComponent") then
+				EntityRemoveFromParent(card)
+				EntityKill(card)
+			end
+		end
+	end
 	for _, action_id in ipairs(spells) do
 		AddGunAction(wand_entity, action_id)
 	end

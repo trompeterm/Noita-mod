@@ -56,6 +56,14 @@ def open_headless(
         world=params.world,
         gpu="" if params.fast else gpu_device(resolve_gpu(params), index),
         fast=params.fast,
+        contextual_rewards=params.contextual_rewards,
+        forest_progress_reward=params.forest_progress_reward,
+        exit_only_reward=params.exit_only_reward,
+        counterattack_bonus=params.counterattack_bonus,
+        combat_stall_penalty=params.combat_stall_penalty,
+        aimed_shot_bonus=params.aimed_shot_bonus,
+        projectile_damage_bonus=params.projectile_damage_bonus,
+        fixed_wand_spells=params.fixed_wand_spells,
     )
     game = HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0)
     if params.world == "benchmark":

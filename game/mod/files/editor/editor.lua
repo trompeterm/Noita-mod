@@ -348,6 +348,9 @@ function noita_editor_pre_update()
             local ab, ar = ch and ch.aim_bin or 0, ch and ch.aim_r or 0
             E.buttons, E.aim_x, E.aim_y, E.echo_aim_bin, E.echo_aim_r =
                 NoitaAgent.apply_controls(E.player, control, E.control_state, ch and ch.mask, ab, ar)
+            if E.run.rewarded_shots then
+                E.run.shot_has_target = E.control_state.down.fire and NoitaRules.shot_has_target(E.run)
+            end
         else
             NoitaAgent.release_controls(control, E.control_state)
             E.buttons, E.aim_x, E.aim_y = 0, 0, 0
