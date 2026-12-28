@@ -32,6 +32,39 @@ Do not restack: death bonus (316281), γ-F (e4), entropy 0.05 (e5), MinesStarts 
 
 SHA **`8f0c42c`**. One seed is a debug run. Nobody reached holy mountain. Do not restack e15 γ. e16’s 866 is one episode. e17 says seed 0 occupancy is luck.
 
+## Round 1 (3 seeds each)
+
+Started 2026-12-22. PPO, `configs/ppo_mines.toml`, 5M agent steps, 16 fast games per seed, one node per arm, on main after #16 and #17. Runs before #16 are not a baseline for these.
+
+| Arm | Technique | Situation | Sutton | Variable | Hypothesis |
+| --- | --- | --- | --- | --- | --- |
+| A | none | 1M steps gave 20 to 23 finished attempts per seed (316666) | on-policy occupancy | none | more attempts than 316666; is 5M steps enough to leave the start? |
+| B | Time limits (Pardo 2018) | 46 of 63 attempts in 316666 ended at the 40 min clock; e11 ran on 8 min | truncation, 3.3 | `mines_max_steps` 8 min (branch `round-1-clock`) | more attempts, larger share with depth ≥ 2 |
+| C | Counts (Bellemare 2016) | e8 was the same variable but was cancelled | bonus changes R, 2.7 | `count_coef` 0.05 | larger share with depth ≥ 2, less time above ground |
+| D | Frame skip (Machado 2018) | e16 reached y 866 with one seed | options, ch. 17 | `action_repeat` 2 | larger share with depth ≥ 2 |
+
+Columns: deepest `y` per attempt (`trace.csv`), share of attempts with depth ≥ 2, `reason=timeout` share, share of steps above ground. 5M steps in D is half the game time of the others, and with the same `gamma` it also looks half as far ahead in game time. B sees more attempts for the same steps, which is the point of it, but its attempts are also shorter, so compare depth per game minute as well.
+
+## Round 2: the new state (3 seeds)
+
+Started 2026-12-22. Same as arm B (8 minute clock, `configs/ppo_mines.toml`, 5M steps, 16 fast games per seed). Arms A and C were stopped at 2.5M to 2.7M steps to free nodes: their agents were moving back to the surface.
+
+| Arm | Technique | Situation | Sutton | Variable | Hypothesis |
+| --- | --- | --- | --- | --- | --- |
+| S | State the agent can act on (Markov property) | 138 of 146 round 1 deaths had the damage pattern of drowning, and the state had no air, flight energy or exact depth; stains, ray materials and enemy type never changed | state and observation, 3.1 and 17.3 | packet v6 (branch `agent-state`) | fewer drownings per attempt and a larger share with depth ≥ 2 than B |
+
+The state changes as one block (new inputs, 512 px rays, repairs, removed ray materials), so a difference from B can't be credited to one input.
+
+## Round 3: entrance reward (3 seeds)
+
+Started 2026-12-22. Same as arm S (packet v6, 8 minute clock, `configs/ppo_mines.toml`, 5M steps, 16 fast games per seed).
+
+| Arm | Technique | Situation | Sutton | Variable | Hypothesis |
+| --- | --- | --- | --- | --- | --- |
+| E | Potential-based shaping (Ng 1999) with a different Φ | The agents go west into a valley without a mine: in 8 of 9 runs 95 to 99% of the steps are west of x 150. `Φ = y / 512` pays for that, and charges for the climb at the start of the hall to the mine. Every attempt past x 713 reached the mine | the reward has to say what we want, 3.2 | `Φ` is minus the distance to the entrance in the Forest and the depth below it elsewhere (branch `entrance-reward`) | a larger share of attempts reach the mine (`biome_id` not 0) and depth ≥ 2 than S |
+
+`Φ` depends on `x`, so the state also gets `x` from the entrance. The two change together. Returns can't be compared with S; use the share that reach the mine, the deepest `y` in the mine and depth ≥ 2.
+
 ## Next (one variable off the main stack)
 
 | Run | Technique | Situation | Sutton | Variable | Leave | Hypothesis |
