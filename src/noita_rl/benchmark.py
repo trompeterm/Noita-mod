@@ -114,6 +114,8 @@ def play(
     for _ in range(max_tries):
         if hasattr(policy, "reset"):
             policy.reset()
+        if hasattr(policy, "reset_episode"):
+            policy.reset_episode()
         obs, info = env.reset(options={"room": room})
         episode_return = 0.0
         while True:

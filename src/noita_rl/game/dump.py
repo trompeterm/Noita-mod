@@ -760,6 +760,7 @@ def record_rollout(  # noqa: PLR0913
             policy = agent_class(agent_name)(env.observation_space, env.action_space, {}, seed)
             do_explore = True if explore is None else explore
         obs, _info = env.reset(seed=seed)
+        policy.reset_episode()
         if video is not None:
             display, width, height = _headless_capture(env)
             recorder = X11Recorder(display, width, height, video)
@@ -779,6 +780,7 @@ def record_rollout(  # noqa: PLR0913
             obs = next_obs
             if term or trunc:
                 obs, _info = env.reset()
+                policy.reset_episode()
         out.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
         return out
     finally:

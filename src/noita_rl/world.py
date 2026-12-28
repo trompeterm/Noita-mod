@@ -246,6 +246,8 @@ def play_world(
             policy.reset(world_seed)
         elif hasattr(policy, "reset"):
             policy.reset()
+        if hasattr(policy, "reset_episode"):
+            policy.reset_episode()
         obs, _ = env.reset(options={"world_seed": world_seed})
         while True:
             obs, _, terminated, truncated, info = env.step(policy.act(obs, explore=explore))

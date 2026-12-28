@@ -104,6 +104,8 @@ _TRAIN_STEPS = 400
 _PARSE_DEPTH = 12.0
 _PARSE_COALMINE = 40
 _DIFFICULTY_BIN = 0.2
+_DREAMER_GAMMA = 0.997
+_DREAMER_PREFILL = 8
 
 
 @dataclass
@@ -333,6 +335,15 @@ def test_agents() -> None:
     agent = agent_class("ppo")(env_stub.observation_space, env_stub.action_space, {}, 0)
     b = agent.act(obs)
     check("ppo.act", env_stub.action_space.contains(b))
+    dreamer = agent_class("dreamer")(
+        env_stub.observation_space,
+        env_stub.action_space,
+        {"hidden": 32, "deter": 32, "stoch": 4, "classes": 4, "bins": 15},
+        0,
+    )
+    dreamer.reset_episode()
+    c = dreamer.act(obs)
+    check("dreamer.act", env_stub.action_space.contains(c))
 
 
 def test_load_course_and_config() -> None:
@@ -346,6 +357,10 @@ def test_load_course_and_config() -> None:
     check("config.num_envs", cfg.num_envs == _TRAIN_NUM_ENVS)
     check("config.world", cfg.headless.world == "mines")
     check("config.fast", cfg.headless.fast)
+    dreamer_cfg = Settings.from_toml(repo / "configs" / "dreamer_mines.toml")
+    check("config.dreamer.agent", dreamer_cfg.agent == "dreamer")
+    check("config.dreamer.world", dreamer_cfg.headless.world == "mines")
+    check("config.dreamer.gamma", dreamer_cfg.dreamer.gamma == _DREAMER_GAMMA)
 
 
 def test_catalog() -> None:
@@ -597,6 +612,60 @@ def _slow_env(workdir: Path) -> CourseEnv:
     return CourseEnv(_SlowSim(workdir))
 
 
+def test_dreamer_update() -> None:
+    env = CourseEnv(SimGame(_scratch / "dreamer"), room=1)
+    agent = agent_class("dreamer")(
+        env.observation_space,
+        env.action_space,
+        {
+            "hidden": 32,
+            "deter": 32,
+            "stoch": 4,
+            "classes": 4,
+            "bins": 15,
+            "horizon": 3,
+            "batch_size": 2,
+            "batch_length": 4,
+            "prefill": _DREAMER_PREFILL,
+            "train_every": 4,
+            "train_steps": 1,
+        },
+        0,
+    )
+    obs = sensor_vector(packet_from_fixture())
+    agent.reset_episode()
+    for i in range(_DREAMER_PREFILL):
+        action = agent.act(obs, explore=True)
+        agent.observe(
+            Transition(
+                obs=obs,
+                action=action,
+                reward=0.05,
+                next_obs=obs,
+                terminated=i == _DREAMER_PREFILL - 1,
+                truncated=False,
+                info={"depth": 0},
+            )
+        )
+    check("dreamer.ready", agent.ready_to_update())
+    metrics = agent.update()
+    check(
+        "dreamer.metrics",
+        "obs_loss" in metrics
+        and "actor_loss" in metrics
+        and "critic_loss" in metrics
+        and "batch_steps" in metrics,
+    )
+    shop = sensor_vector(replace(packet_from_fixture(), in_workshop=True))
+    combat = sensor_vector(replace(packet_from_fixture(), in_workshop=False))
+    agent.reset_episode()
+    shop_act = agent.act(shop)
+    combat_act = agent.act(combat)
+    check("dreamer.shop", not shop_act[:SHOP_HEAD_INDEX].any())
+    check("dreamer.combat", combat_act[SHOP_HEAD_INDEX] == 0)
+    env.close()
+
+
 def test_ppo_batch() -> None:
     env = _sim_env(_scratch / "batch", 4)
     agent = agent_class("ppo")(env.observation_space, env.action_space, {}, 0)
@@ -809,6 +878,7 @@ def main() -> int:
     test_course_env_loop()
     test_agents()
     test_ppo_update()
+    test_dreamer_update()
     test_ppo_batch()
     test_ppo_empty_slots()
     test_ppo_uneven_games()

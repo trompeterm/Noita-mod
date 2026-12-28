@@ -91,4 +91,10 @@ class Trainer:
                 if metrics:
                     self.log_metrics(self.step, metrics)
             self.maybe_checkpoint(self.step)
-            games.act(turns, agent.act_batch(np.stack([turn.obs for turn in turns])))
+            games.act(
+                turns,
+                agent.act_batch(
+                    np.stack([turn.obs for turn in turns]),
+                    np.asarray([turn.env_id for turn in turns], dtype=np.int64),
+                ),
+            )

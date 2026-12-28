@@ -1,0 +1,41 @@
+agent = "dreamer"
+num_envs = 8
+steps = 1000000
+seed = 0
+checkpoint_every = 10000
+name = "mines-dreamer"
+
+[headless]
+course = "flat"
+world = "mines"
+action_repeat = 4
+render_threads = 2
+gpu = "auto"
+fast = true
+
+[dreamer]
+learning_rate = 1e-4
+actor_lr = 3e-5
+critic_lr = 3e-5
+gamma = 0.997
+hidden = 256
+deter = 256
+stoch = 32
+classes = 32
+horizon = 15
+batch_size = 16
+batch_length = 32
+replay_size = 100000
+train_every = 16
+train_steps = 1
+prefill = 1024
+gae_lambda = 0.95
+entropy = 3e-4
+unimix = 0.01
+free_nats = 1.0
+kl_dyn = 0.5
+kl_rep = 0.1
+max_grad_norm = 1000.0
+agc = 0.3
+slow_critic = 0.02
+bins = 255

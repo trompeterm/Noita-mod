@@ -218,7 +218,8 @@ class PpoAgent(Agent):
             actions = self._sample_heads(logits, in_workshop_obs(batch), explore=explore)
         return actions[0] if squeezed else actions
 
-    def act_batch(self, observations: np.ndarray) -> np.ndarray:
+    def act_batch(self, observations: np.ndarray, env_ids: np.ndarray | None = None) -> np.ndarray:
+        del env_ids
         return np.asarray(self.act(observations, explore=True))
 
     def observe(self, transition: Transition) -> None:

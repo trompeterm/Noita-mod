@@ -378,6 +378,7 @@ def _write_rollout(
     rows: list[dict[str, object]] = []
     try:
         obs, _info = env.reset(seed=seed)
+        policy.reset_episode()
         if video is not None:
             game_obj = env.unwrapped.game
             if not isinstance(game_obj, HeadlessGame):
@@ -401,6 +402,7 @@ def _write_rollout(
             obs = next_obs
             if term or trunc:
                 obs, _info = env.reset()
+                policy.reset_episode()
         out.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
     finally:
         if recorder is not None:

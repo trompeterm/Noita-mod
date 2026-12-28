@@ -7,7 +7,7 @@ from pydantic import Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from noita_rl.agents import agent_class
-from noita_rl.agents.params import PpoParams
+from noita_rl.agents.params import DreamerParams, PpoParams
 from noita_rl.env_params import HeadlessEnvParams
 
 NOITA_DIR = Path("C:/Program Files (x86)/Steam/steamapps/common/Noita")
@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     name: str = ""
     headless: HeadlessEnvParams = Field(default_factory=HeadlessEnvParams)
     ppo: PpoParams = Field(default_factory=PpoParams)
+    dreamer: DreamerParams = Field(default_factory=DreamerParams)
     curriculum: dict[str, Any] = Field(default_factory=dict)
 
     _agent_mapping: dict[str, Any] = PrivateAttr(default_factory=dict)
@@ -66,6 +67,8 @@ class Settings(BaseSettings):
         self._agent_mapping = params.to_dict()
         if isinstance(params, PpoParams):
             self.ppo = params
+        elif isinstance(params, DreamerParams):
+            self.dreamer = params
 
     def to_record(
         self, *, agent_config: dict[str, Any], resumed_from: str | None = None
@@ -74,6 +77,7 @@ class Settings(BaseSettings):
         data["kind"] = "train"
         data["headless"] = asdict(self.headless)
         data["ppo"] = asdict(self.ppo)
+        data["dreamer"] = asdict(self.dreamer)
         data["agent_params"] = agent_config
         data["resumed_from"] = resumed_from
         return data
@@ -90,7 +94,7 @@ class Settings(BaseSettings):
         if unknown:
             msg = f"Unknown config key(s) {unknown}"
             raise ValueError(msg)
-        known = set(cls.model_fields) - {"headless", "ppo", "curriculum"}
+        known = set(cls.model_fields) - {"headless", "ppo", "dreamer", "curriculum"}
         headless_block = data.get("headless")
         if not isinstance(headless_block, dict):
             msg = "config needs a [headless] table"
@@ -104,6 +108,11 @@ class Settings(BaseSettings):
             if agent_name == "ppo"
             else PpoParams.from_mapping(data.get("ppo") or {})
         )
+        dreamer = (
+            DreamerParams.from_mapping(agent_block)
+            if agent_name == "dreamer"
+            else DreamerParams.from_mapping(data.get("dreamer") or {})
+        )
         curriculum_block = data.get("curriculum") or {}
         if not isinstance(curriculum_block, dict):
             msg = "curriculum must be a table"
@@ -112,6 +121,7 @@ class Settings(BaseSettings):
             **{k: v for k, v in data.items() if k in known},
             headless=headless,
             ppo=ppo,
+            dreamer=dreamer,
             curriculum=dict(curriculum_block),
         )
         settings._agent_mapping = dict(agent_block)

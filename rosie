@@ -180,24 +180,45 @@ _rosie_job() {
     export SINGULARITYENV_LD_LIBRARY_PATH=/nvidia32
     export SINGULARITYENV___EGL_VENDOR_LIBRARY_FILENAMES=/nvidia32/10_nvidia.json
     export SINGULARITYENV_CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-}
+  elif [ "${NOITA_TORCH_CUDA:-0}" = 1 ]; then
+    NV=(--nv)
+    export SINGULARITYENV_CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-}
   fi
   render=$([ "${GPU:-0}" = 1 ] && echo VirtualGL || echo llvmpipe)
   echo "run $LOCAL_RUN  shared $SHARED_RUN  code ${COMMIT:-unknown}"
-  echo "node $(hostname)  cpus ${SLURM_CPUS_PER_TASK:-?}  gpus ${CUDA_VISIBLE_DEVICES:-none}  render $render  scratch $SCRATCH"
+  echo "node $(hostname)  cpus ${SLURM_CPUS_PER_TASK:-?}  gpus ${CUDA_VISIBLE_DEVICES:-none}  render $render  torch_cuda ${NOITA_TORCH_CUDA:-0}  scratch $SCRATCH"
   GAME_ENV=()
   [ -n "$GAME" ] && GAME_ENV=(NOITA_GAME_DIR=/game)
-  PYDEPS=/scratch/home/.local/lib/python3.12/site-packages
+  USER_SITE_HOME=$NOITA_SHARED/user-site/$WHO
+  mkdir -p "$USER_SITE_HOME" "$NOITA_SHARED/pip-cache"
+  PYDEPS=$USER_SITE_HOME/.local/lib/python3.12/site-packages
   OUT_ARGS=()
   case "${1:-}" in
     train|play|dump-obs|dump-obs-all|verify|evaluate|record)
       OUT_ARGS=(--output "output/runs/$RUN")
       ;;
   esac
-  singularity exec --cleanenv "${NV[@]}" \
-    --bind "$BINDS" --pwd /repo "$SIF" \
-    env PIP_CACHE_DIR=/scratch/pip-cache HOME=/scratch/home \
-    /opt/venv/bin/pip install --user -q \
-      "cyclopts>=5.8.1" "pydantic>=2.14" "pydantic-settings>=2.16" "gymnasium>=1.0"
+  if ! singularity exec --cleanenv "${NV[@]}" \
+      --bind "$BINDS" --pwd /repo "$SIF" \
+      env HOME="$USER_SITE_HOME" PYTHONPATH="$PYDEPS:/repo/src" \
+      /opt/venv/bin/python -c "import cyclopts, pydantic, pydantic_settings, gymnasium" 2>/dev/null; then
+    singularity exec --cleanenv "${NV[@]}" \
+      --bind "$BINDS" --pwd /repo "$SIF" \
+      env PIP_CACHE_DIR="$NOITA_SHARED/pip-cache" HOME="$USER_SITE_HOME" \
+      /opt/venv/bin/pip install --user -q \
+        "cyclopts>=5.8.1" "pydantic>=2.14" "pydantic-settings>=2.16" "gymnasium>=1.0"
+  fi
+  if [ "${NOITA_TORCH_CUDA:-0}" = 1 ]; then
+  if ! singularity exec --cleanenv "${NV[@]}" \
+      --bind "$BINDS" --pwd /repo "$SIF" \
+      env HOME="$USER_SITE_HOME" PYTHONPATH="$PYDEPS:/repo/src" \
+      /opt/venv/bin/python -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" 2>/dev/null; then
+    singularity exec --cleanenv "${NV[@]}" \
+      --bind "$BINDS" --pwd /repo "$SIF" \
+      env PIP_CACHE_DIR="$NOITA_SHARED/pip-cache" HOME="$USER_SITE_HOME" \
+      /opt/venv/bin/pip install --user -q --ignore-installed --index-url https://download.pytorch.org/whl/cu124 torch
+  fi
+  fi
   singularity exec --cleanenv "${NV[@]}" \
     --bind "$BINDS" --pwd /repo "$SIF" \
     env PYTHONPATH="$PYDEPS:/repo/src" "${GAME_ENV[@]}" NOITA_WORKDIR=/scratch/envs \

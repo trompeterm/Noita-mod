@@ -66,8 +66,14 @@ class Agent(ABC):
     @abstractmethod
     def act(self, obs: "np.ndarray", *, explore: bool = True) -> "np.ndarray | int": ...
 
-    def act_batch(self, observations: "np.ndarray") -> "np.ndarray":
+    def act_batch(
+        self, observations: "np.ndarray", env_ids: "np.ndarray | None" = None
+    ) -> "np.ndarray":
+        del env_ids
         return np.stack([self.act(obs) for obs in observations])
+
+    def reset_episode(self) -> None:
+        pass
 
     def observe(self, transition: Transition) -> None:
         pass
