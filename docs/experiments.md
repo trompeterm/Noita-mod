@@ -296,6 +296,24 @@ All runs up to n18 have this fault, so the `y` in their logs is wrong below 3276
 - A lantern, barrel or other prop broke within 150 px in the 10 s before 49% of the fires in normal play and 15% without shooting. What lit each fire was not recorded.
 - Bombs raise the death rate, but agents without them stall about twice as often. The agents never trained this way.
 
+### Results of n22 and n23 (Dec 28)
+
+48 unseen worlds per seed at 4M moves, 144 lives per run. Changes are given with 95% ranges that resample worlds and seeds. "Bombs" and "self-hits" are per life in the Mines.
+
+| Run | Reaches the first Holy Mountain | Gets past it (by seed) | Dies | Stalls | Kills | Bombs | Self-hits | Self-hits per bomb |
+|---|---|---|---|---|---|---|---|---|
+| n22-base | 22% | 22% (25, 21, 19) | 78% | 18% | 5.3 | 2.2 | 0.47 | 21% |
+| n22-blast | 15% | 15% (6, 21, 17) | 64% | 33% | 5.1 | 0.6 | 0.20 | 32% |
+| n22-blast-high | 17% | 15% (17, 10, 17) | 57% | 38% | 5.2 | 0.2 | 0.05 | 27% |
+| n23-kills | 16% | 11% (19, 4, 10) | 78% | 17% | 4.6 | 2.3 | 0.71 | 31% |
+| n23-kills_time | 13% | 12% (10, 8, 19) | 75% | 23% | 5.4 | 1.1 | 0.24 | 22% |
+| n23-kills_stall | 15% | 13% (15, 10, 15) | 69% | 29% | 5.4 | 1.2 | 0.31 | 27% |
+
+- n22-blast and n22-blast-high failed by the rule set before the runs. Bombs per life fall by 1.6 [0.9, 2.3] and 2.0 [1.5, 2.6] against n22-base, and stalls rise by 15 points [0, 32] and 20 points [4, 35]. The bombs still thrown do not miss the agent more often. A higher cost teaches it to stop throwing.
+- n23-kills missed its target: own kills change by -0.7 [-2.2, +0.7] against n22-base.
+- n23-kills_time and n23-kills_stall show no clear change in deaths against n23-kills: -3 points [-19, +10] and -9 points [-24, +6]. Stalls change by +6 [-7, +18] and +12 [-2, +27]. Both throw about half as many bombs.
+- No run gets clearly further or less far than its control. n22-base has the highest share past the first Holy Mountain, but every range includes zero.
+
 ### Results of n20 and n21 (Dec 27)
 
 48 unseen worlds per seed at 4M moves, the same worlds as below. No ranges were computed.
