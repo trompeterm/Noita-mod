@@ -91,6 +91,28 @@ All arms use the same commit, the same senses and the same learner (`configs/tra
 | n10-view, n10-memory | same as n7-view and n8-memory | two more seeds of each (3 and 4), trained to about 7M moves | same | the recurrent layer | n8-memory's gain in reaching the Holy Mountain holds with more seeds and more moves |
 | n11-holy | exploring starts (ch. 5.3) | n7-view with 4 of the 16 games starting every life in the Holy Mountain, at one of two spots on the way to its exit (`holy_every = 4`) | the agent rarely sees the exit from a normal start | where a quarter of the lives start | from normal starts in unseen worlds, gets below the Holy Mountain more often than n7-view at equal moves, in every seed |
 | n11-memory_holy | exploring starts and partial observability | n8-memory with the same starts (`transfer_memory_holy.toml`) | same | where a quarter of the lives start, against n8-memory | reaches the Holy Mountain as often as n8-memory and gets below it more often |
+| n12-pickup | bug fix | n8-memory, but the interact button really picks a wand up. Before, Noita's screen for comparing wands paused the game, and the life ended as a crash (`transfer_memory.toml` at c85068b) | an action must do what the agent thinks it does | whether wands can be picked up | fewer lives end as a crash than in n8-memory, and it gets at least as deep |
+| n13-state | state design | n12-pickup, and the state also holds the 6 nearest shots that can hurt us (own bombs included), the 6 nearest things on the ground, and one input per area (`transfer_memory.toml` at 4b52213) | the state must hold what the choice depends on (ch. 3.5) | the three state changes together; if they help, each one gets its own arm | dies less by shots and own bombs than n12-pickup, and carries more wands |
+| n14-health | reward design | n13-state, but health is worth `2 * sqrt(hp / 4)` as in n8-health (`transfer_memory_health.toml`) | reward says what, not how (ch. 3.2) | the health part of the reward | loses less health per kill and dies less than n13-state at equal moves. If it hides instead, more lives end by stalling and kills drop (cowardice, Bakos & Davoudi 2022) |
+| n14-foresight | auxiliary prediction (Dosovitskiy & Koltun 2017, Jaderberg 2017) | n13-state, and the shared layer also predicts the health lost, the damage dealt and the depth gained over the next 8, 32 and 64 moves (`transfer_memory_foresight.toml`) | many predictions about the future are knowledge about the world (ch. 17.1, 17.2) | the prediction loss | loses less health per kill than n13-state at equal moves |
+| n14-holy | exploring starts (ch. 5.3) | n13-state with 4 of the 16 games starting every life in the Holy Mountain (`transfer_memory_holy.toml`). n11-memory_holy never got to train | the agent rarely sees the exit from a normal start | where a quarter of the lives start | from normal starts in unseen worlds, gets below the Holy Mountain more often than n13-state at equal moves |
+| n15-map | state representation (ch. 9.5, 17.3) | n13-state plus a 32 by 32 map of solid and liquid cells, 8 px each, centred on the player (branch `night-map`, packet v12). The map's output starts at zero, so the actor starts equal to n13-state's with the same seed. The critic's first layer is wider, so its start differs | the rays stop at the first wall and the 5 by 5 patch reaches 32 px, so the way over the ledge before the Holy Mountain exit is not in the state | the map | from normal starts in unseen worlds, seeds 1 and 2 get below the Holy Mountain, which n13-state does not at equal moves |
+| n16-mapholy | state representation with exploring starts (ch. 5.3, 9.5) | n15-map with 4 of the 16 games starting every life in the Holy Mountain (`transfer_memory_holy.toml` on branch `night-map`) | practice may teach the exit sooner when the way over the ledge is in the state | where a quarter of the lives start, against n15-map; the map, against n14-holy | from normal starts in unseen worlds, gets below the Holy Mountain more often than both n15-map and n14-holy at equal moves |
+| n17-lowlr | step size (ch. 9.6, 13.7) | n15-map with `learning_rate` 1e-4 instead of 3e-4 (`transfer_memory_lowlr.toml` on `night-map`). In the n12 to n14 runs, 74 to 96% of the updates in the first 3M moves stopped early because the policy had moved past its limit | an update that stops early uses only part of its moves | `learning_rate` | fewer updates stop early than in n15-map, and in unseen worlds at 4M moves it gets past 512 and into the Holy Mountain more often |
+| n17-loosekl | how far one update may move the policy (Schulman 2017) | n15-map with `target_kl` 0.03 instead of 0.015 (`transfer_memory_loosekl.toml`) | same | `target_kl` | same as n17-lowlr. If training turns unstable instead, entropy or depth drops suddenly |
+| n18-all | combination | n15-map with Holy Mountain practice and look-ahead (`transfer_memory_all.toml`), 15M moves, seeds 0, 1 and 2. The learning rate falls over 15M moves instead of 8M, so its 4M save is not a matched comparison | each part helped with the exit in at least one seed | none, this is the long run | at 15M moves it reaches the Holy Mountain more often than at 4M |
+| n19-fuse | state design | n15-map, but each live shot also carries the frames until it goes off and whether it is the agent's own (packet v14) | the state should hold what the next reward depends on (Markov state, ch. 3.5) | the two shot inputs | less damage from its own bombs, and more lives past the first Holy Mountain than n15-map at 4M. Own bombs were 61% of explosion damage |
+| n19-fair | reward design | n15-map, but losing health costs 0.5 per hp instead of 0.2, the same as dealing damage earns, and only the agent's own damage pays (`fair = true`) | reward says what, not how (ch. 3.2) | the damage part of the reward | loses less health per life than n15-map at 4M, perhaps with fewer kills |
+| n20-both | combination | n15-map with both n19 changes: the shot timer and the even damage reward (`transfer_memory_fair.toml` at 48c8090), 4M moves, seeds 0, 1 and 2 | the reward gives a reason to avoid its own blasts and the state shows them coming (ch. 3.2, 3.5) | the timer against n19-fair, the reward against n19-fuse | keeps using the bomb wand (median shots per life by seed: n19-fair 0, 1, 0; n15-map 3, 62, 5), with less damage from its own bombs than n15-map and fewer stalls than n19-fair |
+| n21-holy | control | n15-map with Holy Mountain practice on packet v15 (`transfer_memory_holy.toml` at 21d6922), 4M moves, seeds 0, 1 and 2. v15 lets the agent see and use the shop: ground spells show their powers, the heart no longer looks like the spell refresh, bought spells can be loaded into the held wand, a fourth wand swaps with the held one, and shop wands cost gold | the state should hold what the next reward depends on (Markov state, ch. 3.5) | none, this is the control for the next two | rarely heals in the Holy Mountain, because healing earns nothing |
+| n21-heal | reward design | n21-holy, but gaining health earns 0.2 per hp, the same as losing it costs, and practice starts are at 25, 50 or 75 health on the left of the heart (`heal = true`) | reward says what, not how (ch. 3.2); exploring starts (ch. 5.3) | healing is worth something | a larger share of Holy Mountain visits under 60% health end healed than in n21-holy, and more lives get past the second area |
+| n21-shop | reward design | n21-heal, but the first pick-up of each perk earns 1.0 and each purchase 0.3, and practice starts have 0, 100, 200 or 300 gold (`shop = true`) | reward says what, not how (ch. 3.2). This one does say how, so it may buy without using what it buys | the perk and purchase rewards | takes a perk in most Holy Mountain visits, without getting less deep than n21-heal |
+| n22-base | control | n21-shop without the purchase reward: healing earns 0.2 per hp and the first pick-up of each perk 1.0 (`transfer_memory_shop.toml` at bd393c5), 4M moves, seeds 0, 1 and 2 | reward says what, not how (ch. 3.2) | none, this is the control for the next two | heals and takes perks like n21-shop |
+| n22-blast | reward design | n22-base, but health lost to its own explosions costs 0.5 per hp in total instead of 0.2 (`own_blast = 0.3`, `transfer_memory_blast.toml`). Other damage costs the same as before | reward says what, not how (ch. 3.2) | the cost of its own explosions | fewer self-hits per bomb than n22-base (30% in n21-heal) with about as many bombs per life (2.1 in the Mines). It has failed if bombs per life collapse and stalls rise, as in n19-fair and n20-both. Reaching the first Holy Mountain is secondary: 3 seeds of 48 worlds only show changes of about 15 points |
+| n22-blast-high | reward design | n22-blast at 1.0 per hp in total (`own_blast = 0.8`, `transfer_memory_blast_high.toml`) | reward says what, not how (ch. 3.2) | the size of the cost | fewer self-hits than n22-blast, but more likely to stop using bombs |
+| n23-kills | reward design | n22-base, but only the agent's own hits pay: 0.5 per hp and 0.5 per kill (`fight = true`, `transfer_memory_kills.toml`), 4M moves, seeds 0, 1 and 2. n22-base also pays for damage others do and nothing for kills | reward says what, not how (ch. 3.2) | the combat reward | more own kills per life than n22-base, without getting less deep |
+| n23-kills_time | reward design | n23-kills, but dying costs 1.0 and each move 0.001 (`transfer_memory_kills_time.toml`) | reward says what, not how (ch. 3.2). A cost per move lowers every living state by about 0.001 / (1 - gamma) = 0.2, because a stalled life is cut off and still counts its future value | the death and move costs, against n23-kills | dies less than n23-kills. It has failed if more lives stall, which the move cost is not expected to prevent |
+| n23-kills_stall | reward design | n23-kills, but dying costs 1.0 and stalling (900 moves without a new area) costs 1.0 (`transfer_memory_kills_stall.toml`) | reward says what, not how (ch. 3.2) | the stall cost, against n23-kills_time | dies less than n23-kills without stalling more |
 
 ### n7 and n8 in unseen worlds (Dec 23)
 
@@ -134,6 +156,23 @@ Jobs 317380 to 317383 (training, 7.3M to 7.6M moves) and 317486 to 317488 (tests
 
 Changes in the shared commit, so they are not measured one by one: reward for a new deepest point instead of signed depth, 0.5 per enemy hp lost nearby, 0.03 per new 64 px cell, 26 memory inputs (cells visited nearby, distance below the deepest point), batches of 8192, `entropy_coef` 0.003, a floor in the input normaliser, and a starting bias towards keeping the held wand.
 
+### What kills the agent, and a freeze on wands (Dec 24)
+
+n8-health s2 at 7M moves, 32 lives in unseen worlds, with every hit logged. Last 100 hp of damage per life:
+
+| Main cause of death | Lives (of 27 deaths) |
+| --- | --- |
+| Own explosion | 9 |
+| Enemy shot, fire shots included | 6 |
+| Explosion, not our own | 3 |
+| Toxic or radioactive liquid | 3 |
+| Melee | 2 |
+| Drowning, lava, fire, freezing vapour | 4 |
+
+The other 5 lives ended as 4 crashes and 1 stall. One agent and one seed, so the shares are rough.
+
+Pressing interact on a wand on the ground opened Noita's compare screen ("press E again to pick the wand"). The game is paused there, so the mod never ran again and after 10 s the life was counted as a crash. This happened every time, in every version up to 883911d, in fast mode and without it, so no agent before n12 could ever pick up or buy a wand. About 10% of the test lives of n8-health s2 ended as a crash; how many of those were wands is not known. Interact now calls `GamePickUpInventoryItem`, which also takes the price in gold and refuses a wand that costs too much. With four wands in the bag nothing is picked up.
+
 ### Results
 
 Each trained agent and stage played 288 lives (3 seeds, 96 each) in the same 96 Mines worlds, none of them used in training. Lives last at most 8 minutes. Square brackets are 95% intervals that resample seeds and lives; with 3 seeds they are rough.
@@ -168,3 +207,121 @@ n1-mixed was stopped at about 4M moves and n1-skills at about 5M to free nodes f
 Not controlled: n1-rooms and n1-skills restart the learning rate when they enter the Mines, n1-skills had a shorter room phase than n1-rooms, and n1-mixed ran one commit later.
 
 Every agent above played with the inventory panel stuck open from the end of the Holy Mountain shop onwards, so none could take a perk. The panel is now kept shut. n3-real_stall repeats n2-real_stall with that fix.
+
+### n12 and n13 at 2M moves, and how the agents lose health (Dec 24)
+
+Every agent played the same 48 unseen Mines worlds, one life per world, sampling its actions, with `stall_limit = 900`. Jobs 317515 to 317518. The n8-memory row holds n8-memory s0, s1, s2 and n10-memory s4. n12-pickup and n13-state have two seeds each. Health is on the shown scale, 100 at the start.
+
+| Arm | Lives | Past 512 | Reached Holy Mountain | Below it | Kills per life | Health lost per life | Per kill | Own explosions, share of damage |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| n8-memory | 192 | 68% | 12.5% | 0.5% | 3.8 | 77 | 20 | 19% |
+| n12-pickup | 96 | 76% | 20% | 6% | 5.0 | 94 | 19 | 17% |
+| n13-state | 96 | 70% | 16% | 6% | 4.3 | 83 | 19 | 11% |
+
+- n13-state against n12-pickup: past 512 -6 [-23, +10], Holy Mountain -4 [-18, +9], kills -0.7 [-1.9, +0.6]. The new state shows no gain at 2M. All lives below the Holy Mountain in both arms come from seed 0.
+- n12-pickup against n8-memory: past 512 +8 [-5, +22], Holy Mountain +7 [-5, +20], kills +1.1 [-0.1, +2.4]. Not settled either.
+- Fire deals 21% of all damage and the last hit in 120 of 273 deaths. Toxic sludge (radioactive damage) has 42, drowning 14. The last hit is not always the main cause.
+- 95% of the moves that fire use the same wand slot, and lives with more than the two starting wands are rare (18 of 384).
+- Memory cleared before every move, same agents and 24 worlds (90 pairs of lives, n12 and n13 together): deaths +10 points [+1, +19], moves survived -131 [-268, -2], Holy Mountain -3 [-12, +4], kills +0.7 [-0.4, +1.7]. The agents use their memory a little, to stay alive longer.
+
+n12-pickup was also replayed without eyes: the same moves in the same 72 unseen worlds, but chosen for another life. At 1.25M to 1.5M moves the agents got past 512 in 76% of lives, the blind replay in 22%, random buttons in 0%. The gap of 54 points [42, 67] shows the moves depend on what the agent sees.
+
+n14 runs keep the 14 px wand reach of n12 and n13 (`overnight` has 24 px since 0733984), so about 1% of lives still end in Noita's compare screen.
+
+## Position stopped at 3276.7 (Dec 25)
+
+Packets up to v12 (v5 on `main`) sent x and y as 16-bit tenths of a pixel, so y never read more than 3276.7, about where the Snowy Depths start. Below that the y input stood still, the memory of visited cells mixed up places, and a move straight up or down did not count as new ground, so `stall_limit` could end a life that was still moving. The depth reward and the `depth` column come from the game and were right. In a test with the player at y=6024, v5 read 3276.7, and v13 (and v6, the same fix on `main`) read 6024.0.
+
+All runs up to n18 have this fault, so the `y` in their logs is wrong below 3276.7. Use `depth` there. It rarely mattered: 27 of about 6,500 n15-map lives got below y=3584. The deepest life so far, n14-holy s3 from a normal start, died in the Hiisi Base at `depth` 12 (y between 5632 and 6144) or just above it.
+
+## The Holy Mountain exit, and fire (Dec 25)
+
+**The exit.** To leave, the player walks to the right end (x about 138), flies about 90 px up a shaft, goes over a ledge at y about 1340 and drops at x about 170 to 200. Training logs from 2.5M moves on, stays that ended by leaving or dying (stalled lives are not counted):
+
+| Agent | Left | Died inside | Of those, reached x >= 128 |
+|---|---|---|---|
+| n13-state s0 | 149 | 8 | 4 |
+| n13-state s1 | 2 | 166 | 113 |
+| n13-state s2 | 0 | 164 | 143 |
+| n12-pickup s1 | 2 | 166 | 160 |
+
+- In the 48 unseen worlds at 4M, seed 0 runs left in 45 of 50 lives that arrived, seeds 1 and 2 in 0 of 27.
+- In a recorded life, n13-state s1 stood at x=142 with 3 px free above it. The open shaft was about 5 px to its left. From the foot of the shaft no ray reaches the opening at the top.
+- The climb earns no depth reward.
+
+**Fire.** n13-state (3 seeds) in the same 48 worlds, 144 lives per column, with some actions blocked. 95% intervals for the difference to normal come from resampling worlds.
+
+| | Normal | No bombs | No shooting |
+|---|---|---|---|
+| Caught fire at least once | 73% | 66% [-17, +4] | 37% [-48, -23] |
+| Health lost while burning | 28 | 24 [-10, +2] | 15 [-19, -6] |
+| Died | 72% | 47% [-35, -15] | 79% [0, +13] |
+| Stalled | 26% | 49% | 20% |
+| Kills per life | 5.4 | 4.7 [-1.3, +0.1] | 0 |
+
+- The agents' own shooting causes much of the fire. Lives without shooting are also shorter and end less deep, which explains part of the gap.
+- A lantern, barrel or other prop broke within 150 px in the 10 s before 49% of the fires in normal play and 15% without shooting. What lit each fire was not recorded.
+- Bombs raise the death rate, but agents without them stall about twice as often. The agents never trained this way.
+
+### Results of n20 and n21 (Dec 27)
+
+48 unseen worlds per seed at 4M moves, the same worlds as below. No ranges were computed.
+
+| Run | Reaches the first Holy Mountain | Gets past it (by seed) | Dies | Stalls | Kills | Own blast |
+|---|---|---|---|---|---|---|
+| n20-both | 24% | 20% (17, 25, 19) | 61% | 38% | 4.8 | 5.1 |
+| n21-holy | 22% | 19% (25, 12, 19) | 80% | 18% | 4.9 | 20.4 |
+| n21-heal | 21% | 20% (29, 17, 15) | 86% | 12% | 4.4 | 30.5 |
+| n21-shop | 18% | 17% (10, 17, 23) | 84% | 14% | 4.4 | 21.9 |
+
+What the n21 lives did in the Holy Mountain. Practice lives (24 per seed) start there at 25, 50 or 75 health with 0 to 300 gold. "Hurt" is under 60% health on arrival. "Reaches the second" is y > 2600.
+
+| | n21-holy | n21-heal | n21-shop |
+|---|---|---|---|
+| Hurt and then healed, normal lives | 6 of 21 (0/11, 3/4, 3/6) | 20 of 21 | 19 of 20 |
+| Hurt and then healed, practice | 26 of 49 (1/17, 16/17, 9/15) | 49 of 49 | 47 of 47 |
+| Took a perk, normal lives | 1 of 29 | 0 of 27 | 24 of 25 |
+| Took a perk, practice | 1 of 72 | 3 of 72 | 71 of 72 |
+| Bought something, practice | 7 of 72 | 3 of 72 | 44 of 72 |
+| Loaded a bought spell, practice | 2 of 72 | 2 of 72 | 6 of 72 |
+| Reaches the second Holy Mountain, normal lives | 6 of 144 (1, 3, 2) | 12 of 144 (3, 4, 5) | 10 of 144 (1, 4, 5) |
+
+- Paying for health and perks works in every seed: the agents heal and take perks almost every time.
+- With the fixed inputs alone, two of three seeds learned to heal in part.
+- More n21-heal lives reach the second Holy Mountain than n21-holy lives, in every seed, but the counts are small and n16-mapholy also had 12 of 144.
+- Paying for purchases teaches buying, not using: n21-shop made 125 purchases in practice lives and loaded 7 spells.
+- Nothing here gets more lives to the first Holy Mountain. That is decided in the Mines.
+- n20-both missed its targets: it stalls more than n19-fair and gets no further than n15-map. Two of three seeds stopped using the bomb wand (median shots per life 4, 0 and 0).
+
+### One cause of damage switched off (Dec 27)
+
+The three n21-heal agents at 4M moves in the same 48 worlds, with no retraining. "Nothing" pools two runs of the unchanged agents (288 lives), the others have 144 lives. 95% ranges resample worlds and seeds.
+
+| Switched off | Reaches the first Holy Mountain | Change | Gets past it | Dies | Stalls |
+|---|---|---|---|---|---|
+| Nothing | 18% | | 17% | 88% | 11% |
+| Own explosions | 35% (38, 40, 27 by seed) | +17 [+7, +27] | 31% | 76% | 22% |
+| Fire | 26% | +8 [-3, +22] | 22% | 75% | 22% |
+| Toxic sludge | 22% | +4 [-5, +15] | 22% | 84% | 15% |
+| Own explosions and fire | 38% | +19 [+6, +32] | 35% | 68% | 29% |
+
+- Damage from its own explosions costs the agent about half of its trips to the first Holy Mountain. Fire and sludge alone show no clear effect.
+- Unchanged, the agents throw about 2 bombs per life in the Mines and 30% of them hit the agent. 58% of lives have at least one self-hit.
+- The agent had moved a median of 31 px since the throw when the bomb hit it, and 101 px when it missed. The blast reaches 60 px.
+- A self-hit takes 44 of 100 health but cost only 0.35 reward, about 180 px of depth.
+
+### Results of n18 and n19 (Dec 26)
+
+48 unseen worlds per seed. n15-map to n19 at 4M moves, n18-all at 15M. 95% ranges resample worlds and seeds. "Own blast" is health lost per life to the agent's own explosions.
+
+| Run | Reaches the first Holy Mountain | Gets past it (by seed) | Dies | Stalls | Kills | Own blast |
+|---|---|---|---|---|---|---|
+| n15-map | 24% | 22% (23, 19, 25) | 83% | 12% | 5.3 | 18.8 |
+| n18-all | 34% | 31% (46, 21, 24) | 82% | 16% | 6.0 | not computed |
+| n19-fuse | 22% | 19% (8, 25, 23) | 81% | 17% | 5.3 | 15.2 |
+| n19-fair | 24% | 19% (15, 23, 19) | 66% | 33% | 5.4 | 3.5 |
+
+- n18-all against n15-map: +8 points past the Holy Mountain [-9, +27]. One seed carries the gain. 11 of the 48 lives of seed 2 looked unreadable from the login node and are missing here. The file is intact when read from a compute node.
+- n19-fair loses less health to its own explosions (-15 [-23, -8]) and dies less (-17 points [-31, -4]), but stalls more (+21 points [+8, +34]). It fires fewer shots with the second slot, where the bomb wand starts, in every seed: median per life 0, 1 and 0, against 3, 62 and 5 for n15-map. The means are 2 and 44, but seed 1 carries the 44.
+- n19-fuse shows no clear difference from n15-map.
+- In the finished n15-map agents, their own `bomb.xml` caused 61% of explosion damage. With bombs blocked and no retraining, 63% instead of 84% of lives got past y=512.
