@@ -148,6 +148,10 @@ class HeadlessGame:
             self.restarts = 0
         return packet
 
+    def start_drawing(self) -> None:
+        self._instance.start_drawing()
+        self.step_timeout_s = 60.0
+
     def close(self) -> None:
         self.channel = None
         self._instance.close()

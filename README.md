@@ -28,7 +28,7 @@ Config: [configs/ppo_mines.toml](configs/ppo_mines.toml) (`world = mines`). ~1.5
 
 ## Watch a run
 
-`scripts/watch_swarm.py` shows all agents of a run on one map, live or as a replay. It reads `trace.csv` in the run folder, which needs one row per agent and move. It prints a local address to open in the browser.
+`scripts/watch_swarm.py` shows all agents of a run on one map, live or as a replay. It reads `trace.csv` in the run folder, which needs one row per agent and move. It prints a local address to open in the browser. `--map map_<seed>_<left>_<top>.png` draws a world behind the paths ([docs/rosie.md](docs/rosie.md) shows how to make one). Every attempt has its own world, so the hills and the mine only match the one attempt in that world; a checkbox hides the others.
 
 ```bash
 uv run --no-project python scripts/watch_swarm.py output/runs/<run>
