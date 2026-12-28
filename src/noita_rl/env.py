@@ -10,16 +10,8 @@ from noita_rl.episode import CourseProgress, episode_info, step_from_packets
 from noita_rl.episode_stats import EpisodeStats
 from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.step import StepCommand
-from noita_rl.spaces import (
-    MAP_START,
-    MEMORY_START,
-    SENSOR_VECTOR_SIZE,
-    VISIT_CELL,
-    VISIT_PATCH,
-    AgentPacket,
-    Reason,
-    sensor_vector,
-)
+from noita_rl.spaces import SENSOR_VECTOR_SIZE, AgentPacket, Reason
+from noita_rl.visits import Visits
 
 if TYPE_CHECKING:
     from noita_rl.game.protocol import Game
@@ -75,8 +67,7 @@ class CourseEnv(gym.Env):
         )
         self._packet: AgentPacket | None = None
         self._needs_reset = True
-        self._visited: set[tuple[int, int]] = set()
-        self._deepest = 0.0
+        self._visits = Visits()
         self._episode_stats = EpisodeStats()
 
     @property
@@ -121,31 +112,12 @@ class CourseEnv(gym.Env):
         self._packet = packet
         self._progress.room = room
         self._needs_reset = False
-        self._visited.clear()
         self._stalled = 0
-        self._deepest = packet.y
+        self._visits.begin(packet)
         extra = self._extra_info(packet)
-        self._visit(packet)
         self._episode_stats.begin(packet.hp, packet.gold)
         extra.update(self._episode_stats.as_info(packet.hp))
-        return self._observation(packet), episode_info(packet, self._progress, extra=extra)
-
-    def _visit(self, packet: AgentPacket) -> bool:
-        self._deepest = max(self._deepest, packet.y)
-        cell = (int(packet.x // VISIT_CELL), int(packet.y // VISIT_CELL))
-        new = cell not in self._visited
-        self._visited.add(cell)
-        return new
-
-    def _observation(self, packet: AgentPacket) -> np.ndarray:
-        obs = sensor_vector(packet)
-        x, y = int(packet.x // VISIT_CELL), int(packet.y // VISIT_CELL)
-        around = range(-(VISIT_PATCH // 2), VISIT_PATCH // 2 + 1)
-        obs[MEMORY_START:MAP_START] = [
-            *((x + dx, y + dy) in self._visited for dy in around for dx in around),
-            (self._deepest - packet.y) / 512,
-        ]
-        return obs
+        return self._visits.observation(packet), episode_info(packet, self._progress, extra=extra)
 
     def _read_snap(self) -> str | None:
         if isinstance(self.game, HeadlessGame) and self.game.channel is not None:
@@ -184,7 +156,7 @@ class CourseEnv(gym.Env):
         info = episode_info(previous, self._progress, extra=extra)
         info.update(self._episode_stats.as_info(previous.hp))
         info.update(reason=reason, is_success=False, course_complete=False)
-        return self._observation(previous), 0.0, False, True, info
+        return self._visits.observation(previous), 0.0, False, True, info
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         if self._needs_reset:
@@ -220,14 +192,15 @@ class CourseEnv(gym.Env):
         if result.needs_reset:
             result.info.update(self._episode_stats.as_info(packet.hp))
             self._observe_terminal(packet)
-        new = self._visit(packet)
+        new = self._visits.add(packet)
         died = result.terminated and result.info["reason"] == "died"
         reward = result.reward + NEW_CELL_REWARD * new - self.move_cost - self.death_cost * died
         self._stalled = 0 if new else self._stalled + 1
         if self.stall_limit and self._stalled >= self.stall_limit and not result.needs_reset:
             obs, _, *end = self._cut_short(packet, "stalled")
             return obs, -self.stall_cost, *end
-        return self._observation(packet), reward, result.terminated, result.truncated, result.info
+        obs = self._visits.observation(packet)
+        return obs, reward, result.terminated, result.truncated, result.info
 
     def close(self) -> None:
         self._needs_reset = True

@@ -81,6 +81,7 @@ from noita_rl.spaces import (
     ITEM_START,
     MAP_PATCH,
     MAP_START,
+    MEMORY_START,
     PACKET_BYTES,
     SENSOR_VECTOR_SIZE,
     SHOT_FEATURES,
@@ -98,7 +99,7 @@ from noita_rl.spaces import (
 )
 from noita_rl.training.games import GamePool
 from noita_rl.training.trainer import Trainer
-from noita_rl.world import WORLD_SUITES, parse_stats, world_suite_hash
+from noita_rl.world import WORLD_SUITES, WorldEnv, parse_stats, world_suite_hash
 
 _REWARD_EPS = 1e-6
 _RETURN_EPS = 1e-9
@@ -589,6 +590,16 @@ def test_end_costs() -> None:
             totals[bool(costs), end] = total
     extra = [round(totals[True, end] - totals[False, end], 6) for end in (2, 4, None)]
     check("gym.end_costs", extra == [-1.002, -0.002, -2.002], str(extra))
+
+
+def test_world_memory() -> None:
+    course = CourseEnv(SimGame(_scratch / "course"), action_repeat=4)
+    world = WorldEnv(SimGame(_scratch / "world"), action_repeat=4)
+    right = combat_from_buttons(("right",))
+    seen = [(course.reset()[0], world.reset()[0])]
+    seen += [(course.step(right)[0], world.step(right)[0]) for _ in range(40)]
+    check("world.memory", all(np.array_equal(a, b) for a, b in seen))
+    check("world.memory_fills", seen[-1][1][MEMORY_START:MAP_START].sum() > 1)
 
 
 def test_crash_count() -> None:
@@ -1114,6 +1125,7 @@ def main() -> int:
     test_holy_starts()
     test_stall_limit()
     test_end_costs()
+    test_world_memory()
     test_crash_count()
     test_replay()
     test_workshop_step()
