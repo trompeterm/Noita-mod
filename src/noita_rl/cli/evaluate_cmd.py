@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from noita_rl.agents import agent_class, load_agent
 from noita_rl.agents.registry import resolve_checkpoint
+from noita_rl.catalog.curriculum import Curriculum
 from noita_rl.cli.paths import RunKind, new_run, under_output
 from noita_rl.env import MAX_COURSE_ROOM, CourseEnv
 from noita_rl.env_params import HeadlessEnvParams
@@ -82,10 +83,10 @@ def _require_eval_source(checkpoint: Path | None, agent: str | None) -> Path | N
 
 def _mark_held_out(gym_env: "gym.Env") -> None:
     inner = gym_env.unwrapped
-    if not isinstance(inner, CourseEnv) or inner.curriculum is None:
+    if not isinstance(inner, CourseEnv) or not isinstance(inner.curriculum, Curriculum):
         gym_env.close()
         msg = "held-out evaluate needs course=skills"
-        raise ValueError(msg)
+        raise TypeError(msg)
     inner.curriculum.held_out = True
 
 
@@ -141,7 +142,11 @@ def evaluate(
         os.environ.get("NOITA_GAME_DIR"),
         os.environ.get("NOITA_WORKDIR"),
     )
-    gym_env = open_headless(game_dir, workdir, params)
+    curriculum_config = None
+    if resolved is not None and course is None:
+        block = run_config(resolved).get("curriculum")
+        curriculum_config = block if isinstance(block, dict) and block else None
+    gym_env = open_headless(game_dir, workdir, params, curriculum_config=curriculum_config)
     if held_out:
         _mark_held_out(gym_env)
     run_dir = under_output(output) if output is not None else new_run(RunKind.EVALUATE)

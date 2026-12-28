@@ -568,7 +568,8 @@ function A.sense(ctx)
     s.wand_spells = A.wand_spells(player)
     s.wands = A.wands(player)
     s.bag, s.free_slots = #A.bag(player), A.free_slots(player)
-    if (ModSettingGet("noita_rl.world") or "skills") == "mines" then
+    local world = ModSettingGet("noita_rl.world") or "skills"
+    if world == "mines" or world == "benchmark" then
         s.depth = wy < 0 and 0 or (1 + math.max(0, math.floor(wy / 512)))
     else
         s.depth = math.max(0, math.floor(wy / 512))
@@ -752,7 +753,7 @@ function A.open_channel(dir, sleep)
     if string.sub(dir, -1) ~= "/" and string.sub(dir, -1) ~= "\\" then dir = dir .. "/" end
     sleep = sleep or ms_sleeper()
     if not sleep then return nil end
-    return {obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
+    return {dir = dir, obs = dir .. A.OBS_FILE, act = dir .. A.ACT_FILE, sleep = sleep, seq = 0, mask = 0,
             next_frame = nil, timeout_ms = 30 * 60 * 1000, lost = false}
 end
 

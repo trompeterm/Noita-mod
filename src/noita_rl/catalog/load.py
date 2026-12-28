@@ -32,7 +32,7 @@ def _dump_builtin(skill: Skill, name: str, seed: int) -> str:
 
 
 def resolve_blueprint(name: str) -> str:
-    if name.startswith(("NRE1:", "NRE2:", "NRE3:")):
+    if name.startswith(("NRE1:", "NRE2:", "NRE3:", "NRL1;")):
         return name
     builtin: str | None = None
     if name == "flat":

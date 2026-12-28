@@ -1,0 +1,11 @@
+[[room]]
+name = "lesson_01"
+skills = ["hazard"]
+difficulty = 0.5
+segment = true
+
+[[room]]
+name = "lesson_03"
+skills = ["hazard", "jump"]
+difficulty = 0.4
+segment = true

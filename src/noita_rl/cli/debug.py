@@ -445,7 +445,11 @@ def record(
     run_dir.mkdir(parents=True, exist_ok=True)
     rollout = run_dir / "rollout.jsonl"
     video_path = (run_dir / "record.mp4") if video else None
-    env = open_headless(game, Path(work), params)
+    curriculum_config = None
+    if checkpoint is not None:
+        block = run_config(resolve_checkpoint(checkpoint)).get("curriculum")
+        curriculum_config = block if isinstance(block, dict) and block else None
+    env = open_headless(game, Path(work), params, curriculum_config=curriculum_config)
     policy = _record_policy(env, checkpoint, agent, seed)
     (run_dir / "config.json").write_text(
         json.dumps(

@@ -1,13 +1,15 @@
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from noita_rl.catalog.curriculum import curriculum_named
+from noita_rl.catalog.curriculum import GeneratedCurriculum, curriculum_named
 from noita_rl.catalog.load import load_course
+from noita_rl.curriculum import make_curriculum
 from noita_rl.env import CourseEnv
 from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.headless_instance import NoitaInstance
 from noita_rl.game.resolve import resolve_game_dir
+from noita_rl.world import WorldEnv
 
 if TYPE_CHECKING:
     from noita_rl.env_params import HeadlessEnvParams
@@ -37,12 +39,17 @@ def open_headless(
     params: "HeadlessEnvParams",
     *,
     index: int = 0,
-) -> CourseEnv:
+    curriculum_config: "dict[str, Any] | None" = None,
+) -> "CourseEnv | WorldEnv":
     world = params.world
     if world == "mixed":
         world = "mines" if index % params.room_every else "skills"
-    skills = world == "skills" and isinstance(params.course, str)
-    curriculum = curriculum_named(params.course) if skills else None
+    curriculum = None
+    if world == "skills" and curriculum_config:
+        rule = make_curriculum(curriculum_config)
+        curriculum = GeneratedCurriculum(rule) if rule is not None else None
+    elif world == "skills" and isinstance(params.course, str):
+        curriculum = curriculum_named(params.course)
     rooms = load_course(params.course)
     instance = NoitaInstance(
         game_dir,
@@ -61,8 +68,14 @@ def open_headless(
         own_blast=params.own_blast,
         holy=world == "mines" and params.holy_every > 0 and index % params.holy_every == 0,
     )
+    game = HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0)
+    if params.world == "benchmark":
+        instance.world_frames = 120 * 60
+        return WorldEnv(
+            game, seeds=None, seconds=120, action_repeat=params.action_repeat, seed_rng=index
+        )
     return CourseEnv(
-        HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0),
+        game,
         curriculum=curriculum,
         room=params.room,
         action_repeat=params.action_repeat,

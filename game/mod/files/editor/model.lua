@@ -168,7 +168,7 @@ M.max_course = 12
 M.course_slots = 9
 
 function M.room_origin(position)
-    return (position - 1) * M.room_spacing, 0
+    return 0, 0
 end
 
 function M.parse_course(text)

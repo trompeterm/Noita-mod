@@ -7,6 +7,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from noita_rl.journal import plots
+
 try:
     from mlflow import MlflowClient
     from mlflow.entities import Metric, Param
@@ -29,6 +31,7 @@ def flatten(config: dict[str, Any], prefix: str = "") -> dict[str, str]:
 
 class MlflowRun:
     def __init__(self, output: Path, *, tags: dict[str, str] | None = None) -> None:
+        self.output = Path(output)
         self.run_id = None
         self.client = None
         if MlflowClient is None:
@@ -99,10 +102,28 @@ class MlflowRun:
         except (OSError, RuntimeError, ValueError) as error:
             self._give_up(error)
 
+    def _log_plots(self) -> None:
+        if self.run_id is None or self.client is None:
+            return
+        artifacts = (
+            ("success_vs_steps.png", plots.success_vs_steps(self.output / "episodes.csv")),
+            ("success_by_difficulty.png", plots.difficulty_bars(self.output / "episodes.csv")),
+            ("benchmark_curve.png", plots.benchmark_curve(self.output)),
+        )
+        folder = self.output / ".mlflow_plots"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, payload in artifacts:
+            if payload is None:
+                continue
+            path = folder / name
+            path.write_bytes(payload)
+            self.client.log_artifact(self.run_id, str(path), artifact_path="plots")
+
     def close(self, status: str = "FINISHED") -> None:
         if self.run_id is None or self.client is None:
             return
         try:
+            self._log_plots()
             self.client.set_terminated(self.run_id, status)
         except (OSError, RuntimeError, ValueError) as error:
             self._give_up(error)

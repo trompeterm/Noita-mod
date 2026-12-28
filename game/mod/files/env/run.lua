@@ -39,6 +39,11 @@ end
 
 function NoitaRun.build_room(room, ox, oy)
     local M = NoitaRl.M
+    if room.level and not room.level.legacy then
+        NoitaRl.clear_entities_near(ox, oy, room.level.width / M.cell, room.level.height / M.cell)
+        NoitaLevel.build(room.level, ox, oy, NoitaRl.stamp, "mods/noita_rl/files/editor/terrain/")
+        return
+    end
     local w, h = M.room_cells(room)
     NoitaRl.clear_entities_near(ox, oy, w, h)
     local px, py = w * M.cell, h * M.cell
@@ -57,6 +62,16 @@ end
 
 local function spawn_objects(room, ox, oy)
     local M, E = NoitaRl.M, NoitaRl.E
+    if room.level and not room.level.legacy then
+        for _, ent in ipairs(room.level.entities) do
+            local entity = EntityLoad(ent.path, ox + ent.x, oy + ent.y)
+            if entity and entity ~= 0 then
+                local kind = ent.role == "enemy" and 1 or (ent.role == "gold" and 3 or 0)
+                table.insert(E.spawned, {entity = entity, kind = kind, role = ent.role, gold = ent.gold})
+            end
+        end
+        return
+    end
     for index, kind in pairs(room.objects) do
         local x, y = M.position(room, index)
         local entity = EntityLoad(M.entities[kind].path, ox + x, oy + y)
@@ -72,6 +87,14 @@ end
 
 local function apply_loadout(room)
     local E = NoitaRl.E
+    if room and room.level and not room.level.legacy then
+        noita_rl_apply_loadout(E.player, {player = {
+            hp = room.level.hp, gold = 0, inventory = room.level.wands,
+        }})
+        local wallet = NoitaRl.component("WalletComponent")
+        if wallet then ComponentSetValue2(wallet, "money", 0) end
+        return
+    end
     local gold = room and room_is_workshop(room) and 320 or 0
     noita_rl_apply_loadout(E.player, {player = {
         hp = 4, gold = gold,
@@ -117,7 +140,15 @@ function NoitaRun.load_agent_room()
     local M, E = NoitaRl.M, NoitaRl.E
     local text = read_channel_text(ROOM_FILE)
     if not text then return nil, "missing room sidecar" end
-    local room = M.decode(string.gsub(text, "%s+$", ""))
+    text = string.gsub(text, "%s+$", "")
+    if string.sub(text, 1, 5) == "NRL1;" then
+        local level, why = NoitaLevel.load(text)
+        if not level then return nil, why or "bad NRL1 sidecar" end
+        local problem = NoitaLevel.problem(level)
+        if problem then return nil, problem end
+        return NoitaLevel.as_room(level), nil
+    end
+    local room = M.decode(text)
     if not room then return nil, "bad room sidecar" end
     local problem = M.problem(room)
     if problem then return nil, problem end
@@ -195,9 +226,10 @@ function NoitaRun.start_room(from_snapshot)
     local run = E.run
     local room = run.rooms[run.index]
     local ox, oy = run_origin(run)
-    local mines = NoitaRl.world_mines()
+    local open = NoitaRl.world_open()
+    NoitaRl.keep_daylight()
     NoitaRl.clear_spawned()
-    if not mines then
+    if not open then
         NoitaRun.build_room(room, ox, oy)
     end
     local snap = from_snapshot and read_channel_text(SNAP_FILE) or nil
@@ -214,7 +246,7 @@ function NoitaRun.start_room(from_snapshot)
         apply_loadout(room)
     end
     enter_workshop(room)
-    if mines then
+    if open then
         local x, y = EntityGetTransform(E.player)
         if not E.mines_spawn then
             if ModSettingGet("noita_rl.holy") then
@@ -264,7 +296,7 @@ function NoitaRun.start_room(from_snapshot)
     run.best_phi, run.enemies = M.depth_phi(room, x - ox, y - oy), {}
     NoitaRl.controls(false)
     NoitaRl.heal(60)
-    if mines and ModSettingGet("noita_rl.holy") then practice_shape(run) end
+    if open and ModSettingGet("noita_rl.holy") then practice_shape(run) end
     run.perks = NoitaRules.perks(E.player)
     run.own_blast_cost = ModSettingGet("noita_rl.own_blast") or 0
     if run.own_blast_cost > 0 then NoitaRules.watch_own_blast(E.player) end
@@ -276,7 +308,7 @@ function NoitaRun.start_run(rooms, ids, course)
     E.editing = false
     E.run = {rooms = rooms, ids = ids, index = 1, attempts = 0, course = course,
              started = GameGetFrameNum(), note = ""}
-    if course and not NoitaRl.world_mines() then
+    if course and not NoitaRl.world_open() then
         for position, room in ipairs(rooms) do
             local ox, oy = M.room_origin(position)
             NoitaRun.build_room(room, ox, oy)
@@ -403,7 +435,8 @@ function NoitaRun.update_agent(gui)
     s.room_index, s.room_count, s.attempt, s.objective = run.index, #run.rooms, run.attempts, room.objective
     s.terminal, s.reason = run.done ~= nil, run.done and run.done.reason or 0
     s.steps = run.done and run.done.steps or (now - E.play_frame)
-    s.max_steps = NoitaRl.world_mines() and M.mines_max_steps or M.max_steps(room)
+    s.max_steps = NoitaRl.world_mines() and M.mines_max_steps
+        or (room.level and NoitaLevel.max_steps(room.level) or M.max_steps(room))
     s.reward, s.episode_return, s.overlay = reward, run.episode_return, E.overlay
     s.own_kills, s.own_damage = run.own_kills, run.own_damage
     s.buttons, s.aim_x, s.aim_y = E.buttons or 0, E.aim_x or 0, E.aim_y or 0

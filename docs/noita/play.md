@@ -14,8 +14,8 @@ This tree’s episode start: **max hp 4**, **hp 4**, gold 0 unless a snapshot sa
 
 | Slot | Item |
 | --- | --- |
-| wand | `wand_level_01` with `LIGHT_BULLET` |
-| wand | `wand_level_01` with `BOMB` |
+| wand | `starting_wand`, the game's own |
+| wand | `starting_bomb_wand`, the game's own |
 | flask | `potion_water` |
 
 Light bullet is a weak projectile. Bomb digs and kills the thrower at 4 hp. Water flask: douse fire, purify toxic sludge, cool lava to rock. Starting potion in vanilla is random; here it is always water.

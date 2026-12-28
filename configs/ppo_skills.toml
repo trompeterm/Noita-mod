@@ -1,0 +1,50 @@
+agent = "ppo"
+num_envs = 8
+steps = 2000000
+seed = 0
+checkpoint_every = 50000
+name = "ladder-ppo"
+
+[headless]
+course = "ladder"
+world = "skills"
+action_repeat = 4
+render_threads = 2
+gpu = "auto"
+fast = true
+
+[ppo]
+learning_rate = 3e-4
+gamma = 0.995
+hidden = 128
+entropy_coef = 0.01
+value_coef = 0.5
+gae_lambda = 0.95
+clip = 0.2
+epochs = 4
+num_steps = 128
+minibatch_size = 256
+max_grad_norm = 0.5
+skill_critic = false
+
+[curriculum]
+rule = "skill_ladder"
+order = ["jump", "fly", "hazard", "descend", "collect", "evade"]
+start = 0.0
+step = 0.1
+adapt = "attempts"
+attempts = 5
+easy = 2
+master = 3
+window = 40
+promote = 0.75
+demote = 0.3
+unlock_at = 0.5
+max_active = 2
+mix_from = 0.6
+mix_max = 0.6
+natural_from = 0.5
+natural_max = 1.0
+replay = 0.15
+spread = 0.05
+library = 0.0

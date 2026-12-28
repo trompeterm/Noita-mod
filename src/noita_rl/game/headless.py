@@ -33,6 +33,14 @@ class HeadlessGame:
         return str(self._instance.workdir)
 
     @property
+    def world_frames(self) -> int | None:
+        return self._instance.world_frames
+
+    @world_frames.setter
+    def world_frames(self, frames: int | None) -> None:
+        self._instance.world_frames = frames
+
+    @property
     def last_assignment(self) -> "Assignment | None":
         return self._last_assignment
 
@@ -90,6 +98,64 @@ class HeadlessGame:
             raise RuntimeError(msg)
         return self.channel
 
+    def _restart_world_episode(self) -> None:
+        if (
+            self._instance.world in {"mines", "benchmark"}
+            and self.channel is not None
+            and self._alive()
+        ):
+            self._connect(restart=True, count_crash=False)
+
+    def _read_packet(self, channel: FileChannel) -> "AgentPacket":
+        return channel.read(channel.seq, self.step_timeout_s, alive=self._alive)[1]
+
+    def _issue_room_reset(
+        self,
+        channel: FileChannel,
+        assignment: "Assignment | None",
+        room: int,
+    ) -> "AgentPacket":
+        if assignment is not None:
+            channel.write_room(assignment.blueprint)
+            channel.write_snapshot(assignment.snap_text)
+            return self._act(StepCommand(repeat=1), RESTART)
+        if 1 <= room <= len(self._instance.rooms):
+            return self._act(StepCommand(repeat=1), room)
+        msg = f"room {room} out of range for {len(self._instance.rooms)} provisioned room(s)"
+        raise ValueError(msg)
+
+    def _await_room_start(
+        self,
+        packet: "AgentPacket",
+        before: "AgentPacket",
+        assignment: "Assignment | None",
+        room: int,
+    ) -> "AgentPacket":
+        for _ in range(ROOM_START_FRAMES):
+            ready = packet.episode != before.episode and not packet.terminal
+            if assignment is None:
+                ready = ready and packet.room_index == room
+            if ready:
+                return packet
+            packet = self._act(StepCommand(repeat=1))
+        msg = (
+            f"Noita did not start room {room} (last: room {packet.room_index}, ep {packet.episode})"
+        )
+        raise RuntimeError(msg)
+
+    def _reset_once(
+        self,
+        assignment: "Assignment | None",
+        room: int,
+    ) -> "AgentPacket":
+        self._restart_world_episode()
+        channel = self._ensure_channel()
+        if self._instance.world == "benchmark":
+            return self._read_packet(channel)
+        before = self._read_packet(channel)
+        packet = self._issue_room_reset(channel, assignment, room)
+        return self._await_room_start(packet, before, assignment, room)
+
     def reset(
         self,
         assignment: "Assignment | None" = None,
@@ -101,39 +167,7 @@ class HeadlessGame:
         self._last_assignment = assignment
         for _ in range(3):
             try:
-                if (
-                    self._instance.world == "mines"
-                    and self.channel is not None
-                    and self._alive()
-                ):
-                    self._connect(restart=True, count_crash=False)
-                channel = self._ensure_channel()
-                before = channel.read(channel.seq, self.step_timeout_s, alive=self._alive)[1]
-                if assignment is not None:
-                    channel.write_room(assignment.blueprint)
-                    channel.write_snapshot(assignment.snap_text)
-                    packet = self._act(StepCommand(repeat=1), RESTART)
-                elif 1 <= room <= len(self._instance.rooms):
-                    packet = self._act(StepCommand(repeat=1), room)
-                else:
-                    msg = (
-                        f"room {room} out of range for {len(self._instance.rooms)} "
-                        "provisioned room(s)"
-                    )
-                    raise ValueError(msg)
-                for _ in range(ROOM_START_FRAMES):
-                    ready = packet.episode != before.episode and not packet.terminal
-                    if assignment is None:
-                        ready = ready and packet.room_index == room
-                    if ready:
-                        break
-                    packet = self._act(StepCommand(repeat=1))
-                else:
-                    msg = (
-                        f"Noita did not start room {room} "
-                        f"(last: room {packet.room_index}, ep {packet.episode})"
-                    )
-                    raise RuntimeError(msg)
+                packet = self._reset_once(assignment, room)
             except TimeoutError as error:
                 print(f"Noita stopped answering during reset: {error}", flush=True)
                 self._connect(restart=True)
