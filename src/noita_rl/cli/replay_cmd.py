@@ -68,9 +68,9 @@ def find_attempt(trace: Path, step: int) -> Attempt:
     return Attempt(found, numbers[found], moves[found])
 
 
-def attempt_world(attempt: Attempt) -> int:
-    rng = random.Random(attempt.env_id)  # noqa: S311
-    return [draw_world_seed(rng) for _ in range(attempt.number)][-1]
+def attempt_world(game: int, number: int) -> int:
+    rng = random.Random(game)  # noqa: S311
+    return [draw_world_seed(rng) for _ in range(number)][-1]
 
 
 def adopt_games() -> None:
@@ -122,7 +122,8 @@ def replay(
     attempt = find_attempt(run / "trace.csv", step)
     target = next(i for i, move in enumerate(attempt.moves) if move.step == step)
     first, last = max(0, target - before), min(len(attempt.moves) - 1, target + after)
-    seed = attempt_world(attempt)
+    game = config["seed"] * config["num_envs"] + attempt.env_id
+    seed = attempt_world(game, attempt.number)
     run_dir = under_output(output) if output is not None else new_run(RunKind.REPLAY, str(step))
     run_dir.mkdir(parents=True, exist_ok=True)
     video = run_dir / "replay.mp4"
@@ -132,7 +133,7 @@ def replay(
         flush=True,
     )
     adopt_games()
-    env = open_headless(*resolve_headless_paths(game_dir, workdir), params)
+    env = open_headless(*resolve_headless_paths(game_dir, workdir), params, index=game)
     try:
         env.reset(options={"world_seed": seed})
         wrong = play_moves(env, attempt.moves, first, last, video)

@@ -629,7 +629,7 @@ def test_replay() -> None:
     attempt = find_attempt(trace, 5)
     check("replay.attempt", (attempt.env_id, attempt.number) == (3, 2))
     check("replay.moves", [move.step for move in attempt.moves] == [4, 5, 6])
-    check("replay.world", attempt_world(attempt) == seeds[1])
+    check("replay.world", attempt_world(attempt.env_id, attempt.number) == seeds[1])
     env.reset(options={"world_seed": seeds[0]})
     check("replay.world_set", env.game.world_seed == seeds[0])
 
