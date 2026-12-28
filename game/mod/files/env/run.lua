@@ -227,7 +227,7 @@ function NoitaRun.start_room(from_snapshot)
     local room = run.rooms[run.index]
     local ox, oy = run_origin(run)
     local open = NoitaRl.world_open()
-    NoitaRl.keep_daylight()
+    if not open then NoitaRl.keep_daylight() end
     NoitaRl.clear_spawned()
     if not open then
         NoitaRun.build_room(room, ox, oy)
