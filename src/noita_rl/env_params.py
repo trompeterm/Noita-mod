@@ -20,6 +20,9 @@ class HeadlessEnvParams:
     heal: bool = False
     shop: bool = False
     own_blast: float = 0.0
+    death_cost: float = 0.0
+    move_cost: float = 0.0
+    stall_cost: float = 0.0
     holy_every: int = 0
 
     @classmethod

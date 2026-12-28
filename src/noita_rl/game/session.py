@@ -69,6 +69,9 @@ def open_headless(
         rng_seed=index,
         random_world=world == "mines",
         stall_limit=params.stall_limit,
+        death_cost=params.death_cost,
+        move_cost=params.move_cost,
+        stall_cost=params.stall_cost,
     )
 
 

@@ -559,6 +559,28 @@ def test_stall_limit() -> None:
     check("gym.stall_resets", not env.step(still)[3])
 
 
+def test_end_costs() -> None:
+    totals = {}
+    for costs in ({}, {"death_cost": 1.0, "move_cost": 0.001, "stall_cost": 2.0}):
+        for end in (Reason.DIED, Reason.TIMEOUT, None):
+            game = SimGame(_scratch / "costs")
+            env = CourseEnv(game, action_repeat=4, stall_limit=3, **costs)
+            env.reset(seed=0)
+            still = np.zeros(len(env.action_space.nvec), dtype=np.int64)
+            total = env.step(still)[1]
+            if end is None:
+                total += env.step(still)[1] + env.step(still)[1]
+            else:
+                step = game.step
+                game.step = lambda command, step=step, end=end: replace(
+                    step(command), terminal=True, reason=end
+                )
+                total += env.step(still)[1]
+            totals[bool(costs), end] = total
+    extra = [round(totals[True, end] - totals[False, end], 6) for end in (2, 4, None)]
+    check("gym.end_costs", extra == [-1.002, -0.002, -2.002], str(extra))
+
+
 def test_crash_count() -> None:
     game = HeadlessGame(NoitaInstance(_scratch / "game", _scratch / "crash", []))
     game.restarts = 3
@@ -1027,6 +1049,7 @@ def main() -> int:
     test_world_seed()
     test_holy_starts()
     test_stall_limit()
+    test_end_costs()
     test_crash_count()
     test_workshop_step()
     test_channel_lockstep()
