@@ -66,6 +66,9 @@ def open_headless(
         heal=params.heal,
         shop=params.shop,
         own_blast=params.own_blast,
+        bomb=world == "mines"
+        and params.bomb_every > 0
+        and index % params.bomb_every == params.bomb_every - 1,
         holy=world == "mines" and params.holy_every > 0 and index % params.holy_every == 0,
     )
     game = HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0)

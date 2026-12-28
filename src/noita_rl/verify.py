@@ -77,12 +77,14 @@ from noita_rl.spaces import (
     BUTTONS,
     DEPTH_INDEX,
     ENEMY_IN_SIGHT,
+    ENEMY_START,
     ITEM_FEATURES,
     ITEM_START,
     MAP_PATCH,
     MAP_START,
     MEMORY_START,
     PACKET_BYTES,
+    RAY_START,
     SENSOR_VECTOR_SIZE,
     SHOT_FEATURES,
     SHOT_START,
@@ -557,6 +559,12 @@ def test_holy_starts() -> None:
     check("headless.holy_every", spots == [True, False, False, False] * 2, str(spots))
     off = open_headless(_scratch, _scratch / "holy", HeadlessEnvParams(world="mines"), index=0)
     check("headless.holy_off", not off.game._instance.holy)
+    both = HeadlessEnvParams(world="mines", holy_every=4, bomb_every=4)
+    games = [open_headless(_scratch, _scratch / "holy", both, index=i).game for i in range(8)]
+    spots = [(game._instance.holy, game._instance.bomb) for game in games]
+    expected = [(True, False), (False, False), (False, False), (False, True)] * 2
+    check("headless.bomb_every", spots == expected, str(spots))
+    check("headless.bomb_off", not off.game._instance.bomb)
 
 
 def test_stall_limit() -> None:
@@ -814,6 +822,27 @@ def test_ppo_empty_slots() -> None:
     present = (slots[:, :, 2:3] > 0).float()
     expected = (encoder(slots) * present).sum(dim=1) / present.sum(dim=1).clamp(min=1)
     check("ppo.empty_slots", torch.allclose(_mean_present(encoder, slots), expected, atol=1e-5))
+
+
+def test_ppo_attention() -> None:
+    env = _sim_env(_scratch / "attention", 4)
+    agents = [
+        agent_class("ppo")(
+            env.observation_space, env.action_space, {"hidden": 32, "attention": attention}, 0
+        )
+        for attention in (False, True)
+    ]
+    mean, attending = (agent.encoder for agent in agents)
+    obs = torch.randn(_BATCH_ROWS, env.observation_space.shape[0])
+    obs[0, ENEMY_START:RAY_START] = 0.0
+    start = attending(obs)
+    check("ppo.attention_starts_as_mean", torch.allclose(mean(obs), start, atol=1e-5))
+    start.square().sum().backward()
+    learnt = [p.grad for p in attending.queries.parameters()]
+    check("ppo.attention_learns", all(g.isfinite().all() and g.any() for g in learnt))
+    agents[1].optimizer.step()
+    check("ppo.attention_used", not torch.allclose(attending(obs), start, atol=1e-3))
+    env.close()
 
 
 def test_ppo_uneven_games() -> None:
@@ -1114,6 +1143,7 @@ def main() -> int:
     test_ppo_batch()
     test_aim_blocked()
     test_ppo_empty_slots()
+    test_ppo_attention()
     test_ppo_uneven_games()
     test_ppo_memory()
     test_ppo_foresight()

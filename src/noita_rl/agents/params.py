@@ -20,6 +20,7 @@ class PpoParams:
     count_coef: float = 0.0
     memory: bool = False
     foresight: float = 0.0
+    attention: bool = False
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:

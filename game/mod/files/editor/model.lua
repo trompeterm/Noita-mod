@@ -211,6 +211,7 @@ M.perk_reward = 1.0
 
 M.mines_door = {885, -25}
 M.holy_starts = {{-677, 1340}, {-450, 1350}}
+M.practice_bomb = {entity = "data/entities/projectiles/bomb.xml", speed = 70, first = 60, every = 600, deepest = 1000}
 M.room_door = {628, 96}
 
 function M.is_mine_room(room)

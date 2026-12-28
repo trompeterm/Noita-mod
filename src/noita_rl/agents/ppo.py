@@ -68,6 +68,7 @@ _AHEAD_MOVES = (8, 32, 64)
 _AHEAD_BIAS = -4.0
 _AHEAD_SPREAD = 1e-3
 _AHEAD_NAMES = [f"{name}_{n}" for name in ("lost", "dealt", "depth") for n in _AHEAD_MOVES]
+_SLOT_KINDS = 4
 _HEAD_NAMES = ("move", "vertical", "aim", "reach", "fire", "alt", "wand")
 
 
@@ -165,6 +166,24 @@ def _mean_present(encoder: nn.Sequential, slots: torch.Tensor) -> torch.Tensor:
     return total / present.sum(dim=1, keepdim=True).clamp(min=1)
 
 
+def _attend_present(
+    encoder: nn.Sequential, query: torch.Tensor, slots: torch.Tensor
+) -> torch.Tensor:
+    present = slots[:, :, 2] > 0
+    encoded = query.new_zeros(*present.shape, query.shape[1])
+    encoded[present] = encoder(slots[present])
+    scores = (encoded @ query[:, :, None])[:, :, 0] / query.shape[1] ** 0.5
+    weights = torch.softmax(scores.masked_fill(~present, _BLOCKED), dim=1)
+    return (weights[:, None] @ encoded)[:, 0]
+
+
+def _slot_queries(hidden: int) -> nn.ModuleList:
+    queries = nn.ModuleList([nn.Linear(hidden, hidden) for _ in range(_SLOT_KINDS)])
+    for weights in queries.parameters():
+        nn.init.zeros_(weights)
+    return queries
+
+
 def _enemies(obs: torch.Tensor) -> torch.Tensor:
     return obs[:, ENEMY_START:GOLD_START].reshape(-1, ENEMY_SLOTS, ENEMY_FEATURES)
 
@@ -210,6 +229,7 @@ class CombatEncoder(nn.Module):
         self.terrain = mlp([MAP_START - RAY_START, hidden, hidden])
         self.fuse = mlp([hidden * 6, hidden, hidden])
         self.map: nn.Sequential | None = None
+        self.queries: nn.ModuleList | None = None
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
         squeezed = obs.ndim == 1
@@ -221,11 +241,16 @@ class CombatEncoder(nn.Module):
         shots = obs[:, SHOT_START:ITEM_START].reshape(obs.shape[0], SHOT_SLOTS, SHOT_FEATURES)
         items = obs[:, ITEM_START:RAY_START].reshape(obs.shape[0], ITEM_SLOTS, ITEM_FEATURES)
         rays = obs[:, RAY_START:MAP_START]
-        encoded_e = _mean_present(self.enemy, enemies)
-        encoded_g = _mean_present(self.gold, golds)
-        encoded_s = _mean_present(self.shot, shots)
-        encoded_i = _mean_present(self.item, items)
-        parts = [body, encoded_e, encoded_g, encoded_s, encoded_i, self.terrain(rays)]
+        encoders = (self.enemy, self.gold, self.shot, self.item)
+        kinds = zip(encoders, (enemies, golds, shots, items), strict=True)
+        if self.queries is None:
+            pooled = [_mean_present(encoder, slots) for encoder, slots in kinds]
+        else:
+            pooled = [
+                _attend_present(encoder, query(body), slots)
+                for (encoder, slots), query in zip(kinds, self.queries, strict=True)
+            ]
+        parts = [body, *pooled, self.terrain(rays)]
         fused = self.fuse(torch.cat(parts, dim=-1)) + self.map(_map_planes(obs))
         return fused[0] if squeezed else fused
 
@@ -289,6 +314,9 @@ class PpoAgent(Agent):
             params.extend(self.foresight.parameters())
         self.encoder.map = _map_net(hidden)
         params.extend(self.encoder.map.parameters())
+        if self.config["attention"]:
+            self.encoder.queries = _slot_queries(hidden)
+            params.extend(self.encoder.queries.parameters())
         self._learnable = params
         self.optimizer = torch.optim.Adam(params, lr=self.config["learning_rate"])
         self.generator = torch.Generator().manual_seed(seed)

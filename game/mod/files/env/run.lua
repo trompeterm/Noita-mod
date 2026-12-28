@@ -221,6 +221,19 @@ local function practice_shape(run)
     end
 end
 
+local function throw_practice_bomb(run)
+    local E, bomb = NoitaRl.E, NoitaRl.M.practice_bomb
+    local steps = GameGetFrameNum() - E.play_frame
+    local x, y = EntityGetTransform(E.player)
+    if run.done or steps % bomb.every ~= bomb.first or y > bomb.deepest then return end
+    local angle = math.rad(ProceduralRandomi(x + steps, y, 0, 359))
+    local dx, dy = math.cos(angle), math.sin(angle)
+    local thrown = EntityLoad(bomb.entity, x + 8 * dx, y - 4 + 8 * dy)
+    GameShootProjectile(E.player, x + 8 * dx, y - 4 + 8 * dy, x + 100 * dx, y - 4 + 100 * dy, thrown)
+    ComponentSetValue2(EntityGetFirstComponentIncludingDisabled(thrown, "VelocityComponent"), "mVelocity",
+        bomb.speed * dx, bomb.speed * dy)
+end
+
 function NoitaRun.start_room(from_snapshot)
     local E, M = NoitaRl.E, NoitaRl.M
     local run = E.run
@@ -424,6 +437,8 @@ function NoitaRun.update_agent(gui)
         NoitaRun.start_room(false)
         room, run.done = run.rooms[run.index], nil
     end
+
+    if ModSettingGet("noita_rl.bomb") then throw_practice_bomb(run) end
 
     local due = E.channel and A.due(E.channel, now, run.done ~= nil and run.done.frame == now)
     if E.channel and not due and not E.overlay then return end

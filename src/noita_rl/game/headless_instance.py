@@ -51,6 +51,7 @@ class NoitaInstance:
         shop: bool = False,
         own_blast: float = 0.0,
         holy: bool = False,
+        bomb: bool = False,
         map_view: bool = False,
         log: "Callable[[str], None]" = print,
     ) -> None:
@@ -72,6 +73,7 @@ class NoitaInstance:
         self.shop = shop
         self.own_blast = own_blast
         self.holy = holy
+        self.bomb = bomb
         self.map_view = map_view
         self.mod_source = Path(mod_source)
         self.shared = self.workdir.parent / "noita_rl_shared"
@@ -168,6 +170,7 @@ class NoitaInstance:
         extra["noita_rl.shop"] = self.shop
         extra["noita_rl.own_blast"] = float(self.own_blast)
         extra["noita_rl.holy"] = self.holy
+        extra["noita_rl.bomb"] = self.bomb
         extra["noita_rl.map_view"] = self.map_view
         if self.world_seed is not None:
             extra["noita_rl.world_seed"] = float(self.world_seed)

@@ -24,6 +24,7 @@ class HeadlessEnvParams:
     move_cost: float = 0.0
     stall_cost: float = 0.0
     holy_every: int = 0
+    bomb_every: int = 0
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:
