@@ -311,9 +311,11 @@ No training. The ten n24-base agents at 4M moves (seeds 0 to 9) play the same 96
 | blast | the agent's own explosions do no damage to it | how much its own bombs cost these agents | the ceiling for the retreat rule |
 | fire | fire does no damage | how much seeing fire could be worth at most without retraining | shown if the range of first Holy Mountain arrivals excludes zero |
 | all | nothing damages the agent | is finding the way a second wall behind survival | if fewer than half of the lives reach the first Holy Mountain, survival alone can't fix the Mines |
-| retreat | while an own bomb is within 90 px, the agent's left/right choice is replaced by moving away from it, and by the other way when it is stuck | does the agent only need to step back | holds if arrivals rise and the range excludes zero. It goes into training if the gain is 5 points or more and stalls rise by less than arrivals. It has failed if the share of bombs that hit the agent doesn't fall |
+| retreat | while an own bomb is within 90 px, the agent's movement is replaced by a way out (see below) | does the agent only need to step back | holds if arrivals rise and the range excludes zero. It goes into training if the gain is 5 points or more and stalls rise by less than arrivals. It has failed if the share of bombs that hit the agent doesn't fall |
 
 The details of the retreat rule are settled on other worlds (970000 to 970047) first and then left alone.
+
+Settled at 13:35, before any retreat life in the test worlds: while an own bomb is within 90 px, the agent's left/right and up/down choices are replaced by the first steps of the cheapest open way on its terrain map to a place 80 px from the bomb. Aim, fire and the rest stay its own. On the tuning worlds (seeds 1, 3 and 5, 144 lives) this cut the share of bombs that hit the agent from 23% to 5%. Two simpler rules, straight away from the bomb with and without flying up, left it at 19% and 23% (seeds 1 and 3) and were dropped.
 
 ### Results of n24, seeds 5 to 9 and both changes together (Dec 29)
 
