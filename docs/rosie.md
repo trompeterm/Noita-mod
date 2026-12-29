@@ -58,6 +58,23 @@ EXTRA='--resume /data/ai_club/noita-rl/runs/<user>/<run>/latest' sbatch rosie
 uv run noita-rl compare /data/ai_club/noita-rl/runs/<user>/<run>
 ```
 
+## Many runs in one job
+
+You can have 4 jobs running at a time, but a job can use several nodes. `rosie pool FILE` trains every line of a file, a few runs per node, and starts the next line when one ends. Each line holds the variables from the table above, as you would type them before `sbatch rosie`:
+
+```bash
+cat > runs.txt <<'END'
+GPU=0 NAME=base SEED=0 NUM_ENVS=16 EXTRA='--fast' CONFIG=configs/ppo_mines.toml
+GPU=0 NAME=base SEED=1 NUM_ENVS=16 EXTRA='--fast' CONFIG=configs/ppo_mines.toml
+GPU=0 NAME=base SEED=2 NUM_ENVS=16 EXTRA='--fast' CONFIG=configs/ppo_mines.toml
+END
+sbatch -N2 --ntasks-per-node=1 --cpus-per-task=72 --mem=100G --time=1-00:00:00 --wrap 'srun bash rosie pool runs.txt'
+```
+
+`PER_NODE` sets how many runs share a node (default 2). Ask for the memory and cores of all of them together, with the sizes above. If a node runs out of memory, Slurm kills games in every run on it. Take only the nodes you need, because the others can't use them until the whole job ends.
+
+The job's log says when each line starts and ends. A run's own log is `output/jobs/<job>-<line>.out`. `scancel` saves `latest/` in every run and starts no more lines.
+
 ## Fast mode
 
 `--fast` (or `fast = true` under `[headless]`) runs Noita's own physics without drawing or waiting for real time. It needs no GPU:
