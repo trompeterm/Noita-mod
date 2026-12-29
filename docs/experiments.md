@@ -299,6 +299,22 @@ All runs up to n18 have this fault, so the `y` in their logs is wrong below 3276
 - A lantern, barrel or other prop broke within 150 px in the 10 s before 49% of the fires in normal play and 15% without shooting. What lit each fire was not recorded.
 - Bombs raise the death rate, but agents without them stall about twice as often. The agents never trained this way.
 
+### Results of n24 (Dec 28)
+
+96 unseen worlds per seed at 4M moves, 5 seeds, 480 lives per run. Changes against n24-base are given with 95% ranges that resample worlds and seeds. "Bombs" and "self-hits" are per life in the Mines.
+
+| Run | Reaches the first Holy Mountain (by seed) | Gets past it | Reaches the second | Dies | Stalls | Kills | Bombs | Self-hits per bomb |
+|---|---|---|---|---|---|---|---|---|
+| n24-base | 16% (8, 14, 24, 16, 19) | 15% | 4% | 74% | 23% | 4.9 | 1.6 | 26% |
+| n24-bomb | 21% (26, 25, 19, 22, 12) | 18% | 7% | 74% | 24% | 5.3 | 2.0 | 20% |
+| n24-attention | 21% (26, 25, 20, 19, 14) | 18% | 7% | 74% | 23% | 5.2 | 2.5 | 19% |
+
+- n24-bomb: self-hits per bomb change by -6 points [-16, +2], bombs per life by +0.5 [-0.4, +1.4] and stalls by +1 point [-14, +14]. This is the direction it was meant to go, without the collapse in bombs of n22-blast, but it is not a clear improvement.
+- n24-attention: lives that reach the first Holy Mountain change by +5 points [-4, +13]. It throws 0.9 more bombs per life [+0.1, +1.8]. That is the only range out of 18 that excludes zero.
+- n24-base looks weaker than n22-base (16% against 22% reach the first Holy Mountain, 48 worlds and 3 seeds there), so part of both gains may be an unlucky control.
+- The deepest lives reached y=4143 (n24-base), 5834 (n24-bomb) and 7754 (n24-attention).
+- The two changes have not been tried together.
+
 ### Results of n22 and n23 (Dec 28)
 
 48 unseen worlds per seed at 4M moves, 144 lives per run. Changes are given with 95% ranges that resample worlds and seeds. "Bombs" and "self-hits" are per life in the Mines.
