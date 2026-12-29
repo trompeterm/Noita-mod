@@ -194,7 +194,7 @@ _rosie_job() {
       OUT_ARGS=(--output "output/runs/$RUN")
       ;;
   esac
-  singularity exec --cleanenv "${NV[@]}" \
+  singularity exec --cleanenv --dns 8.8.8.8,1.1.1.1 "${NV[@]}" \
     --bind "$BINDS" --pwd /repo "$SIF" \
     env PIP_CACHE_DIR=/scratch/pip-cache HOME=/scratch/home \
     /opt/venv/bin/pip install --user -q \
