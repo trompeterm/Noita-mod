@@ -301,6 +301,26 @@ All runs up to n18 have this fault, so the `y` in their logs is wrong below 3276
 - A lantern, barrel or other prop broke within 150 px in the 10 s before 49% of the fires in normal play and 15% without shooting. What lit each fire was not recorded.
 - Bombs raise the death rate, but agents without them stall about twice as often. The agents never trained this way.
 
+### Results of n24, seeds 5 to 9 and both changes together (Dec 29)
+
+Same setup and 96 test worlds as the first five seeds, which are below. 13 of the 20 tests were run again: their nodes ran out of memory and Slurm killed games. A test was repeated if more than 4 of its 96 lives had broken. In the final tests 1 to 4 lives per seed ended in a crash.
+
+| Run | Seeds | Reaches the first Holy Mountain (by seed) | Gets past it | Reaches the second | Dies | Stalls | Kills | Bombs | Self-hits per bomb |
+|---|---|---|---|---|---|---|---|---|---|
+| n24-base | 5 to 9 | 21% (18, 22, 20, 17, 27) | 19% | 6% | 77% | 20% | 5.0 | 2.0 | 21% |
+| n24-bomb | 5 to 9 | 23% (24, 22, 17, 24, 29) | 21% | 8% | 80% | 16% | 5.4 | 1.9 | 21% |
+| n24-attention | 5 to 9 | 23% (29, 23, 24, 19, 20) | 21% | 8% | 77% | 21% | 5.5 | 2.3 | 21% |
+| n24-both | 5 to 9 | 19% (12, 22, 23, 15, 25) | 17% | 7% | 81% | 16% | 5.0 | 2.0 | 26% |
+| n24-base | 0 to 9 | 18% | 17% | 5% | 76% | 22% | 4.9 | 1.8 | 23% |
+| n24-bomb | 0 to 9 | 22% | 19% | 7% | 77% | 20% | 5.4 | 2.0 | 20% |
+| n24-attention | 0 to 9 | 22% | 19% | 7% | 76% | 22% | 5.3 | 2.4 | 20% |
+
+- n24-bomb is not shown by the rule set before the runs. Self-hits per bomb change by -2 points [-8, +2] over ten seeds and by +1 point [-4, +6] in the new ones, so the direction did not hold.
+- n24-attention is not shown. Lives that reach the first Holy Mountain change by +3 points [-3, +10] over ten seeds and by +2 points [-5, +10] in the new ones. The extra bombs of the first five seeds also shrink, to +0.6 per life [-0.0, +1.3].
+- n24-both does not reach the first Holy Mountain more often than n24-base: -1 point [-9, +7]. Bombs per life and stalls did not get worse.
+- Every range of every measure includes zero, over ten seeds and in the new ones. A small gain of a few points is still possible for either change alone.
+- The control of the first five seeds was low (16% against 21% in the new ones). That explains part of the earlier gains.
+
 ### Results of n24 (Dec 28)
 
 96 unseen worlds per seed at 4M moves, 5 seeds, 480 lives per run. Changes against n24-base are given with 95% ranges that resample worlds and seeds. "Bombs" and "self-hits" are per life in the Mines.
