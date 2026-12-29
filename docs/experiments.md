@@ -397,3 +397,56 @@ The three n21-heal agents at 4M moves in the same 48 worlds, with no retraining.
 - n19-fair loses less health to its own explosions (-15 [-23, -8]) and dies less (-17 points [-31, -4]), but stalls more (+21 points [+8, +34]). It fires fewer shots with the second slot, where the bomb wand starts, in every seed: median per life 0, 1 and 0, against 3, 62 and 5 for n15-map. The means are 2 and 44, but seed 1 carries the 44.
 - n19-fuse shows no clear difference from n15-map.
 - In the finished n15-map agents, their own `bomb.xml` caused 61% of explosion damage. With bombs blocked and no retraining, 63% instead of 84% of lives got past y=512.
+
+## n25 plan: what the agent sees (Dec 29)
+
+Planned, not built. Every arm uses one commit, one new packet that carries all the candidate inputs, and `transfer_memory_shop.toml` with a setting that picks which groups reach the policy and the critic. 4M moves, seeds 0 to 4, tested in 96 unseen worlds per seed as in n24. The runs go through the experiment scheduler. Checkpoints from packet v15 do not load into the new layout.
+
+| Arm | Technique | Situation | Sutton | Variable | Hypothesis |
+| --- | --- | --- | --- | --- | --- |
+| n25-base | control | n24-base on the new packet, with the new groups hidden | Markov state (ch. 3.5) | none, this is the control | same depth and deaths as n24-base |
+| n25-materials | discrete cell class on an egocentric map ([state](index/state.md): cellular automata, Mario tiles, content tables) | the 32 by 32 map holds only empty, liquid or solid, so water and lava look alike and soft ground looks like steel. Fire is 21% of damage in n12 and n13. The cited work is on world models, Mario and card games, not Noita | a fact the dynamics depend on is missing from the observation (ch. 3.5, 17.3) | the material group below | more lives reach the first Holy Mountain than in n25-base. `damage_taken` and lives that catch fire are secondary |
+| n25-facts | put the missing fact in the observation ([sutton](index/sutton.md)) | gold, absolute health, flask contents, wand cooldown, portals and explosive props are absent from the state. A prop broke nearby before 49% of n13 fires | Markov state (ch. 3.5, 17.3) | the facts group below | more lives reach the first Holy Mountain than in n25-base. `damage_taken` is secondary |
+| n25-both | combination | both groups together | same | both groups | more lives reach the first Holy Mountain than in n25-base |
+
+**Material group.** Each cell of the 32 by 32 map keeps the most dangerous material among the pixels sampled in it. The properties come from the game's `data/materials.xml` and the player's `materials_that_damage` list:
+
+- solid, and how hard it is to dig (durability and hp)
+- liquid: water, harmful (lava, acid, toxic sludge, poison, polymorphine) or other
+- flammable
+- fire
+- harmful gas
+
+Each wand also carries the highest durability its spells can break (`max_durability_to_destroy`). The current `dig` value is a radius: a bomb has 60 and breaks durability 11, Luminous Drill has 4 and breaks 14. The critic reads the same properties as the policy.
+
+**Facts group.**
+
+- wallet gold and absolute health
+- what the flask holds and how full it is
+- wand cooldown and how fast each wand fires
+- poison, slime, polymorph, stun, frozen and protection, next to the four stains
+- a portal, only while it is in sight
+- explosive or burning props in sight (oil barrels, explosive crates, lanterns)
+
+**Existing inputs a player would not have.** n25-base keeps these so that it stays comparable to n24-base. Removing them is its own test.
+
+- the 32 by 32 map shows caves behind walls
+- enemies, gold, shots and items within 160 px are listed through walls
+- rays reach 512 px, past the edge of the view
+- exact `x` and `y`, time left, and the fuse time of each shot
+
+**Before training.**
+
+1. Read material ids from the game's world memory. The Lua API has no call that returns the material at a point. The `grid.lua` on `feat/noita-rl-architecture` needs an external patcher that is not in this repository and falls back to editor tiles without it. The new reader fails loudly if it cannot read, and is checked in fast mode on the `lava` and `water` rooms and in Mines. If this cannot be made stable, n25-facts still runs and n25-materials waits.
+2. Check that the spray action empties the flask. It sets `mButtonDownRightClick`, which the game documents as raw mouse state. If it does nothing, fix it in the shared commit so every arm has the fix.
+3. Run `sbatch rosie dump-all` on the new packet.
+
+**Reading the result.** The main measure is the share of lives that reach the first Holy Mountain. An arm holds if the 95% range of its difference to n25-base, resampling worlds and seeds, excludes zero. `episodes.csv` columns `reason`, `return`, `length`, `depth` and `damage_taken` are reported for every arm. Each group changes several inputs at once, so a gain is credited to the group. If a group helps, its parts get their own arms.
+
+**Left as they are.**
+
+- The 8 minute clock. In n24-base 74% of lives die and 23% stall, so few reach it.
+- Rewards and the aim rules.
+- The 160 px enemy range. The reward uses the same `TARGET_RANGE`, so a wider sensor needs its own radius.
+- The 5 by 5 patch and the rays, which overlap the map. Removing them is a separate test.
+- Goal fields, `shop_legal`, the running score and kill count stay out of the state. In Mines the goal fields describe the unused `flat` room, and `shop_legal` is only set in `workshop_` rooms.
