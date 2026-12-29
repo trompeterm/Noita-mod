@@ -139,7 +139,8 @@ _rosie_job() {
   mkdir -p "$REPO/output/jobs" "$REPO/output/runs"
   WHO=${USER%%@*}
   RUNS=$NOITA_SHARED/runs/$WHO
-  RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-${SLURM_JOB_ID:-local}
+  JOB=${SLURM_JOB_ID:-local}${POOL_RUN:+-$POOL_RUN}
+  RUN=$(date +%Y%m%d-%H%M%S)-${NAME:-rosie}-$JOB
   LOCAL_RUN=$REPO/output/runs/$RUN
   SHARED_RUN=$RUNS/$RUN
   mkdir -p "$LOCAL_RUN" "$RUNS"
@@ -162,7 +163,7 @@ _rosie_job() {
   fi
   COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || true)
   [ -z "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ] || COMMIT=$COMMIT-modified
-  SCRATCH=${SCRATCH:-${TMPDIR:-/tmp}/noita-$USER-${SLURM_JOB_ID:-local}}
+  SCRATCH=${SCRATCH:-${TMPDIR:-/tmp}/noita-$USER-$JOB}
   mkdir -p "$SCRATCH"
   trap 'rm -rf "$SCRATCH"' EXIT
   mkdir -p "$SCRATCH/home"
@@ -217,8 +218,8 @@ _rosie_job() {
     cp -a "$LOCAL_RUN"/. "$SHARED_RUN"/ || echo "Could not copy run to $SHARED_RUN"
   fi
   if [ -n "${SLURM_JOB_ID:-}" ]; then
-    [ -d "$LOCAL_RUN" ] && ln -sfn "$REPO/output/jobs/${SLURM_JOB_ID}.out" "$LOCAL_RUN/job.out"
-    [ -d "$SHARED_RUN" ] && ln -sfn "$REPO/output/jobs/${SLURM_JOB_ID}.out" "$SHARED_RUN/job.out"
+    [ -d "$LOCAL_RUN" ] && ln -sfn "$REPO/output/jobs/$JOB.out" "$LOCAL_RUN/job.out"
+    [ -d "$SHARED_RUN" ] && ln -sfn "$REPO/output/jobs/$JOB.out" "$SHARED_RUN/job.out"
   fi
   exit $STATUS
 }
@@ -329,6 +330,36 @@ train)
     ${STEPS:+--steps "$STEPS"} ${SEED:+--seed "$SEED"} ${EXTRA:-}
   ;;
 
+pool)
+  : "${1:?usage: rosie pool FILE}" "${SLURM_JOB_ID:?start it with srun, see docs/rosie.md}"
+  mapfile -t RUNS < <(tr -d '\r' < "$1")
+  JOBS=$ROOT/output/jobs
+  mkdir -p "$JOBS/pool-$SLURM_JOB_ID"
+  slot() {
+    local line status log run= stop=0
+    trap 'stop=1; [ -z "$run" ] || kill -TERM "$run" 2>/dev/null || true' TERM
+    for line in $(seq "${#RUNS[@]}"); do
+      [ "$stop" = 0 ] || break
+      [[ ${RUNS[line - 1]} =~ ^[[:space:]]*(#|$) ]] && continue
+      mkdir "$JOBS/pool-$SLURM_JOB_ID/$line" 2>/dev/null || continue
+      log=$JOBS/$SLURM_JOB_ID-$line.out
+      echo "$(date +%T) $(hostname -s) line $line started, log $log"
+      POOL_RUN=$line bash -c "${RUNS[line - 1]} exec bash '$ROOT/rosie' train" > "$log" 2>&1 < /dev/null &
+      run=$!
+      while true; do
+        status=0
+        wait "$run" || status=$?
+        kill -0 "$run" 2>/dev/null || break
+      done
+      run=
+      echo "$(date +%T) $(hostname -s) line $line ended, exit $status"
+    done
+  }
+  for _ in $(seq "${PER_NODE:-2}"); do slot & done
+  trap 'kill -TERM $(jobs -p) 2>/dev/null || true' TERM
+  while [ -n "$(jobs -rp)" ]; do wait || true; done
+  ;;
+
 dump)
   rosie_default_gpu
   NAME=${NAME:-dump-obs}
@@ -390,8 +421,9 @@ build-image)
   ;;
 
 *)
-  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|dump|dump-all|verify|evaluate|record|play]" >&2
+  echo "usage: rosie [package|setup|setup-game|build-image|mlflow|train|pool|dump|dump-all|verify|evaluate|record|play]" >&2
   echo "  sbatch rosie          train (default)" >&2
+  echo "  srun -N2 --ntasks-per-node=1 bash rosie pool runs.txt   many trainings over several nodes" >&2
   echo "  sbatch rosie dump       live dump-obs one course (COURSE=flat|lava|water|enemies)" >&2
   echo "  WORLD=mines sbatch rosie dump EXTRA='--video'  vanilla mines spawn" >&2
   echo "  sbatch rosie dump-all   all builtins + combat buttons + polar (GPU)" >&2
