@@ -320,7 +320,7 @@ Settled at 13:35, before any retreat life in the test worlds: while an own bomb 
 
 ### Results of the rule tests (Dec 29)
 
-Ten agents, 96 unseen worlds each, 960 lives per test. "All" has 958, because two lives were still running. Changes are in points against "none", with 95% ranges that resample worlds and seeds. "Hit" is the share of its own bombs that hit the agent.
+Ten agents, 96 unseen worlds each, 960 lives per test. Changes are in points against "none", with 95% ranges that resample worlds and seeds. "Hit" is the share of its own bombs that hit the agent.
 
 | Test | First Holy Mountain | Change | Second | Died | Stalled | Change in stalls | Hit |
 |---|---|---|---|---|---|---|---|
