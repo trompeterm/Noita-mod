@@ -301,6 +301,20 @@ All runs up to n18 have this fault, so the `y` in their logs is wrong below 3276
 - A lantern, barrel or other prop broke within 150 px in the 10 s before 49% of the fires in normal play and 15% without shooting. What lit each fire was not recorded.
 - Bombs raise the death rate, but agents without them stall about twice as often. The agents never trained this way.
 
+### Plan: test rules on the n24-base agents (Dec 29)
+
+No training. The ten n24-base agents at 4M moves (seeds 0 to 9) play the same 96 unseen worlds under one rule at a time, sampling their actions as before. 95% ranges resample worlds and seeds, with the same seeds and worlds on both sides. The test script now also logs the last hit of a life, which it used to miss.
+
+| Test | What changes | Question | Rule set before the test |
+|---|---|---|---|
+| none | nothing | the control, and how much a repeat of the same test differs by luck | none |
+| blast | the agent's own explosions do no damage to it | how much its own bombs cost these agents | the ceiling for the retreat rule |
+| fire | fire does no damage | how much seeing fire could be worth at most without retraining | shown if the range of first Holy Mountain arrivals excludes zero |
+| all | nothing damages the agent | is finding the way a second wall behind survival | if fewer than half of the lives reach the first Holy Mountain, survival alone can't fix the Mines |
+| retreat | while an own bomb is within 90 px, the agent's left/right choice is replaced by moving away from it, and by the other way when it is stuck | does the agent only need to step back | holds if arrivals rise and the range excludes zero. It goes into training if the gain is 5 points or more and stalls rise by less than arrivals. It has failed if the share of bombs that hit the agent doesn't fall |
+
+The details of the retreat rule are settled on other worlds (970000 to 970047) first and then left alone.
+
 ### Results of n24, seeds 5 to 9 and both changes together (Dec 29)
 
 Same setup and 96 test worlds as the first five seeds, which are below. 13 of the 20 tests were run again: their nodes ran out of memory and Slurm killed games. A test was repeated if more than 4 of its 96 lives had broken. In the final tests 1 to 4 lives per seed ended in a crash.
@@ -401,6 +415,18 @@ The three n21-heal agents at 4M moves in the same 48 worlds, with no retraining.
 - Unchanged, the agents throw about 2 bombs per life in the Mines and 30% of them hit the agent. 58% of lives have at least one self-hit.
 - The agent had moved a median of 31 px since the throw when the bomb hit it, and 101 px when it missed. The blast reaches 60 px.
 - A self-hit takes 44 of 100 health but cost only 0.35 reward, about 180 px of depth.
+
+### Results of n17 (tested Dec 26, logged Dec 29)
+
+48 unseen worlds per seed, the same worlds as n15-map, which is the control. No ranges were computed.
+
+| Run | Reaches the first Holy Mountain (by seed) | Gets past it | Dies | Stalls |
+|---|---|---|---|---|
+| n15-map | 24% (27, 19, 27) | 22% | 83% | 12% |
+| n17-lowlr | 24% (29, 21, 23) | 23% | 87% | 12% |
+| n17-loosekl | 15% (17, 19, 10) | 12% | 75% | 23% |
+
+- The looser limit leans worse and the lower learning rate makes no visible difference. Three seeds with 48 worlds can only show changes of about 15 points, so neither question is settled.
 
 ### Results of n18 and n19 (Dec 26)
 
