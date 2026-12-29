@@ -318,6 +318,23 @@ The details of the retreat rule are settled on other worlds (970000 to 970047) f
 
 Settled at 13:35, before any retreat life in the test worlds: while an own bomb is within 90 px, the agent's left/right and up/down choices are replaced by the first steps of the cheapest open way on its terrain map to a place 80 px from the bomb. Aim, fire and the rest stay its own. On the tuning worlds (seeds 1, 3 and 5, 144 lives) this cut the share of bombs that hit the agent from 23% to 5%. Two simpler rules, straight away from the bomb with and without flying up, left it at 19% and 23% (seeds 1 and 3) and were dropped.
 
+### Results of the rule tests (Dec 29)
+
+Ten agents, 96 unseen worlds each, 960 lives per test. "All" has 958, because two lives were still running. Changes are in points against "none", with 95% ranges that resample worlds and seeds. "Hit" is the share of its own bombs that hit the agent.
+
+| Test | First Holy Mountain | Change | Second | Died | Stalled | Change in stalls | Hit |
+|---|---|---|---|---|---|---|---|
+| none | 20% | | 6% | 78% | 21% | | 21% |
+| blast | 23% | +3 [-3, +8] | 8% | 69% | 29% | +8 [+3, +14] | 5% |
+| fire | 27% | +7 [+2, +12] | 9% | 66% | 32% | +11 [+5, +17] | 23% |
+| all | 53% | +34 [+26, +41] | 32% | 0% | 90% | +69 [+61, +77] | 0% |
+| retreat | 26% | +6.5 [+0.8, +11.9] | 8% | 69% | 29% | +7.9 [+0.8, +15.2] | 6% |
+
+- retreat holds by the rule set before the test: arrivals rise, the range excludes zero and far fewer bombs hit the agent. It does not go into training, because stalls rise by more than arrivals.
+- fire is shown. This is what immunity to fire is worth, not what seeing fire would be worth.
+- blast is not shown. The +17 points measured on the older n21 agents does not repeat here. Its estimate is below that of retreat, which it was meant to cap, so the difference between those two is within the noise.
+- all is just above the line of one half set before the test. Survival is the larger part of the problem, but 47% of the lives that can't die still don't reach the first Holy Mountain.
+
 ### Results of n24, seeds 5 to 9 and both changes together (Dec 29)
 
 Same setup and 96 test worlds as the first five seeds, which are below. 13 of the 20 tests were run again: their nodes ran out of memory and Slurm killed games. A test was repeated if more than 4 of its 96 lives had broken. In the final tests 1 to 4 lives per seed ended in a crash.
