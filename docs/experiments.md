@@ -318,6 +318,16 @@ The details of the retreat rule are settled on other worlds (970000 to 970047) f
 
 Settled at 13:35, before any retreat life in the test worlds: while an own bomb is within 90 px, the agent's left/right and up/down choices are replaced by the first steps of the cheapest open way on its terrain map to a place 80 px from the bomb. Aim, fire and the rest stay its own. On the tuning worlds (seeds 1, 3 and 5, 144 lives) this cut the share of bombs that hit the agent from 23% to 5%. Two simpler rules, straight away from the bomb with and without flying up, left it at 19% and 23% (seeds 1 and 3) and were dropped.
 
+### Plan: a smaller active area (Dec 30)
+
+Noita keeps 12 world chunks loaded and simulates around a view of 427 by 242. With random play and 70 games per node, 6 chunks give about 2,020 moves/s, and 6 chunks with a view of 256 by 144 about 2,280, compared to 1,750 now (jobs 318212 and 318217, 2 to 9 runs each).
+
+- **Question:** do trained agents play the same game with the smaller area? This is a test for no difference, so a range that includes zero isn't enough.
+- **Change:** `STREAMING_CHUNK_TARGET` 6 (arm `chunk`), and the same with `VIRTUAL_RESOLUTION` 256 by 144 (arm `small`). The control is `none` from the rule tests.
+- **Test:** the ten n24-base agents at 4M, the same 96 worlds, no training.
+- **Pass:** the whole 95% range of the change lies within 10 points for reaching the first Holy Mountain, dying and stalling, and within 1.5 for kills per life, and crashes are not more common. **Fail:** any of these ranges excludes zero. Anything else is undecided.
+- A pass only says these agents play about the same. Old and new runs would still not be the same game, so adopting it needs a new baseline.
+
 ### Results of n26-long (Dec 30)
 
 The ten n24-base agents at 8M moves against themselves at 4M, in the same 96 unseen worlds, 960 lives on each side. 95% ranges resample seeds and worlds.
