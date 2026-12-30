@@ -92,6 +92,23 @@ Given the same made-up observations and seed, actions, metrics and weights were 
 
 With replayed actions and no updates, the limit was 1,711 steps/s in the Mines and 1,427 on `flat` (raw, 316675, medians of 3). The trainer is still the limit, not the games.
 
+### Runs per node
+
+Fast Mines runs with `ppo_mines.toml` and 16 games from a new agent, 48,000 steps each, whole nodes, every setup once in each of two jobs (raw, 318250 and 318251):
+
+| Code | Runs per node | Steps/s per node | Steps/s per run |
+| --- | --- | --- | --- |
+| Before | 2 | 864, 841 | 426 |
+| Before | 5 | 1,500, 1,471 | 297 |
+| After | 2 | 1,049, 1,101 | 538 |
+| After | 4 | 1,875, 1,827 | 463 |
+| After | 5 | 1,789, 1,963 | 375 |
+
+- **Trace.** `trace.csv` was opened and closed for every move, about 56% of the trainer's time in a run with five per node. Rows are now written 256 at a time, and when an episode or the run ends. A run that is killed without warning loses the rows since the last write.
+- **Packets.** A game read and checked the whole packet at every look, about 32 times per move. It now looks at the packet's number first.
+
+Trained agents get deeper, where the game is slower, so real runs are slower than this. Four threads for the PPO update made no difference here (1,650 and 1,556, compared to 1,556 and 1,630 with one; 318246 and 318247, before the trace change).
+
 ## Live view
 
 `scripts/watch_swarm.py` (#11) shows all agents of a run on one map, live or as a replay. It reads `trace.csv`, which has one row per agent and move, from a local folder or over ssh. It shows where agents spend time, where attempts end and how deep each one got. It does not show the game's picture. It was tested on runs e11 and e15, and by following a copy of e11 that was written a bit at a time. The [README](../README.md#watch-a-run) has the commands.

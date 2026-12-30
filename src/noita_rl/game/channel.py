@@ -34,15 +34,18 @@ class FileChannel:
         self.poll_s = poll_s
         self.seq = 0
 
-    def _try_read(self) -> tuple[int, AgentPacket] | None:
+    def _try_read(self, seq: int | None) -> tuple[int, AgentPacket] | None:
         try:
             data = self.obs_path.read_bytes()
         except OSError:
             return None
         if len(data) < HEADER_BYTES or data[:4] != MAGIC:
             return None
+        found = int.from_bytes(data[4:8], "little")
+        if seq is not None and found != seq:
+            return None
         try:
-            return int.from_bytes(data[4:8], "little"), parse_packet(data[8:])
+            return found, parse_packet(data[8:])
         except ValueError:
             return None
 
@@ -55,8 +58,8 @@ class FileChannel:
         deadline = time.monotonic() + timeout_s
         next_check = time.monotonic() + 0.5
         while True:
-            found = self._try_read()
-            if found and (seq is None or found[0] == seq):
+            found = self._try_read(seq)
+            if found:
                 return found
             if alive is not None and time.monotonic() > next_check:
                 next_check = time.monotonic() + 0.5
@@ -64,8 +67,7 @@ class FileChannel:
                     msg = "the game process exited"
                     raise TimeoutError(msg)
             if time.monotonic() > deadline:
-                state = f"last seq {found[0]}" if found else "no valid observation"
-                msg = f"Noita did not answer action {seq} within {timeout_s:.0f} s ({state})"
+                msg = f"Noita did not answer action {seq} within {timeout_s:.0f} s"
                 raise TimeoutError(msg)
             time.sleep(self.poll_s)
 
