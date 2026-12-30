@@ -306,10 +306,11 @@ class PpoAgent(Agent):
         raw = np.asarray([t.obs for t in steps])
         obs = self._normalize(raw, update=False)
         extra = torch.as_tensor([self._extra_tuple(t.info) for t in steps], dtype=torch.float32)
-        ws = torch.as_tensor([bool(t.info.get("in_workshop", False)) for t in steps])
+        shopping = [bool(t.info.get("in_workshop", False)) for t in steps]
+        ws = torch.as_tensor(shopping)
         skills = self._skill_ids([t.info for t in steps])
         with torch.no_grad():
-            values = self._values(obs, extra, ws, skills)
+            values = self._values(obs, extra, ws, skills).tolist()
             last = steps[-1]
             bootstrap = 0.0 if last.terminated else self._value_at(last.next_obs, last.info)
             trunc_boot = {
@@ -323,7 +324,7 @@ class PpoAgent(Agent):
         next_v = bootstrap
         for t in reversed(range(len(steps))):
             step = steps[t]
-            gamma = GAMMA_WORKSHOP if bool(ws[t]) else combat_gamma
+            gamma = GAMMA_WORKSHOP if shopping[t] else combat_gamma
             if step.terminated:
                 boot = 0.0
                 mask = 0.0
@@ -333,11 +334,11 @@ class PpoAgent(Agent):
             else:
                 boot = next_v
                 mask = 1.0
-            delta = step.reward + gamma * boot - float(values[t])
+            delta = step.reward + gamma * boot - values[t]
             gae = delta + gamma * lam * mask * gae
             advantages.insert(0, gae)
-            returns.insert(0, gae + float(values[t]))
-            next_v = float(values[t])
+            returns.insert(0, gae + values[t])
+            next_v = values[t]
         return advantages, returns
 
     def _take_windows(self) -> list[list[Transition]]:

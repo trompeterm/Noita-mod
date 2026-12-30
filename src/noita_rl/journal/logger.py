@@ -77,6 +77,7 @@ TRACE_FIELDS = [
     "reason",
     "terminal",
 ]
+_TRACE_FLUSH = 256
 
 
 def _stain_names(stains: int) -> str:
@@ -173,6 +174,7 @@ class RunLogger:
         self._episodes = _AppendCsv(path, fields)
         self._metrics = _AppendCsv(self.output / "metrics.csv", ["step", "key", "value"])
         self._trace = _AppendCsv(self.output / "trace.csv", TRACE_FIELDS)
+        self._trace_rows: list[list[Any]] = []
 
     def write_config(self, config: dict[str, Any]) -> None:
         (self.output / "config.json").write_text(
@@ -233,6 +235,7 @@ class RunLogger:
                 }
             )
         self._episodes.write([[row.get(field, "") for field in self._fields]])
+        self._flush_trace()
         if not self.quiet:
             rate = sum(self.recent) / len(self.recent)
             print(
@@ -305,7 +308,13 @@ class RunLogger:
             "reason": packet.reason.name.lower(),
             "terminal": packet.terminal,
         }
-        self._trace.write([[row.get(field, "") for field in TRACE_FIELDS]])
+        self._trace_rows.append([row.get(field, "") for field in TRACE_FIELDS])
+        if len(self._trace_rows) >= _TRACE_FLUSH:
+            self._flush_trace()
+
+    def _flush_trace(self) -> None:
+        self._trace.write(self._trace_rows)
+        self._trace_rows.clear()
 
     def metrics(self, step: int, values: dict[str, Any]) -> None:
         self._metrics.write(
@@ -334,5 +343,6 @@ class RunLogger:
         return sum(self.recent) / len(self.recent) if self.recent else 0.0
 
     def close(self, status: str = "FINISHED") -> None:
+        self._flush_trace()
         if self._mlflow:
             self._mlflow.close(status)
