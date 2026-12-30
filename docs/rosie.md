@@ -73,6 +73,8 @@ sbatch -N2 --ntasks-per-node=1 --cpus-per-task=72 --mem=100G --time=1-00:00:00 -
 
 `PER_NODE` sets how many runs share a node (default 2). Ask for the memory and cores of all of them together, with the sizes above. If a node runs out of memory, Slurm kills games in every run on it. Take only the nodes you need, because the others can't use them until the whole job ends.
 
+With fast Mines runs of 16 games, `PER_NODE=5` on a whole node gives the most moves in total: about 840 steps/s, compared to 440 with two runs under the older code. Each run is then about a quarter slower than it is with two per node, and the five need `--mem=200G`. See [systems.md](systems.md#runs-per-node).
+
 The job's log says when each line starts and ends. A run's own log is `output/jobs/<job>-<line>.out`. `scancel` saves `latest/` in every run and starts no more lines.
 
 ## Fast mode

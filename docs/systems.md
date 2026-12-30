@@ -92,6 +92,21 @@ Given the same made-up observations and seed, actions, metrics and weights were 
 
 With replayed actions and no updates, the limit was 1,711 steps/s in the Mines and 1,427 on `flat` (raw, 316675, medians of 3). The trainer is still the limit, not the games.
 
+### Runs per node
+
+Fast Mines runs of 16 games that continue from a trained memory agent, 32,000 moves each, whole nodes, every setup once in each of two jobs with the nodes swapped (raw, 318203 and 318204):
+
+| Code | Runs per node | Steps/s per node | Steps/s per run |
+| --- | --- | --- | --- |
+| Before | 2 | 445, 443 | 222 |
+| Before | 5 | 678, 690 | 137 |
+| After | 5 | 811, 871 | 168 |
+| After | 6 | 869, 846 | 143 |
+
+"After" checks a packet's number before it reads the rest, which the trainer's games did about 32 times per move, and gives a PPO update 4 threads. An update takes 2.2 s instead of 4.0 s. On one thread the new code gives the same weights as the old, bit for bit, and with 4 threads they differ by rounding. The rows with 6 runs also waited 2 ms instead of 0.5 ms between looks at the packet file, which made no difference with 5 runs (818, 864).
+
+Most of the rest is Noita's own simulation: drawing was about 0.4% of the time in a profile. An update on a T4 takes 2.2 s, the same as 4 threads, so a GPU doesn't help here.
+
 ## Live view
 
 `scripts/watch_swarm.py` (#11) shows all agents of a run on one map, live or as a replay. It reads `trace.csv`, which has one row per agent and move, from a local folder or over ssh. It shows where agents spend time, where attempts end and how deep each one got. It does not show the game's picture. For a chosen agent it also draws the ground that agent sees (its 32 by 32 terrain map), from packet v12 on. The trace keeps that map for one move in four, so it can be up to three moves old. It was tested on runs e11 and e15, and by following a copy of e11 that was written a bit at a time. The [README](../README.md#watch-a-run) has the commands.
