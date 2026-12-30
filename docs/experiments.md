@@ -344,6 +344,7 @@ Noita keeps 12 world chunks loaded and simulates around a view of 427 by 242. Wi
 - **Real training** gains less than random play: 5 runs of 16 games per node do 971 moves/s with `small` and 838 without, 1.16 times as much (978, 959, 984, 963 and 835, 840, 863, 812; jobs 318226 and 318227). Six runs per node add nothing. The trainer now spends about 60% of its time choosing actions.
 - The same moves in the same 20 worlds give exactly the same game twice with the normal area. With 6 chunks the observations differ from move 58 to 96 on, and with the smaller view from the first move in most worlds. Up to move 400, while the player is still within 8 px, about 1% of the map cells are missing (jobs 318219 and 318223).
 - Not tested: whether agents that train with the smaller area become equally good.
+- **Decision:** not used. 1.16 times the speed isn't worth a new baseline.
 
 ### Results of n26-long (Dec 30)
 
