@@ -318,6 +318,22 @@ The details of the retreat rule are settled on other worlds (970000 to 970047) f
 
 Settled at 13:35, before any retreat life in the test worlds: while an own bomb is within 90 px, the agent's left/right and up/down choices are replaced by the first steps of the cheapest open way on its terrain map to a place 80 px from the bomb. Aim, fire and the rest stay its own. On the tuning worlds (seeds 1, 3 and 5, 144 lives) this cut the share of bombs that hit the agent from 23% to 5%. Two simpler rules, straight away from the bomb with and without flying up, left it at 19% and 23% (seeds 1 and 3) and were dropped.
 
+### Results of n26-long (Dec 30)
+
+The ten n24-base agents at 8M moves against themselves at 4M, in the same 96 unseen worlds, 960 lives on each side. 95% ranges resample seeds and worlds.
+
+| Per life | 4M | 8M | Change |
+|---|---|---|---|
+| Reaches the first Holy Mountain | 19.6% | 24.7% | +5.1 [-1.3, +11.8] |
+| Gets past it | 17.7% | 22.9% | +5.2 [-1.8, +11.6] |
+| Dies | 77.5% | 80.5% | +3.0 [-4.5, +11.9] |
+| Stalls | 21.0% | 17.3% | -3.7 [-11.9, +3.3] |
+| Kills | 5.3 | 5.7 | +0.4 [-0.2, +1.1] |
+
+- By seed, reaching the Holy Mountain: 14, 27, 19, 14, 16, 16, 21, 18, 21 and 32% at 4M, and 26, 21, 29, 25, 25, 25, 31, 25, 12 and 27% at 8M. Seven seeds went up and three went down (1, 8 and 9).
+- By the rule set before the run this is undecided: the range includes zero, and it isn't all below +5 points. 4M stays the standard for now, because nothing shows that 8M is better.
+- Bombs per life went from 1.8 to 2.4, and the health lost to own explosions from 0.90 to 1.23. No ranges were computed for these two.
+
 ### Results of the rule tests (Dec 29)
 
 Ten agents, 96 unseen worlds each, 960 lives per test. Changes are in points against "none", with 95% ranges that resample worlds and seeds. "Hit" is the share of its own bombs that hit the agent.
