@@ -328,6 +328,23 @@ Noita keeps 12 world chunks loaded and simulates around a view of 427 by 242. Wi
 - **Pass:** the whole 95% range of the change lies within 10 points for reaching the first Holy Mountain, dying and stalling, and within 1.5 for kills per life, and crashes are not more common. **Fail:** any of these ranges excludes zero. Anything else is undecided.
 - A pass only says these agents play about the same. Old and new runs would still not be the same game, so adopting it needs a new baseline.
 
+### Results of the smaller active area (Dec 30)
+
+960 lives per arm, ten n24-base agents in the same 96 worlds (job 318222). Changes are against `none`, 95% ranges resample seeds and worlds.
+
+| Per life | none | chunk | small | chunk, change | small, change |
+|---|---|---|---|---|---|
+| Reaches the first Holy Mountain | 19.6% | 18.3% | 19.3% | -1.3 [-6.0, +3.3] | -0.3 [-5.2, +5.4] |
+| Dies | 77.5% | 76.6% | 77.0% | -0.9 [-7.9, +5.6] | -0.5 [-7.1, +6.2] |
+| Stalls | 21.0% | 21.0% | 21.0% | 0.0 [-6.5, +6.8] | 0.0 [-7.1, +6.7] |
+| Kills | 5.3 | 5.6 | 5.7 | +0.3 [-0.3, +0.9] | +0.4 [-0.2, +1.1] |
+| Games that stopped answering | 14 | 23 | 18 | | |
+
+- The four ranges are inside the limits for both arms. More games stopped answering in both, which the rule doesn't allow for. The counts are too small to tell this from chance, so that part is open.
+- **Real training** gains less than random play: 5 runs of 16 games per node do 971 moves/s with `small` and 838 without, 1.16 times as much (978, 959, 984, 963 and 835, 840, 863, 812; jobs 318226 and 318227). Six runs per node add nothing. The trainer now spends about 60% of its time choosing actions.
+- The same moves in the same 20 worlds give exactly the same game twice with the normal area. With 6 chunks the observations differ from move 58 to 96 on, and with the smaller view from the first move in most worlds. Up to move 400, while the player is still within 8 px, about 1% of the map cells are missing (jobs 318219 and 318223).
+- Not tested: whether agents that train with the smaller area become equally good.
+
 ### Results of n26-long (Dec 30)
 
 The ten n24-base agents at 8M moves against themselves at 4M, in the same 96 unseen worlds, 960 lives on each side. 95% ranges resample seeds and worlds.
