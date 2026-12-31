@@ -185,10 +185,20 @@ def _play_policy(
     obs_space: object,
     act_space: object,
     seed: int,
+    *,
+    mask_facts: bool,
 ) -> "Agent":
-    if checkpoint is not None:
-        return load_agent(resolve_checkpoint(checkpoint), obs_space, act_space)
-    return agent_class(agent)(obs_space, act_space, {}, seed)
+    policy = (
+        load_agent(resolve_checkpoint(checkpoint), obs_space, act_space)
+        if checkpoint is not None
+        else agent_class(agent)(obs_space, act_space, {}, seed)
+    )
+    if mask_facts:
+        if not hasattr(policy, "mask_facts"):
+            msg = "mask-facts needs a PPO checkpoint trained with facts"
+            raise TypeError(msg)
+        policy.mask_facts = True
+    return policy
 
 
 def _log_play_row(
@@ -287,6 +297,7 @@ def play(
     action_repeat: int | None = None,
     video: bool = False,
     stochastic: bool = False,
+    mask_facts: bool = False,
     output: Path | None = None,
     game_dir: str | None = None,
     workdir: str | None = None,
@@ -324,7 +335,12 @@ def play(
     results: list[dict[str, Any]] = []
     try:
         policy = _play_policy(
-            checkpoint, agent, gym_env.observation_space, gym_env.action_space, seed
+            checkpoint,
+            agent,
+            gym_env.observation_space,
+            gym_env.action_space,
+            seed,
+            mask_facts=mask_facts,
         )
         logger.write_config(
             {
@@ -334,6 +350,7 @@ def play(
                 "course": course,
                 "seed": seed,
                 "stochastic": stochastic,
+                "mask_facts": mask_facts,
                 "headless": params.to_dict(),
             }
         )

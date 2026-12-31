@@ -475,16 +475,18 @@ Job **318309**: same protocol as n24 Dec 28. Each checkpoint plays 96 unseen Min
 - The 5 by 5 patch and the rays, which overlap the map. Removing them is a separate test.
 - Goal fields, `shop_legal`, the running score and kill count stay out of the state. In Mines the goal fields describe the unused `flat` room, and `shop_legal` is only set in `workshop_` rooms.
 
-## n26: player-visible facts in the packet (planned)
+## n26: player-visible facts in the packet (implemented, not trained)
 
-Train on the same stack as n25 (`transfer_memory_shop.toml` rewards, packet v16 with `materials = "shape"`, `memory = true`, `hidden = 128`, 4M moves, seeds 0 to 4, 16 games, `rosie pool`). Job 318309 found no gain for hazards or digging over n25-base on reach the first Holy Mountain, so **n26-control is n25-base** with no new scalar inputs.
+Train on the same stack as n25 (`transfer_memory_shop.toml` rewards, `materials = "shape"`, `memory = true`, `hidden = 128`, 4M moves, seeds 0 to 4, 16 games, `rosie pool`). Packet **v17** carries the fact fields on every run. Job 318309 found no gain for hazards or digging over n25-base on reach the first Holy Mountain, so **n26-control is n25-base retrained on v17** with `facts = false` (the shop config default). n25-base checkpoints do not load.
+
+Judgment calls: portal and props are searched within 256 px and kept only with a clear `RaytraceSurfaces` line from the player; the portal is the nearest `teleport_liquid_powered` or `teleport_boss_arena`; props are filenames with `barrel`, `explosive`, `propane` or `lantern`, eight slots like enemies. Flask is the first potion in the quick inventory: main material id and fill out of 1000. Wand wait is frames until `max(mNextFrameUsable, mReloadNextFrameUsable)`. Poison and slime are stains; polymorph, stun (`ELECTROCUTION`), frozen and any `PROTECTION_*` effect are game effects. Gold, hp and max_hp were already on the packet and enter `sensor_vector` only when `facts` is on. After training, `EXTRA='--mask-facts'` zeros the fact inputs on a facts checkpoint.
 
 Facts are one group in the first pass, like n13-state and n25 materials. A single arm adds every field below to the policy and the critic. Splitting into wallet, flask, wand timing, statuses, portal and props is for a later round only if n26-facts beats n26-control on the main measure. Do not widen `hidden` or extend steps in the same run as the facts arm; capacity is a separate follow-up.
 
 | Arm | Technique | Situation | Sutton | Variable | Hypothesis |
 | --- | --- | --- | --- | --- | --- |
-| n26-control | control | n25-base after job 318309 (shape materials, no fact scalars) | Markov state (ch. 3.5) | none, this is the control | about 29% reach the first Holy Mountain and the deaths of n25-base at equal moves |
-| n26-facts | discrete body facts on a structured packet ([state](index/state.md): RAM / content tables) | the packet already carries gold, hp, stains and wand powers, but the actor hides wallet gold behind item affordance, collapses health to a ratio, and omits flask, fire timing and extra status effects. Holy Mountain shop, heal and perks already trained under n22-base rewards | a fact the dynamics or return depend on is missing from the observation (ch. 3.5, 17.3) | the facts group together (`transfer_memory_facts.toml` or `facts = true` on the shop config) | more lives reach the first Holy Mountain than in n26-control. Shop buys, heals and `damage_taken` are secondary |
+| n26-control | control | n25-base after job 318309, retrained on packet v17 (`transfer_memory_shop.toml`, `facts = false`) | Markov state (ch. 3.5) | none, this is the control | about 29% reach the first Holy Mountain and the deaths of n25-base at equal moves |
+| n26-facts | discrete body facts on a structured packet ([state](index/state.md): RAM / content tables) | the packet already carries gold, hp, stains and wand powers, but the actor hides wallet gold behind item affordance, collapses health to a ratio, and omits flask, fire timing and extra status effects. Holy Mountain shop, heal and perks already trained under n22-base rewards | a fact the dynamics or return depend on is missing from the observation (ch. 3.5, 17.3) | the facts group together (`transfer_memory_facts.toml`) | more lives reach the first Holy Mountain than in n26-control. Shop buys, heals and `damage_taken` are secondary |
 
 **Facts group (one bump, policy and critic).** All are player-visible in principle; none leak the Holy Mountain portal through walls.
 
@@ -499,7 +501,7 @@ Implement on one packet version with every candidate field wired in Lua; `sensor
 
 **Held-out test.** Same as n25 job 318309: `rosie play` with `holy_every = 0`, `EXTRA='--stochastic'`, `VIDEO=0`, `EPISODES=96`, one seed per training seed. Read `play.csv`: `holy` or max `biome_id` 4 for reach the first Holy Mountain, `max_y > 2600` for the second, `reason` for died and stalled, `bombs` and `own_damage` for self-hits per bomb. An arm holds if the 95% range of its difference to n26-control, resampling worlds and seeds, excludes zero.
 
-**After training, before splitting the group.** Run the n26-facts checkpoint with the new fields zeroed at eval (mask in Python or a play flag). If reach the first Holy Mountain does not drop, the policy did not use the facts; a larger network is unlikely to help. If it drops, the facts mattered even when the Mines rate barely moved.
+**After training, before splitting the group.** Run the n26-facts checkpoint with the new fields zeroed at eval (`EXTRA='--stochastic --mask-facts'`). If reach the first Holy Mountain does not drop, the policy did not use the facts; a larger network is unlikely to help. If it drops, the facts mattered even when the Mines rate barely moved.
 
 **Mines eval and late statuses.** Polymorph, freeze and similar bits will be rare in 96-world Mines lives. Include them anyway: the Mines test still checks whether extra inputs hurt depth and Holy Mountain share now; their payoff is later biomes, not the primary column in this round.
 
@@ -511,7 +513,7 @@ Implement on one packet version with every candidate field wired in Lua; `sensor
 | n26-wallet, n26-flask, … | n26-facts wins the group comparison | one subgroup of the facts list | that subgroup alone matches most of the group gain |
 | n26-both | n26-facts wins and the n25 winner is not digging | `materials = "digging"` plus facts | more reach than either alone without bomb or stall collapse |
 
-**Before training.** `dump-obs` on Mines and in a Holy Mountain practice life for each new field; spray (`mButtonDownRightClick`) still unchecked. Checkpoints from before the packet bump do not load.
+**Before training.** `dump-obs` on Mines and in a Holy Mountain practice life for each new field; spray (`mButtonDownRightClick`) still unchecked. Checkpoints from before the packet bump do not load. Live dump was not run on this implementation branch.
 
 **Left as they are (n26).**
 

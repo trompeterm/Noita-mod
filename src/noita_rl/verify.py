@@ -78,6 +78,7 @@ from noita_rl.spaces import (
     DEPTH_INDEX,
     ENEMY_IN_SIGHT,
     ENEMY_START,
+    FACTS_START,
     ITEM_FEATURES,
     ITEM_START,
     MAP_END,
@@ -94,6 +95,7 @@ from noita_rl.spaces import (
     Item,
     ItemKind,
     Objective,
+    Prop,
     Reason,
     Shot,
     Target,
@@ -197,13 +199,16 @@ def test_fixture() -> None:
     bare = sensor_vector(replace(packet, items=[]))
     check("sensor.items", not bare[ITEM_START : ITEM_START + ITEM_FEATURES].any())
     rich = np.flatnonzero(sensor_vector(replace(packet, gold=230)) != sensor_vector(packet))
-    check("sensor.item_affordable", rich.tolist() == [ITEM_START + 4], str(rich))
+    check("sensor.item_affordable", rich.tolist() == [ITEM_START + 4, FACTS_START], str(rich))
     seen = np.flatnonzero(sensor_vector(packet)[MAP_START:MAP_END]).tolist()
     check("sensor.map", seen == [0, 2, 1023], str(seen))
     rock = Terrain.TOUGH_SOLID + 10 * 16
     kinds = (*packet.terrain[:4], packet.terrain[-1])
     check("sensor.map_kinds", kinds == (rock, 0, Terrain.WATER, 0, rock), str(kinds))
     check("sensor.durability", packet.durability == (0, 11, 0, 0), str(packet.durability))
+    check("fixture.flask", (packet.flask_material, packet.flask_fill) == (12, 800))
+    check("fixture.portal", packet.portal == Target(20.0, -4.0), str(packet.portal))
+    check("fixture.props", packet.props == [Prop(8.0, 3.0, 3)], str(packet.props))
     empty = replace(packet, wands=(packet.wands[0], (0.0,) * 5, *packet.wands[2:]))
     check("sensor.other_wand", (sensor_vector(empty) != sensor_vector(packet)).sum() == WAND_POWERS)
 
@@ -941,8 +946,44 @@ def test_ppo_materials() -> None:
         scaled = agent._normalize(rows, update=False)
         planes = agent.encoder.map_planes(scaled)
         check(f"ppo.{view}_hazards", (not torch.equal(planes[0], planes[1])) == sees)
-        check(f"ppo.{view}_durability", bool(scaled[:, MAP_END:].any()) == digs)
+        check(f"ppo.{view}_durability", bool(scaled[:, MAP_END:FACTS_START].any()) == digs)
         check(f"ppo.{view}_value", np.isfinite(agent._value_at(lava, {})))
+    env.close()
+
+
+def test_ppo_facts() -> None:
+    env = _sim_env(_scratch / "facts", 4)
+    packet = packet_from_fixture()
+    rows = np.stack([sensor_vector(packet), sensor_vector(replace(packet, gold=0, flask_fill=0))])
+    blank = sensor_vector(
+        replace(
+            packet,
+            gold=0,
+            hp=0.0,
+            max_hp=0.0,
+            flask_material=0,
+            flask_fill=0,
+            wand_wait=(0, 0, 0, 0),
+            statuses=0,
+            portal=None,
+            props=[],
+        )
+    )
+    for facts in (False, True):
+        agent = agent_class("ppo")(
+            env.observation_space, env.action_space, {"hidden": 32, "facts": facts}, 0
+        )
+        scaled = agent._normalize(rows, update=False)
+        check(f"ppo.facts_{facts}_seen", bool(scaled[:, FACTS_START:].any()) == facts)
+        if facts:
+            agent.mask_facts = True
+            masked = agent._normalize(rows, update=False)
+            check("ppo.facts_masked", not bool(masked[:, FACTS_START:].any()))
+            agent.mask_facts = False
+            seen = agent._normalize(sensor_vector(packet)[None, :], update=False)
+            gone = agent._normalize(blank[None, :], update=False)
+            check("ppo.facts_used", not torch.equal(agent.encoder(seen), agent.encoder(gone)))
+        check(f"ppo.facts_{facts}_value", np.isfinite(agent._value_at(rows[0], {})))
     env.close()
 
 
@@ -1179,6 +1220,7 @@ def main() -> int:
     test_ppo_foresight()
     test_ppo_map()
     test_ppo_materials()
+    test_ppo_facts()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()

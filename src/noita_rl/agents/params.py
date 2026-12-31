@@ -29,6 +29,7 @@ class PpoParams:
     foresight: float = 0.0
     attention: bool = False
     materials: MaterialView = MaterialView.SHAPE
+    facts: bool = False
 
     def __post_init__(self) -> None:
         self.materials = MaterialView(self.materials)

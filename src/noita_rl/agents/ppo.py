@@ -27,6 +27,8 @@ from noita_rl.spaces import (
     ENEMY_FEATURES,
     ENEMY_SLOTS,
     ENEMY_START,
+    FACTS_SIZE,
+    FACTS_START,
     GOLD_SLOTS,
     GOLD_START,
     ITEM_FEATURES,
@@ -247,10 +249,12 @@ def _map_net(planes: int, hidden: int) -> nn.Sequential:
 
 
 class CombatEncoder(nn.Module):
-    def __init__(self, hidden: int, view: MaterialView) -> None:
+    def __init__(self, hidden: int, view: MaterialView, *, facts: bool) -> None:
         super().__init__()
         self.planes = _TERRAIN_PLANES[:, : _VIEW_PLANES[view]]
-        self.body = mlp([PREFIX_SIZE + QUICK_SLOTS, hidden, hidden])
+        extra = FACTS_SIZE if facts else 0
+        self.body = mlp([PREFIX_SIZE + QUICK_SLOTS + extra, hidden, hidden])
+        self.facts = facts
         self.enemy = mlp([ENEMY_FEATURES, hidden, hidden])
         self.gold = mlp([3, hidden, hidden])
         self.shot = mlp([SHOT_FEATURES, hidden, hidden])
@@ -268,7 +272,8 @@ class CombatEncoder(nn.Module):
         squeezed = obs.ndim == 1
         if squeezed:
             obs = obs.unsqueeze(0)
-        body = self.body(torch.cat([obs[:, :PREFIX_SIZE], obs[:, MAP_END:]], dim=1))
+        tail = obs[:, MAP_END:] if self.facts else obs[:, MAP_END:FACTS_START]
+        body = self.body(torch.cat([obs[:, :PREFIX_SIZE], tail], dim=1))
         enemies = _enemies(obs)
         golds = obs[:, GOLD_START:SHOT_START].reshape(obs.shape[0], GOLD_SLOTS, 3)
         shots = obs[:, SHOT_START:ITEM_START].reshape(obs.shape[0], SHOT_SLOTS, SHOT_FEATURES)
@@ -315,15 +320,25 @@ class PpoAgent(Agent):
         n_obs = observation_space.shape[0]
         hidden = self.config["hidden"]
         view = MaterialView(self.config["materials"])
-        self.digging = view == MaterialView.DIGGING
-        self.encoder = CombatEncoder(hidden, view)
+        self.digging, self.facts, self.mask_facts = (
+            view == MaterialView.DIGGING,
+            bool(self.config["facts"]),
+            False,
+        )
+        self.encoder = CombatEncoder(hidden, view, facts=self.facts)
         self.heads = nn.ModuleList([nn.Linear(hidden, size) for size in ACTION_HEAD_SIZES])
         for index in _RARE_HEADS:
             nn.init.constant_(self.heads[index].bias[0], _KEEP_BIAS)
         self.memory = nn.GRU(hidden, hidden) if self.config["memory"] else None
         pooled = _VIEW_PLANES[view] * (MAP_PATCH // _CRITIC_POOL) ** 2
+        facts = FACTS_SIZE if self.facts else 0
         critic_size = (
-            MAP_START + QUICK_SLOTS + pooled + 2 + (hidden if self.memory is not None else 0)
+            MAP_START
+            + QUICK_SLOTS
+            + facts
+            + pooled
+            + 2
+            + (hidden if self.memory is not None else 0)
         )
         self.skill_critic = bool(self.config["skill_critic"])
         if self.skill_critic:
@@ -400,7 +415,9 @@ class PpoAgent(Agent):
         scaled[:, ENEMY_START:RAY_START] = obs[:, ENEMY_START:RAY_START]
         scaled[:, MAP_START:] = obs[:, MAP_START:]
         if not self.digging:
-            scaled[:, MAP_END:] = 0.0
+            scaled[:, MAP_END:FACTS_START] = 0.0
+        if not self.facts or self.mask_facts:
+            scaled[:, FACTS_START:] = 0.0
         return self.torch.as_tensor(scaled, dtype=self.torch.float32)
 
     def _sample_heads(
@@ -500,9 +517,8 @@ class PpoAgent(Agent):
         skill_index: torch.Tensor,
     ) -> torch.Tensor:
         planes = nn.functional.avg_pool2d(self.encoder.map_planes(obs), _CRITIC_POOL)
-        critic_in = torch.cat(
-            [obs[:, :MAP_START], obs[:, MAP_END:], planes.flatten(1), extra], dim=-1
-        )
+        tail = obs[:, MAP_END:] if self.facts else obs[:, MAP_END:FACTS_START]
+        critic_in = torch.cat([obs[:, :MAP_START], tail, planes.flatten(1), extra], dim=-1)
         if self.skill_heads is None:
             combat = self.value_combat(critic_in).squeeze(-1)
         else:
