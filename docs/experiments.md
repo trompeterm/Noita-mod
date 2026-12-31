@@ -450,9 +450,21 @@ In the digging arm each wand also carries the highest durability its spells can 
 
 The 15 play jobs finished, 96 lives each. Every life spawned at `x=-677`, `y=1340`, the Holy Mountain practice start. Play loaded `holy_every = 4` from the training config, and a play job has one game, so `index % 4 == 0` starts every life in the mountain. Those lives also played greedy actions and recorded video. They are not the n24 test.
 
-### n25 held-out test (job 318309)
+### Results of n25 (Dec 31)
 
-Same protocol as n24 Dec 28: each checkpoint plays 96 unseen Mines worlds per training seed, forest spawn, sampling actions, `stall_limit = 900`, 480 lives per arm pooled over five seeds. Play clears `holy_every` and `bomb_every`, uses `--stochastic`, and skips video. Pool: `output/jobs/n25-eval-pool.txt`. Results table and deltas against n25-base belong here once the job finishes.
+Job **318309**: same protocol as n24 Dec 28. Each checkpoint plays 96 unseen Mines worlds per training seed, forest spawn, sampling actions, `stall_limit = 900`, 480 lives per arm pooled over five seeds. Play clears `holy_every` and `bomb_every`, uses `--stochastic`, and skips video. Pool: `output/jobs/n25-eval-pool.txt`. Metrics come from `play.csv`: **reaches the first Holy Mountain** is the `holy` flag (ever `biome_id` 4); **gets past it** is `max_y > 1024`; **reaches the second** is `max_y > 2600`; **died** and **stalled** are `reason`. Changes against n25-base use 95% ranges that resample worlds and seeds. The `bombs` column counts rising edges on wand slot 1 while firing, which does not match the n24 bomb column, so bombs and self-hits are omitted here.
+
+| Run | Reaches the first Holy Mountain (by seed) | Gets past it | Reaches the second | Dies | Stalls | Kills |
+|---|---|---|---|---|---|---|
+| n25-base | 29% (27, 24, 39, 25, 29) | 29% | 9% | 80% | 18% | 6.3 |
+| n25-hazards | 28% (36, 28, 26, 26, 22) | 28% | 6% | 78% | 21% | 6.3 |
+| n25-digging | 28% (20, 29, 25, 38, 27) | 28% | 9% | 79% | 20% | 5.8 |
+
+- n25-hazards: lives that reach the first Holy Mountain change by −1 point [−7, +5]. Past the mountain −1 [−6, +5], second mountain −3 [−6, +1], deaths −2 [−7, +3], stalls +3 [−2, +7]. No range excludes zero.
+- n25-digging: reach −1 [−7, +5], past −1 [−7, +5], second 0 [−4, +4], deaths −2 [−7, +4], stalls +2 [−3, +7], kills −0.4 [−1, +0]. Digging does not beat hazards on reach or second-mountain share.
+- n25-base reaches the first Holy Mountain more often than n24-base on the same test size (29% against 16%, Dec 28), even though both are `materials = "shape"` on the shop rewards. Packet v16 drops through-wall map cells and may explain part of the gap; not a matched ablation.
+- Deepest lives: y=8149 (n25-base), 5696 (n25-hazards), 5246 (n25-digging).
+- None of the material arms holds. n26 keeps **n25-base** as the control (`materials = "shape"`).
 
 **Left as they are (n25).**
 
@@ -465,13 +477,13 @@ Same protocol as n24 Dec 28: each checkpoint plays 96 unseen Mines worlds per tr
 
 ## n26: player-visible facts in the packet (planned)
 
-Start only after the n25 table from job 318309 exists. Train on the same stack as n25 (`transfer_memory_shop.toml` rewards, packet v16 material map, `memory = true`, `hidden = 128`, 4M moves, seeds 0 to 4, 16 games, `rosie pool`). The n26 control repeats whichever n25 arm wins the held-out test on reach the first Holy Mountain, with the same `materials` setting and no new scalar inputs.
+Train on the same stack as n25 (`transfer_memory_shop.toml` rewards, packet v16 with `materials = "shape"`, `memory = true`, `hidden = 128`, 4M moves, seeds 0 to 4, 16 games, `rosie pool`). Job 318309 found no gain for hazards or digging over n25-base on reach the first Holy Mountain, so **n26-control is n25-base** with no new scalar inputs.
 
 Facts are one group in the first pass, like n13-state and n25 materials. A single arm adds every field below to the policy and the critic. Splitting into wallet, flask, wand timing, statuses, portal and props is for a later round only if n26-facts beats n26-control on the main measure. Do not widen `hidden` or extend steps in the same run as the facts arm; capacity is a separate follow-up.
 
 | Arm | Technique | Situation | Sutton | Variable | Hypothesis |
 | --- | --- | --- | --- | --- | --- |
-| n26-control | control | the winning n25 `materials` arm on packet v16 | Markov state (ch. 3.5) | none, this is the control | same reach the first Holy Mountain and deaths as that n25 arm at equal moves |
+| n26-control | control | n25-base after job 318309 (shape materials, no fact scalars) | Markov state (ch. 3.5) | none, this is the control | about 29% reach the first Holy Mountain and the deaths of n25-base at equal moves |
 | n26-facts | discrete body facts on a structured packet ([state](index/state.md): RAM / content tables) | the packet already carries gold, hp, stains and wand powers, but the actor hides wallet gold behind item affordance, collapses health to a ratio, and omits flask, fire timing and extra status effects. Holy Mountain shop, heal and perks already trained under n22-base rewards | a fact the dynamics or return depend on is missing from the observation (ch. 3.5, 17.3) | the facts group together (`transfer_memory_facts.toml` or `facts = true` on the shop config) | more lives reach the first Holy Mountain than in n26-control. Shop buys, heals and `damage_taken` are secondary |
 
 **Facts group (one bump, policy and critic).** All are player-visible in principle; none leak the Holy Mountain portal through walls.
@@ -503,6 +515,6 @@ Implement on one packet version with every candidate field wired in Lua; `sensor
 
 **Left as they are (n26).**
 
-- Rewards, clock, `hidden = 128`, step count, `materials` setting (fixed to the n25 winner), through-wall enemy list and rays
+- Rewards, clock, `hidden = 128`, step count, `materials = "shape"`, through-wall enemy list and rays
 - Map resolution and the n25 material reader
 - Goal fields and kill count out of the actor
