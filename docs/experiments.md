@@ -515,6 +515,30 @@ Implement on one packet version with every candidate field wired in Lua; `sensor
 
 **Before training.** `dump-obs` on Mines and in a Holy Mountain practice life for each new field; spray (`mButtonDownRightClick`) still unchecked. Checkpoints from before the packet bump do not load. Live dump was not run on this implementation branch.
 
+`dump-obs` and `play` both start Mines lives at the forest spawn (`play` clears `holy_every`). A Holy Mountain practice life is only available from training, where `holy_every = 4` starts env 0 in the mountain. After the Mines dump, read the new fields from the first packets of an n26 train, or from `dump.json` of `WORLD=mines sbatch rosie dump`.
+
+From the Rosie clone on `state-exp` after merge:
+
+```bash
+mkdir -p output/jobs
+GPU=0 EXTRA='--fast' sbatch --gres=none rosie dump-all
+GPU=0 WORLD=mines EXTRA='--fast' sbatch --gres=none rosie dump
+
+cat > output/jobs/n26-pool.txt <<'END'
+GPU=0 NAME=n26-control SEED=0 NUM_ENVS=16 STEPS=4000000 EXTRA='--fast' CONFIG=configs/transfer_memory_shop.toml
+GPU=0 NAME=n26-control SEED=1 NUM_ENVS=16 STEPS=4000000 EXTRA='--fast' CONFIG=configs/transfer_memory_shop.toml
+GPU=0 NAME=n26-control SEED=2 NUM_ENVS=16 STEPS=4000000 EXTRA='--fast' CONFIG=configs/transfer_memory_shop.toml
+GPU=0 NAME=n26-control SEED=3 NUM_ENVS=16 STEPS=4000000 EXTRA='--fast' CONFIG=configs/transfer_memory_shop.toml
+GPU=0 NAME=n26-control SEED=4 NUM_ENVS=16 STEPS=4000000 EXTRA='--fast' CONFIG=configs/transfer_memory_shop.toml
+GPU=0 NAME=n26-facts SEED=0 NUM_ENVS=16 STEPS=4000000 EXTRA='--fast' CONFIG=configs/transfer_memory_facts.toml
+GPU=0 NAME=n26-facts SEED=1 NUM_ENVS=16 STEPS=4000000 EXTRA='--fast' CONFIG=configs/transfer_memory_facts.toml
+GPU=0 NAME=n26-facts SEED=2 NUM_ENVS=16 STEPS=4000000 EXTRA='--fast' CONFIG=configs/transfer_memory_facts.toml
+GPU=0 NAME=n26-facts SEED=3 NUM_ENVS=16 STEPS=4000000 EXTRA='--fast' CONFIG=configs/transfer_memory_facts.toml
+GPU=0 NAME=n26-facts SEED=4 NUM_ENVS=16 STEPS=4000000 EXTRA='--fast' CONFIG=configs/transfer_memory_facts.toml
+END
+sbatch -N4 --ntasks-per-node=1 --cpus-per-task=72 --mem=100G --time=1-00:00:00 --wrap 'srun bash rosie pool output/jobs/n26-pool.txt'
+```
+
 **Left as they are (n26).**
 
 - Rewards, clock, `hidden = 128`, step count, `materials = "shape"`, through-wall enemy list and rays
