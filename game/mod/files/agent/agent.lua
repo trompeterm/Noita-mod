@@ -5,7 +5,7 @@ local bit = bit
 dofile_once("data/scripts/status_effects/status_list.lua")
 dofile_once("mods/noita_rl/files/agent/spells.lua")
 
-A.VERSION = 15
+A.VERSION = 16
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
@@ -23,7 +23,7 @@ A.ENEMY_SLOTS = 8
 A.GOLD_SLOTS = 4
 A.SHOT_SLOTS = 6
 A.ITEM_SLOTS = 6
-A.NO_POWERS = {0, 0, 0, 0, 0}
+A.NO_POWERS = {0, 0, 0, 0, 0, 0}
 A.BIG_BLAST = 20
 A.FLY_LEAD = 20
 A.HOLD_FRAMES = 30
@@ -162,9 +162,8 @@ function A.pack(s)
         w:i16(item.dx * 10); w:i16(item.dy * 10); w:u8(item.kind); w:u16(item.price)
         put_powers(w, item.powers)
     end
-    for i = 1, A.MAP * A.MAP, 4 do
-        w:u8(s.map[i] + s.map[i + 1] * 4 + s.map[i + 2] * 16 + s.map[i + 3] * 64)
-    end
+    for i = 1, A.MAP * A.MAP do w:u8(s.map[i]) end
+    for i = 1, A.QUICK_SLOTS do w:u8((s.wands[i] or A.NO_POWERS)[6]) end
     local length = #w.bytes
     w.bytes[4], w.bytes[5] = length % 256, math.floor(length / 256)
     w:u32(A.checksum(w.bytes, length))
@@ -293,19 +292,10 @@ function A.material_patch(wx, wy)
     return out
 end
 
-function A.terrain_map(wx, wy)
-    local out, half, reach = {}, A.MAP / 2, A.MAP_CELL / 2
-    for row = 0, A.MAP - 1 do
-        local y = wy + (row - half) * A.MAP_CELL + reach
-        for col = 0, A.MAP - 1 do
-            local x, kind = wx + (col - half) * A.MAP_CELL + reach, 0
-            if RaytraceSurfacesAndLiquiform(x, y - reach, x, y + reach) then
-                kind = RaytraceSurfaces(x, y - reach, x, y + reach) and 2 or 1
-            end
-            out[#out + 1] = kind
-        end
-    end
-    return out
+function A.terrain_map(player, wx, wy)
+    dofile_once("mods/noita_rl/files/agent/materials.lua")
+    NoitaMaterials.learn_harm(player)
+    return NoitaMaterials.map(wx, wy, A.MAP, A.MAP_CELL)
 end
 
 local function spell_vocab(action_id)
@@ -344,13 +334,13 @@ local function card_powers(card, mana)
     if not spell or uses == 0 then return A.NO_POWERS end
     local casts = spell[5] > 0 and math.floor(mana / spell[5]) or A.MAX_CASTS
     if uses > 0 then casts = math.min(casts, uses) end
-    return {spell[1], spell[2], spell[3], spell[4], math.min(casts, A.MAX_CASTS)}
+    return {spell[1], spell[2], spell[3], spell[4], math.min(casts, A.MAX_CASTS), spell[6]}
 end
 
 local function wand_powers(wand)
     local ability = first(wand, "AbilityComponent")
     local mana = ability and ComponentGetValue2(ability, "mana") or 0
-    local best = {0, 0, 0, 0, 0}
+    local best = {0, 0, 0, 0, 0, 0}
     for _, card in ipairs(EntityGetAllChildren(wand) or {}) do
         for i, power in ipairs(card_powers(card, mana)) do best[i] = math.max(best[i], power) end
     end
@@ -563,7 +553,7 @@ function A.sense(ctx)
     s.stains = A.stain_flags(player)
     s.air = A.air(player)
     s.materials = A.material_patch(wx, wy)
-    s.map = A.terrain_map(wx, wy)
+    s.map = A.terrain_map(player, wx, wy)
     s.quick_kinds = A.quick_kinds(player)
     s.wand_spells = A.wand_spells(player)
     s.wands = A.wands(player)

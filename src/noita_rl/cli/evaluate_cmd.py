@@ -48,6 +48,8 @@ def _headless_eval_params(
         params.world = world
     if action_repeat is not None:
         params.action_repeat = action_repeat
+    params.holy_every = 0
+    params.bomb_every = 0
     return params
 
 

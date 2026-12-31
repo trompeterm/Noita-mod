@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 from noita_rl.journal.tracking import episode_metrics, tracked_run
-from noita_rl.spaces import AgentPacket, Stain
+from noita_rl.spaces import AgentPacket, Stain, Terrain
 
 _RAY_RIGHT = 0
 _RAY_DOWN_RIGHT = 3
@@ -94,7 +94,9 @@ def _stain_names(stains: int) -> str:
 def _terrain(packet: AgentPacket) -> str:
     if packet.steps % _TERRAIN_FRAMES >= _TERRAIN_FRAMES // 4:
         return ""
-    return b64encode(zlib.compress(bytes(packet.terrain))).decode()
+    kinds = (cell % 16 for cell in packet.terrain)
+    cells = bytes(2 if k >= Terrain.SOLID else int(k >= Terrain.WATER) for k in kinds)
+    return b64encode(zlib.compress(cells)).decode()
 
 
 def _ray(values: list[float] | tuple[float, ...], index: int) -> float | str:

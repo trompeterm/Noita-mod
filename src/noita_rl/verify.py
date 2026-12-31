@@ -80,6 +80,7 @@ from noita_rl.spaces import (
     ENEMY_START,
     ITEM_FEATURES,
     ITEM_START,
+    MAP_END,
     MAP_PATCH,
     MAP_START,
     MEMORY_START,
@@ -96,6 +97,7 @@ from noita_rl.spaces import (
     Reason,
     Shot,
     Target,
+    Terrain,
     parse_packet,
     sensor_vector,
 )
@@ -196,9 +198,12 @@ def test_fixture() -> None:
     check("sensor.items", not bare[ITEM_START : ITEM_START + ITEM_FEATURES].any())
     rich = np.flatnonzero(sensor_vector(replace(packet, gold=230)) != sensor_vector(packet))
     check("sensor.item_affordable", rich.tolist() == [ITEM_START + 4], str(rich))
-    seen = np.flatnonzero(sensor_vector(packet)[MAP_START:]).tolist()
+    seen = np.flatnonzero(sensor_vector(packet)[MAP_START:MAP_END]).tolist()
     check("sensor.map", seen == [0, 2, 1023], str(seen))
-    check("sensor.map_kinds", (*packet.terrain[:4], packet.terrain[-1]) == (2, 0, 1, 0, 2))
+    rock = Terrain.TOUGH_SOLID + 10 * 16
+    kinds = (*packet.terrain[:4], packet.terrain[-1])
+    check("sensor.map_kinds", kinds == (rock, 0, Terrain.WATER, 0, rock), str(kinds))
+    check("sensor.durability", packet.durability == (0, 11, 0, 0), str(packet.durability))
     empty = replace(packet, wands=(packet.wands[0], (0.0,) * 5, *packet.wands[2:]))
     check("sensor.other_wand", (sensor_vector(empty) != sensor_vector(packet)).sum() == WAND_POWERS)
 
@@ -835,6 +840,7 @@ def test_ppo_attention() -> None:
     mean, attending = (agent.encoder for agent in agents)
     obs = torch.randn(_BATCH_ROWS, env.observation_space.shape[0])
     obs[0, ENEMY_START:RAY_START] = 0.0
+    obs[:, MAP_START:] = 0.0
     start = attending(obs)
     check("ppo.attention_starts_as_mean", torch.allclose(mean(obs), start, atol=1e-5))
     start.square().sum().backward()
@@ -872,6 +878,7 @@ def test_ppo_memory() -> None:
     agent.num_envs = 2
     obs = np.random.default_rng(0).normal(size=(2, env.observation_space.shape[0]))
     obs = obs.astype(np.float32)
+    obs[:, MAP_START:] = 0.0
     for step in range(100):
         actions = agent.act_batch(obs, [0, 1])
         for env_id in (0, 1):
@@ -904,7 +911,8 @@ def test_ppo_map() -> None:
     obs = obs.astype(np.float32)
     obs[:, MAP_START:] = 0.0
     walls = obs.copy()
-    walls[:, MAP_START:] = np.random.default_rng(1).integers(3, size=walls[:, MAP_START:].shape) / 2
+    kinds = [Terrain.UNSEEN, Terrain.AIR, Terrain.WATER, Terrain.SOLID + 10 * 16]
+    walls[:, MAP_START:MAP_END] = np.random.default_rng(1).choice(kinds, size=(4, MAP_PATCH**2))
     clear, seen = (agent._normalize(rows, update=False) for rows in (obs, walls))
     check("ppo.map_raw", np.array_equal(seen[:, MAP_START:].numpy(), walls[:, MAP_START:]))
     check("ppo.map_silent", torch.equal(agent.encoder(clear), agent.encoder(seen)))
@@ -914,6 +922,27 @@ def test_ppo_map() -> None:
         agent.optimizer.step()
     check("ppo.map_learns", all(p.grad.any() for p in agent.encoder.map.parameters()))
     check("ppo.map_used", not torch.allclose(agent.encoder(clear), agent.encoder(seen)))
+    env.close()
+
+
+def test_ppo_materials() -> None:
+    env = _sim_env(_scratch / "materials", 4)
+    packet = packet_from_fixture()
+    water = sensor_vector(replace(packet, terrain=(Terrain.WATER,) * MAP_PATCH**2))
+    lava = sensor_vector(replace(packet, terrain=(Terrain.HARM,) * MAP_PATCH**2))
+    rows = np.stack([water, lava])
+    for view, sees, digs in (
+        ("shape", False, False),
+        ("hazards", True, False),
+        ("digging", True, True),
+    ):
+        config = {"hidden": 32, "materials": view}
+        agent = agent_class("ppo")(env.observation_space, env.action_space, config, 0)
+        scaled = agent._normalize(rows, update=False)
+        planes = agent.encoder.map_planes(scaled)
+        check(f"ppo.{view}_hazards", (not torch.equal(planes[0], planes[1])) == sees)
+        check(f"ppo.{view}_durability", bool(scaled[:, MAP_END:].any()) == digs)
+        check(f"ppo.{view}_value", np.isfinite(agent._value_at(lava, {})))
     env.close()
 
 
@@ -949,6 +978,7 @@ def test_ppo_foresight() -> None:
     agent = agent_class("ppo")(env.observation_space, env.action_space, config, 0)
     obs = np.random.default_rng(0).normal(size=(129, env.observation_space.shape[0]))
     obs = obs.astype(np.float32)
+    obs[:, MAP_START:] = 0.0
     for step in range(128):
         action = agent.act_batch(obs[step : step + 1], [0])[0]
         info = {"own_damage": 0.0}
@@ -1148,6 +1178,7 @@ def main() -> int:
     test_ppo_memory()
     test_ppo_foresight()
     test_ppo_map()
+    test_ppo_materials()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()

@@ -28,12 +28,20 @@ _PLAY_FIELDS = [
     "length",
     "game_seconds",
     "depth",
+    "max_y",
+    "holy",
+    "biome_id",
     "x",
     "y",
     "hp",
     "gold",
+    "own_kills",
+    "own_damage",
+    "bombs",
 ]
 _STATUS_EVERY_S = 10.0
+_HOLY_BIOME = 4
+_BOMB_SLOT = 1
 
 
 def _play_params(
@@ -56,6 +64,8 @@ def _play_params(
         params.world = world
         params.course = course
         params.overlay = overlay or params.overlay
+    params.holy_every = 0
+    params.bomb_every = 0
     if action_repeat is not None:
         params.action_repeat = action_repeat
     return params
@@ -88,6 +98,10 @@ def _play_row(
     packet: "AgentPacket",
     episode_return: float,
     length: int,
+    *,
+    max_y: float,
+    holy: bool,
+    bombs: int,
 ) -> dict[str, Any]:
     return {
         "episode": episode,
@@ -97,10 +111,16 @@ def _play_row(
         "length": length,
         "game_seconds": packet.steps / 60,
         "depth": int(info.get("depth", packet.depth)),
+        "max_y": max_y,
+        "holy": holy,
+        "biome_id": packet.biome_id,
         "x": packet.x,
         "y": packet.y,
         "hp": packet.hp,
         "gold": packet.gold,
+        "own_kills": packet.own_kills,
+        "own_damage": packet.own_damage,
+        "bombs": bombs,
     }
 
 
@@ -127,12 +147,22 @@ def _play_one(
         recorder = _start_video(gym_env, run_dir)
     episode_return = 0.0
     length = 0
+    max_y = packet.y
+    holy = packet.biome_id == _HOLY_BIOME
+    bombs = 0
+    bomb_down = False
     last = time.monotonic()
     while True:
         obs, reward, terminated, truncated, info = gym_env.step(policy.act(obs, explore=explore))
         episode_return += float(reward)
         length += 1
         packet = info["telemetry"]
+        max_y = max(max_y, packet.y)
+        holy = holy or packet.biome_id == _HOLY_BIOME
+        firing = "fire" in packet.buttons and packet.held_slot == _BOMB_SLOT
+        if firing and not bomb_down:
+            bombs += 1
+        bomb_down = firing
         if time.monotonic() - last > _STATUS_EVERY_S:
             kick = " kick" if "kick" in packet.buttons else ""
             print(
@@ -144,7 +174,9 @@ def _play_one(
             last = time.monotonic()
         if terminated or truncated or (steps is not None and length >= steps):
             break
-    return _play_row(episode, info, packet, episode_return, length), recorder
+    return _play_row(
+        episode, info, packet, episode_return, length, max_y=max_y, holy=holy, bombs=bombs
+    ), recorder
 
 
 def _play_policy(
@@ -175,6 +207,13 @@ def _log_play_row(
             "is_success": row["is_success"],
             "steps": row["game_seconds"] * 60,
             "depth": row["depth"],
+            "biome_id": row["biome_id"],
+            "x": row["x"],
+            "y": row["y"],
+            "hp": row["hp"],
+            "gold": row["gold"],
+            "own_kills": row["own_kills"],
+            "own_damage": row["own_damage"],
         },
         row["return"],
         row["length"],
@@ -196,6 +235,7 @@ def _play_loop(
     seed: int,
     steps: int | None,
     video: bool,
+    stochastic: bool,
     run_dir: Path,
     writer: csv.DictWriter | None,
     handle: TextIO | None,
@@ -203,7 +243,7 @@ def _play_loop(
 ) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     recorder: X11Recorder | None = None
-    explore = policy.name == "random"
+    explore = stochastic or policy.name == "random"
     try:
         for episode in range(1, episodes + 1):
             row, recorder = _play_one(
@@ -246,6 +286,7 @@ def play(
     seed: int = 0,
     action_repeat: int | None = None,
     video: bool = False,
+    stochastic: bool = False,
     output: Path | None = None,
     game_dir: str | None = None,
     workdir: str | None = None,
@@ -292,6 +333,7 @@ def play(
                 "world": world,
                 "course": course,
                 "seed": seed,
+                "stochastic": stochastic,
                 "headless": params.to_dict(),
             }
         )
@@ -307,6 +349,7 @@ def play(
             seed=seed,
             steps=steps,
             video=video,
+            stochastic=stochastic,
             run_dir=run_dir,
             writer=writer,
             handle=handle,

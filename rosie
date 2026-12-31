@@ -332,6 +332,7 @@ train)
 
 pool)
   : "${1:?usage: rosie pool FILE}" "${SLURM_JOB_ID:?start it with srun, see docs/rosie.md}"
+  POOL_CMD=${POOL_CMD:-train}
   mapfile -t RUNS < <(tr -d '\r' < "$1")
   JOBS=$ROOT/output/jobs
   mkdir -p "$JOBS/pool-$SLURM_JOB_ID"
@@ -344,7 +345,7 @@ pool)
       mkdir "$JOBS/pool-$SLURM_JOB_ID/$line" 2>/dev/null || continue
       log=$JOBS/$SLURM_JOB_ID-$line.out
       echo "$(date +%T) $(hostname -s) line $line started, log $log"
-      POOL_RUN=$line bash -c "${RUNS[line - 1]} exec bash '$ROOT/rosie' train" > "$log" 2>&1 < /dev/null &
+      POOL_RUN=$line bash -c "${RUNS[line - 1]} exec bash '$ROOT/rosie' '$POOL_CMD'" > "$log" 2>&1 < /dev/null &
       run=$!
       while true; do
         status=0
@@ -426,8 +427,10 @@ map)
 play)
   rosie_default_gpu
   NAME=${NAME:-play}
+  VIDEO_FLAG=()
+  [ "${VIDEO:-1}" = 1 ] && VIDEO_FLAG=(--video)
   _rosie_job play ${CHECKPOINT:+"$CHECKPOINT"} --world "${WORLD:-mines}" \
-    --agent "${AGENT:-random}" --video ${EPISODES:+--episodes "$EPISODES"} \
+    --agent "${AGENT:-random}" "${VIDEO_FLAG[@]}" ${EPISODES:+--episodes "$EPISODES"} \
     ${STEPS:+--steps "$STEPS"} ${SEED:+--seed "$SEED"} ${EXTRA:-}
   ;;
 

@@ -9,7 +9,7 @@ import torch
 from torch import nn
 
 from noita_rl.agents.base import Agent, Transition
-from noita_rl.agents.params import PpoParams
+from noita_rl.agents.params import MaterialView, PpoParams
 from noita_rl.agents.registry import register_agent
 from noita_rl.catalog.cave import SKILLS
 from noita_rl.combat import (
@@ -32,13 +32,17 @@ from noita_rl.spaces import (
     ITEM_FEATURES,
     ITEM_SLOTS,
     ITEM_START,
+    MAP_END,
     MAP_PATCH,
     MAP_START,
+    MAX_DURABILITY,
     PREFIX_SIZE,
+    QUICK_SLOTS,
     RAY_START,
     SHOT_FEATURES,
     SHOT_SLOTS,
     SHOT_START,
+    Terrain,
 )
 
 if TYPE_CHECKING:
@@ -61,7 +65,8 @@ _SKILL_INDEX = {skill.value: index for index, skill in enumerate(SKILLS)}
 _MAX_DIFFICULTY = 3.0
 _TARGET_KL_MULT = 1.5
 _COUNT_BIN = 64.0
-_LIQUID = 0.5
+_VIEW_PLANES = {MaterialView.SHAPE: 3, MaterialView.HAZARDS: 7, MaterialView.DIGGING: 10}
+_CRITIC_POOL = 4
 _HEALTH_INDEX = 2
 _DEPTH_INDEX = 14
 _AHEAD_MOVES = (8, 32, 64)
@@ -199,14 +204,37 @@ def aim_blocked(obs: torch.Tensor) -> torch.Tensor:
     return in_sight.any(dim=1, keepdim=True) & (turn.abs() > 1)
 
 
-def _map_planes(obs: torch.Tensor) -> torch.Tensor:
-    cells = obs[:, MAP_START:].reshape(-1, 1, MAP_PATCH, MAP_PATCH)
-    return torch.cat([cells == 1.0, cells == _LIQUID], dim=1).float()
+def _terrain_planes(cell: int) -> list[float]:
+    kind, durability = cell % 16, cell // 16
+    solid = kind >= Terrain.SOLID
+    return [
+        float(kind != Terrain.UNSEEN),
+        float(solid),
+        float(Terrain.WATER <= kind < Terrain.SOLID),
+        float(kind == Terrain.WATER),
+        float(kind == Terrain.HARM),
+        float(
+            kind
+            in (
+                Terrain.FIRE,
+                Terrain.BURNING_LIQUID,
+                Terrain.BURNING_SOLID,
+                Terrain.TOUGH_BURNING_SOLID,
+            )
+        ),
+        float(kind == Terrain.GAS),
+        float(kind in (Terrain.OIL, Terrain.FLAMMABLE_SOLID, Terrain.TOUGH_FLAMMABLE_SOLID)),
+        durability / MAX_DURABILITY,
+        float(kind >= Terrain.TOUGH_SOLID),
+    ]
 
 
-def _map_net(hidden: int) -> nn.Sequential:
+_TERRAIN_PLANES = torch.tensor([_terrain_planes(cell) for cell in range(256)])
+
+
+def _map_net(planes: int, hidden: int) -> nn.Sequential:
     net = nn.Sequential(
-        nn.Conv2d(2, 16, 4, stride=4),
+        nn.Conv2d(planes, 16, 4, stride=4),
         nn.Tanh(),
         nn.Conv2d(16, 32, 3, stride=2),
         nn.Tanh(),
@@ -219,9 +247,10 @@ def _map_net(hidden: int) -> nn.Sequential:
 
 
 class CombatEncoder(nn.Module):
-    def __init__(self, hidden: int) -> None:
+    def __init__(self, hidden: int, view: MaterialView) -> None:
         super().__init__()
-        self.body = mlp([PREFIX_SIZE, hidden, hidden])
+        self.planes = _TERRAIN_PLANES[:, : _VIEW_PLANES[view]]
+        self.body = mlp([PREFIX_SIZE + QUICK_SLOTS, hidden, hidden])
         self.enemy = mlp([ENEMY_FEATURES, hidden, hidden])
         self.gold = mlp([3, hidden, hidden])
         self.shot = mlp([SHOT_FEATURES, hidden, hidden])
@@ -231,11 +260,15 @@ class CombatEncoder(nn.Module):
         self.map: nn.Sequential | None = None
         self.queries: nn.ModuleList | None = None
 
+    def map_planes(self, obs: torch.Tensor) -> torch.Tensor:
+        cells = obs[:, MAP_START:MAP_END].reshape(-1, MAP_PATCH, MAP_PATCH).long()
+        return self.planes[cells].permute(0, 3, 1, 2)
+
     def forward(self, obs: torch.Tensor) -> torch.Tensor:
         squeezed = obs.ndim == 1
         if squeezed:
             obs = obs.unsqueeze(0)
-        body = self.body(obs[:, :PREFIX_SIZE])
+        body = self.body(torch.cat([obs[:, :PREFIX_SIZE], obs[:, MAP_END:]], dim=1))
         enemies = _enemies(obs)
         golds = obs[:, GOLD_START:SHOT_START].reshape(obs.shape[0], GOLD_SLOTS, 3)
         shots = obs[:, SHOT_START:ITEM_START].reshape(obs.shape[0], SHOT_SLOTS, SHOT_FEATURES)
@@ -251,7 +284,7 @@ class CombatEncoder(nn.Module):
                 for (encoder, slots), query in zip(kinds, self.queries, strict=True)
             ]
         parts = [body, *pooled, self.terrain(rays)]
-        fused = self.fuse(torch.cat(parts, dim=-1)) + self.map(_map_planes(obs))
+        fused = self.fuse(torch.cat(parts, dim=-1)) + self.map(self.map_planes(obs))
         return fused[0] if squeezed else fused
 
 
@@ -281,12 +314,17 @@ class PpoAgent(Agent):
         self.torch = torch
         n_obs = observation_space.shape[0]
         hidden = self.config["hidden"]
-        self.encoder = CombatEncoder(hidden)
+        view = MaterialView(self.config["materials"])
+        self.digging = view == MaterialView.DIGGING
+        self.encoder = CombatEncoder(hidden, view)
         self.heads = nn.ModuleList([nn.Linear(hidden, size) for size in ACTION_HEAD_SIZES])
         for index in _RARE_HEADS:
             nn.init.constant_(self.heads[index].bias[0], _KEEP_BIAS)
         self.memory = nn.GRU(hidden, hidden) if self.config["memory"] else None
-        critic_size = n_obs + 2 + (hidden if self.memory is not None else 0)
+        pooled = _VIEW_PLANES[view] * (MAP_PATCH // _CRITIC_POOL) ** 2
+        critic_size = (
+            MAP_START + QUICK_SLOTS + pooled + 2 + (hidden if self.memory is not None else 0)
+        )
         self.skill_critic = bool(self.config["skill_critic"])
         if self.skill_critic:
             self.value_combat = mlp([critic_size, hidden, hidden])
@@ -312,7 +350,7 @@ class PpoAgent(Agent):
             nn.init.zeros_(self.foresight.weight)
             nn.init.constant_(self.foresight.bias, _AHEAD_BIAS)
             params.extend(self.foresight.parameters())
-        self.encoder.map = _map_net(hidden)
+        self.encoder.map = _map_net(_VIEW_PLANES[view], hidden)
         params.extend(self.encoder.map.parameters())
         if self.config["attention"]:
             self.encoder.queries = _slot_queries(hidden)
@@ -361,6 +399,8 @@ class PpoAgent(Agent):
         scaled = self._rms.normalize(obs)
         scaled[:, ENEMY_START:RAY_START] = obs[:, ENEMY_START:RAY_START]
         scaled[:, MAP_START:] = obs[:, MAP_START:]
+        if not self.digging:
+            scaled[:, MAP_END:] = 0.0
         return self.torch.as_tensor(scaled, dtype=self.torch.float32)
 
     def _sample_heads(
@@ -459,7 +499,10 @@ class PpoAgent(Agent):
         workshops: torch.Tensor,
         skill_index: torch.Tensor,
     ) -> torch.Tensor:
-        critic_in = torch.cat([obs, extra], dim=-1)
+        planes = nn.functional.avg_pool2d(self.encoder.map_planes(obs), _CRITIC_POOL)
+        critic_in = torch.cat(
+            [obs[:, :MAP_START], obs[:, MAP_END:], planes.flatten(1), extra], dim=-1
+        )
         if self.skill_heads is None:
             combat = self.value_combat(critic_in).squeeze(-1)
         else:

@@ -4,7 +4,7 @@ from enum import IntEnum, StrEnum
 
 import numpy as np
 
-AGENT_VERSION = 15
+AGENT_VERSION = 16
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
@@ -24,6 +24,7 @@ MINES_DOOR_X = 885
 TARGET_RANGE = 160.0
 MATERIAL_PATCH = 5
 MAP_PATCH = 32
+MAX_DURABILITY = 14
 LOCATOR = (78, 82, AGENT_VERSION)
 
 _HEAD = "<2sBHIIBBBHBBBIIiiiihhHHIBIhhHHhhHBBBBH25B"
@@ -42,7 +43,8 @@ _BODY = (
     + "4h3B" * SHOT_SLOTS
     + "B"
     + "hhBHHBBHB" * ITEM_SLOTS
-    + "B" * (MAP_PATCH * MAP_PATCH // 4)
+    + "B" * (MAP_PATCH * MAP_PATCH)
+    + "B" * QUICK_SLOTS
 )
 
 
@@ -80,6 +82,24 @@ class Material(IntEnum):
     LAVA = 6
     SNOW = 7
     GOLD = 8
+
+
+class Terrain(IntEnum):
+    UNSEEN = 0
+    AIR = 1
+    FIRE = 2
+    GAS = 3
+    WATER = 4
+    LIQUID = 5
+    OIL = 6
+    HARM = 7
+    BURNING_LIQUID = 8
+    SOLID = 9
+    FLAMMABLE_SOLID = 10
+    BURNING_SOLID = 11
+    TOUGH_SOLID = 12
+    TOUGH_FLAMMABLE_SOLID = 13
+    TOUGH_BURNING_SOLID = 14
 
 
 class HeldKind(IntEnum):
@@ -133,6 +153,7 @@ PACKET_BYTES = _HEAD_PACK.size + _BODY_PACK.size
 _SHOTS_AT = QUICK_SLOTS * WAND_POWERS
 _ITEMS_AT = _SHOTS_AT + 1 + SHOT_FIELDS * SHOT_SLOTS
 _MAP_AT = _ITEMS_AT + 1 + (4 + WAND_POWERS) * ITEM_SLOTS
+_DURABILITY_AT = _MAP_AT + MAP_PATCH * MAP_PATCH
 
 
 class Objective(IntEnum):
@@ -241,6 +262,7 @@ class AgentPacket:
     shots: list[Shot] = field(default_factory=list)
     items: list[Item] = field(default_factory=list)
     terrain: tuple[int, ...] = field(default_factory=tuple)
+    durability: tuple[int, ...] = field(default_factory=tuple)
 
 
 def _buttons_from_mask(mask: int) -> frozenset[str]:
@@ -425,7 +447,8 @@ def parse_packet(data: bytes) -> AgentPacket:
         wands=_wands(rest[:_SHOTS_AT]),
         shots=_shots(rest[_SHOTS_AT:_ITEMS_AT]),
         items=_items(rest[_ITEMS_AT:_MAP_AT]),
-        terrain=tuple(cells >> shift & 3 for cells in rest[_MAP_AT:] for shift in (0, 2, 4, 6)),
+        terrain=tuple(rest[_MAP_AT:_DURABILITY_AT]),
+        durability=tuple(rest[_DURABILITY_AT:]),
     )
 
 
@@ -437,6 +460,7 @@ def packet_legend() -> dict[str, object]:
         "sensor_dim": SENSOR_VECTOR_SIZE,
         "buttons": [b.value for b in BUTTONS],
         "materials": {m.name: int(m) for m in Material},
+        "terrain": {t.name: int(t) for t in Terrain},
         "held_kinds": {k.name: int(k) for k in HeldKind},
         "stains": {s.name: int(s) for s in Stain if s != Stain.NONE},
         "objectives": [o.name for o in Objective],
@@ -462,7 +486,8 @@ VISIT_CELL = 64
 VISIT_PATCH = 5
 MEMORY_SIZE = VISIT_PATCH * VISIT_PATCH + 1
 MAP_START = MEMORY_START + MEMORY_SIZE
-SENSOR_VECTOR_SIZE = MAP_START + MAP_PATCH * MAP_PATCH
+MAP_END = MAP_START + MAP_PATCH * MAP_PATCH
+SENSOR_VECTOR_SIZE = MAP_END + QUICK_SLOTS
 
 
 def _power_values(powers: tuple[float, ...]) -> list[float]:
@@ -540,5 +565,6 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
     values += [(d / RAY_RANGE) ** 0.5 for d in packet.rays]
     values += [(d / RAY_RANGE) ** 0.5 for d in packet.liquid_rays]
     values += [0.0] * MEMORY_SIZE
-    values += [cell / 2 for cell in packet.terrain]
+    values += packet.terrain
+    values += [d / MAX_DURABILITY for d in packet.durability]
     return np.asarray(values, dtype=np.float32)

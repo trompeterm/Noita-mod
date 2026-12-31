@@ -39,6 +39,7 @@ from noita_rl.spaces import (
     Material,
     Objective,
     Stain,
+    Terrain,
     packet_legend,
     sensor_vector,
 )
@@ -279,8 +280,12 @@ def room_reset_checks(course: str, packet: AgentPacket) -> list[str]:
         errors = flat_room_checks(packet)
     elif name == "lava":
         errors = ["material patch missing liquid"] if Material.WATER not in packet.materials else []
+        if Terrain.HARM not in packet.terrain:
+            errors.append("map missing harmful liquid")
     elif name == "water":
         errors = ["material patch missing water"] if Material.WATER not in packet.materials else []
+        if Terrain.WATER not in packet.terrain:
+            errors.append("map missing water")
     elif name == "enemies":
         if packet.objective != Objective.KILL_ALL:
             errors = [f"objective {packet.objective.name}, expected KILL_ALL"]

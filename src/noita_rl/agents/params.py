@@ -1,5 +1,12 @@
 from dataclasses import asdict, dataclass, fields
+from enum import StrEnum
 from typing import Any, Self
+
+
+class MaterialView(StrEnum):
+    SHAPE = "shape"
+    HAZARDS = "hazards"
+    DIGGING = "digging"
 
 
 @dataclass
@@ -21,6 +28,10 @@ class PpoParams:
     memory: bool = False
     foresight: float = 0.0
     attention: bool = False
+    materials: MaterialView = MaterialView.SHAPE
+
+    def __post_init__(self) -> None:
+        self.materials = MaterialView(self.materials)
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:
