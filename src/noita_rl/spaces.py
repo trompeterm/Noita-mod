@@ -1,10 +1,11 @@
 import struct
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
+from typing import NamedTuple
 
 import numpy as np
 
-AGENT_VERSION = 16
+AGENT_VERSION = 17
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
@@ -25,6 +26,13 @@ TARGET_RANGE = 160.0
 MATERIAL_PATCH = 5
 MAP_PATCH = 32
 MAX_DURABILITY = 14
+PROP_SLOTS = 8
+PROP_FEATURES = 5
+PORTAL_FEATURES = 3
+FACT_STATUSES = 6
+FLASK_CAP = 1000
+MAX_WAIT = 255
+SIGHT_RANGE = 256.0
 LOCATOR = (78, 82, AGENT_VERSION)
 
 _HEAD = "<2sBHIIBBBHBBBIIiiiihhHHIBIhhHHhhHBBBBH25B"
@@ -45,6 +53,12 @@ _BODY = (
     + "hhBHHBBHB" * ITEM_SLOTS
     + "B" * (MAP_PATCH * MAP_PATCH)
     + "B" * QUICK_SLOTS
+    + "HH"
+    + "B" * QUICK_SLOTS
+    + "B"
+    + "hhB"
+    + "B"
+    + "hhB" * PROP_SLOTS
 )
 
 
@@ -140,6 +154,21 @@ class Stain(IntEnum):
     FIRE = 8
 
 
+class FactStatus(IntEnum):
+    POISON = 1
+    SLIME = 2
+    POLYMORPH = 4
+    STUN = 8
+    FROZEN = 16
+    PROTECTION = 32
+
+
+class PropKind(IntEnum):
+    NONE = 0
+    EXPLOSIVE = 1
+    BURNING = 2
+
+
 def checksum(payload: bytes) -> int:
     value = 0
     for offset in range(0, len(payload), 4):
@@ -154,6 +183,7 @@ _SHOTS_AT = QUICK_SLOTS * WAND_POWERS
 _ITEMS_AT = _SHOTS_AT + 1 + SHOT_FIELDS * SHOT_SLOTS
 _MAP_AT = _ITEMS_AT + 1 + (4 + WAND_POWERS) * ITEM_SLOTS
 _DURABILITY_AT = _MAP_AT + MAP_PATCH * MAP_PATCH
+_FACTS_AT = _DURABILITY_AT + QUICK_SLOTS
 
 
 class Objective(IntEnum):
@@ -197,6 +227,13 @@ class Item:
     kind: ItemKind
     price: int
     powers: tuple[float, ...]
+
+
+@dataclass(slots=True)
+class Prop:
+    dx: float
+    dy: float
+    kind: int
 
 
 @dataclass(slots=True)
@@ -263,6 +300,12 @@ class AgentPacket:
     items: list[Item] = field(default_factory=list)
     terrain: tuple[int, ...] = field(default_factory=tuple)
     durability: tuple[int, ...] = field(default_factory=tuple)
+    flask_material: int = 0
+    flask_fill: int = 0
+    wand_wait: tuple[int, ...] = field(default_factory=tuple)
+    statuses: int = 0
+    portal: Target | None = None
+    props: list[Prop] = field(default_factory=list)
 
 
 def _buttons_from_mask(mask: int) -> frozenset[str]:
@@ -385,7 +428,7 @@ def parse_packet(data: bytes) -> AgentPacket:
     i += WAND_SPELLS
     enemy_kinds = tuple(int(v) for v in body_values[i : i + ENEMY_SLOTS])
     bag, free_slots, own_kills, own_damage, *rest = body_values[i + ENEMY_SLOTS :]
-    mat = tuple(int(m) for m in materials)
+    body_facts = _fact_fields(list(rest[_FACTS_AT:]))
     return AgentPacket(
         frame=frame,
         episode=episode,
@@ -424,7 +467,7 @@ def parse_packet(data: bytes) -> AgentPacket:
         held_slot=held_slot,
         held_kind=HeldKind(held_kind),
         stains=stains,
-        materials=mat,
+        materials=tuple(int(m) for m in materials),
         enemies=enemies,
         golds=golds,
         rays=rays,
@@ -448,7 +491,35 @@ def parse_packet(data: bytes) -> AgentPacket:
         shots=_shots(rest[_SHOTS_AT:_ITEMS_AT]),
         items=_items(rest[_ITEMS_AT:_MAP_AT]),
         terrain=tuple(rest[_MAP_AT:_DURABILITY_AT]),
-        durability=tuple(rest[_DURABILITY_AT:]),
+        durability=tuple(rest[_DURABILITY_AT:_FACTS_AT]),
+        flask_material=body_facts.flask_material,
+        flask_fill=body_facts.flask_fill,
+        wand_wait=body_facts.wand_wait,
+        statuses=body_facts.statuses,
+        portal=body_facts.portal,
+        props=body_facts.props,
+    )
+
+
+class _Facts(NamedTuple):
+    flask_material: int
+    flask_fill: int
+    wand_wait: tuple[int, ...]
+    statuses: int
+    portal: Target | None
+    props: list[Prop]
+
+
+def _fact_fields(facts: list[int]) -> _Facts:
+    dx, dy, present = facts[3 + QUICK_SLOTS : 6 + QUICK_SLOTS]
+    count, *values = facts[6 + QUICK_SLOTS :]
+    return _Facts(
+        int(facts[0]),
+        int(facts[1]),
+        tuple(int(v) for v in facts[2 : 2 + QUICK_SLOTS]),
+        int(facts[2 + QUICK_SLOTS]),
+        Target(dx / 10, dy / 10) if present else None,
+        [Prop(values[k] / 10, values[k + 1] / 10, values[k + 2]) for k in range(0, 3 * count, 3)],
     )
 
 
@@ -463,6 +534,8 @@ def packet_legend() -> dict[str, object]:
         "terrain": {t.name: int(t) for t in Terrain},
         "held_kinds": {k.name: int(k) for k in HeldKind},
         "stains": {s.name: int(s) for s in Stain if s != Stain.NONE},
+        "statuses": {s.name: int(s) for s in FactStatus},
+        "prop_kinds": {k.name: int(k) for k in PropKind if k != PropKind.NONE},
         "objectives": [o.name for o in Objective],
         "reasons": [r.name for r in Reason],
     }
@@ -487,7 +560,9 @@ VISIT_PATCH = 5
 MEMORY_SIZE = VISIT_PATCH * VISIT_PATCH + 1
 MAP_START = MEMORY_START + MEMORY_SIZE
 MAP_END = MAP_START + MAP_PATCH * MAP_PATCH
-SENSOR_VECTOR_SIZE = MAP_END + QUICK_SLOTS
+FACTS_START = MAP_END + QUICK_SLOTS
+FACTS_SIZE = 3 + 2 + QUICK_SLOTS + FACT_STATUSES + PORTAL_FEATURES + PROP_FEATURES * PROP_SLOTS
+SENSOR_VECTOR_SIZE = FACTS_START + FACTS_SIZE
 
 
 def _power_values(powers: tuple[float, ...]) -> list[float]:
@@ -567,4 +642,46 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
     values += [0.0] * MEMORY_SIZE
     values += packet.terrain
     values += [d / MAX_DURABILITY for d in packet.durability]
+    values += _fact_values(packet)
     return np.asarray(values, dtype=np.float32)
+
+
+def _fact_values(packet: AgentPacket) -> list[float]:
+    values = [
+        min(packet.gold / ITEM_PRICE, 4.0),
+        packet.hp / 10,
+        packet.max_hp / 10,
+        packet.flask_material / 512,
+        packet.flask_fill / FLASK_CAP,
+    ]
+    waits = packet.wand_wait[:QUICK_SLOTS]
+    values += [wait / MAX_WAIT for wait in waits]
+    values += [0.0] * (QUICK_SLOTS - len(waits))
+    values += [
+        float(packet.statuses & bit != 0)
+        for bit in (
+            FactStatus.POISON,
+            FactStatus.SLIME,
+            FactStatus.POLYMORPH,
+            FactStatus.STUN,
+            FactStatus.FROZEN,
+            FactStatus.PROTECTION,
+        )
+    ]
+    portal = packet.portal
+    values += (
+        [portal.dx / TARGET_RANGE, portal.dy / TARGET_RANGE, 1.0] if portal else [0.0, 0.0, 0.0]
+    )
+    for slot in range(PROP_SLOTS):
+        prop = packet.props[slot] if slot < len(packet.props) else None
+        if prop:
+            values += [
+                prop.dx / TARGET_RANGE,
+                prop.dy / TARGET_RANGE,
+                1.0,
+                float(prop.kind & PropKind.EXPLOSIVE != 0),
+                float(prop.kind & PropKind.BURNING != 0),
+            ]
+        else:
+            values += [0.0] * PROP_FEATURES
+    return values

@@ -8,6 +8,7 @@ from noita_rl.spaces import (
     MAP_PATCH,
     MATERIAL_PATCH,
     PACKET_BYTES,
+    PROP_SLOTS,
     QUICK_SLOTS,
     RAYS,
     SENSOR_VECTOR_SIZE,
@@ -15,10 +16,12 @@ from noita_rl.spaces import (
     SHOT_SLOTS,
     WAND_POWERS,
     WAND_SPELLS,
+    FactStatus,
     HeldKind,
     ItemKind,
     Material,
     Objective,
+    PropKind,
     Reason,
     Terrain,
     checksum,
@@ -53,7 +56,7 @@ def build_packet_bytes() -> bytes:
         0,
         10000,
         10000,
-        0,
+        80,
         1 | 2,
         0,
         0,
@@ -93,6 +96,12 @@ def build_packet_bytes() -> bytes:
     rock = Terrain.TOUGH_SOLID + 10 * 16
     body.extend([rock, 0, Terrain.WATER] + [0] * (MAP_PATCH * MAP_PATCH - 4) + [rock])
     body.extend([0, 11, 0, 0])
+    body.extend([12, 800])
+    body.extend([4, 0, 10, 0])
+    body.extend([int(FactStatus.POISON | FactStatus.FROZEN)])
+    body.extend([200, -40, 1])
+    body.extend([1, 80, 30, int(PropKind.EXPLOSIVE | PropKind.BURNING)])
+    body.extend([0] * 3 * (PROP_SLOTS - 1))
     payload = bytearray(_HEAD_PACK.pack(*head) + _BODY_PACK.pack(*body, 0))
     length = len(payload) - 4
     payload[3:5] = length.to_bytes(2, "little")

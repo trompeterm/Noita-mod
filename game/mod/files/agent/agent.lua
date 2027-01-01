@@ -5,7 +5,7 @@ local bit = bit
 dofile_once("data/scripts/status_effects/status_list.lua")
 dofile_once("mods/noita_rl/files/agent/spells.lua")
 
-A.VERSION = 16
+A.VERSION = 17
 A.AIM_RADII = {32, 96, 192}
 A.QUICK_SLOTS = 4
 A.WAND_SPELLS = 6
@@ -20,6 +20,9 @@ A.RAYS = 16
 A.RAY_RANGE = 512
 A.TARGET_RANGE = 160
 A.ENEMY_SLOTS = 8
+A.PROP_SLOTS = 8
+A.SIGHT_RANGE = 256
+A.FLASK_CAP = 1000
 A.GOLD_SLOTS = 4
 A.SHOT_SLOTS = 6
 A.ITEM_SLOTS = 6
@@ -164,6 +167,17 @@ function A.pack(s)
     end
     for i = 1, A.MAP * A.MAP do w:u8(s.map[i]) end
     for i = 1, A.QUICK_SLOTS do w:u8((s.wands[i] or A.NO_POWERS)[6]) end
+    w:u16(s.flask_material or 0); w:u16(s.flask_fill or 0)
+    for i = 1, A.QUICK_SLOTS do w:u8((s.wand_wait or {})[i] or 0) end
+    w:u8(s.statuses or 0)
+    local portal = s.portal
+    w:i16(portal and portal.dx * 10 or 0); w:i16(portal and portal.dy * 10 or 0)
+    w:u8(portal and 1 or 0)
+    w:u8(#(s.props or {}))
+    for i = 1, A.PROP_SLOTS do
+        local prop = (s.props or {})[i] or {dx = 0, dy = 0, kind = 0}
+        w:i16(prop.dx * 10); w:i16(prop.dy * 10); w:u8(prop.kind)
+    end
     local length = #w.bytes
     w.bytes[4], w.bytes[5] = length % 256, math.floor(length / 256)
     w:u32(A.checksum(w.bytes, length))
@@ -254,6 +268,16 @@ end
 
 local STAINS = {WET = 1, OILED = 2, RADIOACTIVE = 4}
 local ON_FIRE = 8
+local FACT_STAINS = {POISON = 1, SLIMY = 2}
+local FACT_EFFECTS = {
+    {1, "POISON"},
+    {4, "POLYMORPH"}, {4, "POLYMORPH_RANDOM"}, {4, "POLYMORPH_UNSTABLE"},
+    {8, "ELECTROCUTION"},
+    {16, "FROZEN"},
+    {32, "PROTECTION_ALL"}, {32, "PROTECTION_FIRE"}, {32, "PROTECTION_RADIOACTIVITY"},
+    {32, "PROTECTION_EXPLOSION"}, {32, "PROTECTION_MELEE"}, {32, "PROTECTION_ELECTRICITY"},
+    {32, "PROTECTION_POLYMORPH"}, {32, "PROTECTION_FREEZE"}, {32, "PROTECTION_PROJECTILE"},
+}
 
 function A.stain_flags(player)
     local flags = 0
@@ -267,6 +291,112 @@ function A.stain_flags(player)
         if bit and (amounts[i + 1] or 0) > 0 then flags = flags + bit end
     end
     return flags
+end
+
+function A.fact_status(player)
+    local flags = 0
+    local status = first(player, "StatusEffectDataComponent")
+    if status then
+        local amounts = ComponentGetValue2(status, "stain_effects")
+        for i, effect in ipairs(status_effects) do
+            local bitflag = FACT_STAINS[effect.id]
+            if bitflag and (amounts[i + 1] or 0) > 0 then flags = flags + bitflag end
+        end
+    end
+    for _, pair in ipairs(FACT_EFFECTS) do
+        if GameGetGameEffectCount(player, pair[2]) > 0 then
+            flags = bit.bor(flags, pair[1])
+        end
+    end
+    return flags
+end
+
+function A.flask_state(player)
+    local quick = quick_inventory(player)
+    if not quick then return 0, 0 end
+    for _, item in ipairs(quick_items(quick)) do
+        if item_kind(item) == 2 then
+            local fill = 0
+            local inv = first(item, "MaterialInventoryComponent")
+            local counts = inv and ComponentGetValue2(inv, "count_per_material_type")
+            if type(counts) == "table" then
+                for _, n in pairs(counts) do fill = fill + (n or 0) end
+            end
+            return GetMaterialInventoryMainMaterial(item) or 0, math.min(fill, A.FLASK_CAP)
+        end
+    end
+    return 0, 0
+end
+
+function A.wand_waits(player)
+    local waits, frame = {}, GameGetFrameNum()
+    local quick = quick_inventory(player)
+    local items = quick and quick_items(quick) or {}
+    for i = 1, A.QUICK_SLOTS do
+        local item = items[i]
+        local ability = item and item_kind(item) == 1 and first(item, "AbilityComponent")
+        local ready = 0
+        if ability then
+            ready = math.max(
+                ComponentGetValue2(ability, "mNextFrameUsable") or 0,
+                ComponentGetValue2(ability, "mReloadNextFrameUsable") or 0
+            )
+        end
+        waits[i] = math.max(0, math.min(255, ready - frame))
+    end
+    return waits
+end
+
+local function seen(cx, cy, ex, ey)
+    return not RaytraceSurfaces(cx, cy, ex, ey)
+end
+
+local function portal_file(file)
+    return string.find(file, "teleport_liquid_powered", 1, true)
+        or string.find(file, "teleport_boss_arena", 1, true)
+end
+
+function A.live_portal(player)
+    local wx, wy = EntityGetTransform(player)
+    local cx, cy, best = wx, wy - 4, nil
+    for _, ent in ipairs(EntityGetInRadius(wx, wy, A.SIGHT_RANGE) or {}) do
+        local file = EntityGetFilename(ent) or ""
+        if portal_file(file) then
+            local ex, ey = EntityGetTransform(ent)
+            if seen(cx, cy, ex, ey) then
+                local dx, dy = ex - wx, ey - wy
+                local dist = math.sqrt(dx * dx + dy * dy)
+                if not best or dist < best.dist then best = {dx = dx, dy = dy, dist = dist} end
+            end
+        end
+    end
+    return best
+end
+
+local function prop_kind(file)
+    local explosive = string.find(file, "barrel", 1, true) or string.find(file, "explosive", 1, true)
+        or string.find(file, "propane", 1, true)
+    local burning = string.find(file, "lantern", 1, true) or string.find(file, "barrel", 1, true)
+    return (explosive and 1 or 0) + (burning and 2 or 0)
+end
+
+function A.live_props(player)
+    local wx, wy = EntityGetTransform(player)
+    local cx, cy, props = wx, wy - 4, {}
+    for _, ent in ipairs(EntityGetInRadius(wx, wy, A.SIGHT_RANGE) or {}) do
+        local kind = prop_kind(EntityGetFilename(ent) or "")
+        if kind ~= 0 then
+            local ex, ey = EntityGetTransform(ent)
+            if seen(cx, cy, ex, ey) then
+                local dx, dy = ex - wx, ey - wy
+                table.insert(props, {dx = dx, dy = dy, kind = kind, dist = math.sqrt(dx * dx + dy * dy)})
+            end
+        end
+    end
+    table.sort(props, function(a, b) return a.dist < b.dist end)
+    local out = {}
+    for i = 1, math.min(A.PROP_SLOTS, #props) do out[i] = props[i] end
+    return out
 end
 
 function A.air(player)
@@ -551,6 +681,11 @@ function A.sense(ctx)
     end
     s.held_slot, s.held_kind = A.held_state(player)
     s.stains = A.stain_flags(player)
+    s.flask_material, s.flask_fill = A.flask_state(player)
+    s.wand_wait = A.wand_waits(player)
+    s.statuses = A.fact_status(player)
+    s.portal = A.live_portal(player)
+    s.props = A.live_props(player)
     s.air = A.air(player)
     s.materials = A.material_patch(wx, wy)
     s.map = A.terrain_map(player, wx, wy)
