@@ -48,6 +48,7 @@ function OnWorldPreUpdate()
 	if d then ComponentObjectSetValue2(d,"damage_multipliers","%s",0) end
 end
 '''%v
+GUARD["both"]=GUARD["blast"]+GUARD["fire"]
 def first_save(run):
     while True:
         s=sorted(p for p in (Path(run)/"checkpoints").glob("step_00[4-9]*") if (p/"weights.pt").exists())

@@ -25,9 +25,11 @@ One test of 96 worlds starts 12 games (`GAMES`, `study8.py` only) and takes up t
 
 World ranges: 980000 to 980095 for tests so far, 970000 to 970047 for settling settings. 940000 to 940095 are not used by any script on this PC and are kept for the final comparison. 900000, 910000, 950000, 960000 and 990000 upwards were used by other checks.
 
-## Not checked
+## Checked against Rosie (Jan 2)
 
-The files other than `compare.py` and `study8.py` are copies from one PC. Some were edited in place on Rosie, so they may differ from the copies that produced the logged numbers.
+The older scripts are the same as the copies in `~/noita/night` on Rosie, with one exception: Rosie's `gate.sh` reads its packages from a prepared folder (`/w/pydeps`) and the one here installs them on each run. `compare.py --paired` on the rule-test lives from Rosie gives the logged results again: `none` 19.6%, retreat +6.5 points [+1.1, +12.4] (logged as [+0.8, +11.9] from other resamples), blast +2.9 [-2.3, +8.4], fire +7.0 [+1.7, +12.6].
+
+## Checked against the game
 
 `study8.py` was run against the game in the container on one PC (Docker, `GAMES=4`), with untrained agents only:
 
