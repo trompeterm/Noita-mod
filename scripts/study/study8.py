@@ -1,4 +1,4 @@
-"""study8.py: study7m through the agent's own act(), so that routed experts take part. KNOCK=1,2 switches experts off, ROUTER=shuffled
+"""study8.py: study7m through the agent's own act(), so that routed experts take part. GAMES sets how many games run at once (12). KNOCK=1,2 switches experts off, ROUTER=shuffled
 replaces the router's choices (see PpoAgent._stand_in); each life logs which expert was in control from which move on
 study7.py: study6 with the last hit of a life logged, all damage off (SPARE=all) and a forced retreat from own bombs (RULE=up or keep)
 study5 without the practice lives, with one cause of damage switched off (SPARE = none, blast, fire or toxic) and every own bomb logged
@@ -9,7 +9,7 @@ from pathlib import Path
 from noita_rl.agents import load_agent
 from noita_rl.env_params import HeadlessEnvParams
 from noita_rl.game.session import open_headless
-SPARE=os.environ.get("SPARE","none"); RULE=os.environ.get("RULE",""); KNOCK={int(k) for k in os.environ.get("KNOCK","").split(",") if k}; ROUTER=os.environ.get("ROUTER",""); W,FIRST,N=12,int(os.environ.get("FIRST","980000")),int(os.environ.get("WORLDS","48"))
+SPARE=os.environ.get("SPARE","none"); RULE=os.environ.get("RULE",""); KNOCK={int(k) for k in os.environ.get("KNOCK","").split(",") if k}; ROUTER=os.environ.get("ROUTER",""); W,FIRST,N=int(os.environ.get("GAMES","12")),int(os.environ.get("FIRST","980000")),int(os.environ.get("WORLDS","48"))
 HIT='''function damage_received(damage, desc, who, fatal, projectile)
     GlobalsSetValue("rl_hits", GlobalsGetValue("rl_hits", "") .. string.format("%.4f~%s~%d~%d;", damage, desc or "", who or 0, projectile or 0))
 end

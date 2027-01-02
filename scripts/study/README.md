@@ -21,7 +21,7 @@ SINGULARITYENV_WORLDS=96 SINGULARITYENV_FIRST=980000 \
 python compare.py out/n24- base bomb attention
 ```
 
-One test of 96 worlds starts 12 games and takes up to 90 minutes. `gate.sh` expects the scripts in `~/noita/night` (mounted as `/w`).
+One test of 96 worlds starts 12 games (`GAMES`, `study8.py` only) and takes up to 90 minutes. `gate.sh` expects the scripts in `~/noita/night` (mounted as `/w`).
 
 World ranges: 980000 to 980095 for tests so far, 970000 to 970047 for settling settings, 990000 to 990095 unused.
 
@@ -29,4 +29,10 @@ World ranges: 980000 to 980095 for tests so far, 970000 to 970047 for settling s
 
 The files other than `compare.py` and `study8.py` are copies from one PC. Some were edited in place on Rosie, so they may differ from the copies that produced the logged numbers.
 
-`study8.py` has not been run against the game. Its call into the agent gives the same moves as the forward pass in `study7m.py` (300 moves, two equal agents with memory), and the rest of the file is unchanged.
+`study8.py` was run against the game in the container on one PC (Docker, `GAMES=4`), with untrained agents only:
+
+- A plain agent gives the same 8 lives as under `study7m.py`, in every logged field (worlds 970000 to 970007, 1,600 to 6,100 moves each).
+- An agent with four experts that have non-zero weights gives different lives. With `KNOCK=0,1,2,3` it gives the plain agent's lives again.
+- `ROUTER=shuffled` runs. With a router that picks evenly, the stand-in changes at about three quarters of the router's own switches, because a draw can land on the expert already in control.
+
+It has not been run on Rosie or on a trained agent.
