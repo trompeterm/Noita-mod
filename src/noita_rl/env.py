@@ -10,12 +10,18 @@ from noita_rl.episode import CourseProgress, episode_info, step_from_packets
 from noita_rl.episode_stats import EpisodeStats
 from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.step import StepCommand
-from noita_rl.spaces import SENSOR_VECTOR_SIZE, AgentPacket, Reason, sensor_vector
+from noita_rl.spaces import SENSOR_VECTOR_SIZE, AgentPacket, Reason
+from noita_rl.visits import Visits
 
 if TYPE_CHECKING:
     from noita_rl.game.protocol import Game
 
 MAX_COURSE_ROOM = 999
+NEW_CELL_REWARD = 0.03
+
+
+def draw_world_seed(rng: random.Random) -> int:
+    return rng.randrange(1, 2**31)
 
 
 class CourseEnv(gym.Env):
@@ -30,6 +36,10 @@ class CourseEnv(gym.Env):
         action_repeat: int = 4,
         rng_seed: int = 0,
         random_world: bool = False,
+        stall_limit: int = 0,
+        death_cost: float = 0.0,
+        move_cost: float = 0.0,
+        stall_cost: float = 0.0,
     ) -> None:
         super().__init__()
         if action_repeat < 1:
@@ -40,6 +50,11 @@ class CourseEnv(gym.Env):
         self._rng = random.Random(rng_seed)
         self.action_repeat = action_repeat
         self.random_world = random_world
+        self.stall_limit = stall_limit
+        self.death_cost = death_cost
+        self.move_cost = move_cost
+        self.stall_cost = stall_cost
+        self._stalled = 0
         self._world_seed: int | None = None
         self._progress = CourseProgress(room=room)
         self._assignment: Assignment | None = None
@@ -52,6 +67,7 @@ class CourseEnv(gym.Env):
         )
         self._packet: AgentPacket | None = None
         self._needs_reset = True
+        self._visits = Visits()
         self._episode_stats = EpisodeStats()
 
     @property
@@ -85,7 +101,8 @@ class CourseEnv(gym.Env):
         room = (options or {}).get("room", self._progress.room)
         self._validate_room(room)
         self._needs_reset = True
-        self._world_seed = self._rng.randrange(1, 2**31) if self.random_world else None
+        self._world_seed = draw_world_seed(self._rng) if self.random_world else None
+        self._world_seed = (options or {}).get("world_seed", self._world_seed)
         if self.curriculum is not None:
             self._assignment = self.curriculum.sample(self._rng)
             packet = self.game.reset(self._assignment, world_seed=self._world_seed)
@@ -95,10 +112,12 @@ class CourseEnv(gym.Env):
         self._packet = packet
         self._progress.room = room
         self._needs_reset = False
+        self._stalled = 0
+        self._visits.begin(packet)
         extra = self._extra_info(packet)
         self._episode_stats.begin(packet.hp, packet.gold)
         extra.update(self._episode_stats.as_info(packet.hp))
-        return sensor_vector(packet), episode_info(packet, self._progress, extra=extra)
+        return self._visits.observation(packet), episode_info(packet, self._progress, extra=extra)
 
     def _read_snap(self) -> str | None:
         if isinstance(self.game, HeadlessGame) and self.game.channel is not None:
@@ -135,8 +154,9 @@ class CourseEnv(gym.Env):
         self._needs_reset = True
         extra = self._extra_info(previous)
         info = episode_info(previous, self._progress, extra=extra)
+        info.update(self._episode_stats.as_info(previous.hp))
         info.update(reason=reason, is_success=False, course_complete=False)
-        return sensor_vector(previous), 0.0, False, True, info
+        return self._visits.observation(previous), 0.0, False, True, info
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         if self._needs_reset:
@@ -172,7 +192,15 @@ class CourseEnv(gym.Env):
         if result.needs_reset:
             result.info.update(self._episode_stats.as_info(packet.hp))
             self._observe_terminal(packet)
-        return result.obs, result.reward, result.terminated, result.truncated, result.info
+        new = self._visits.add(packet)
+        died = result.terminated and result.info["reason"] == "died"
+        reward = result.reward + NEW_CELL_REWARD * new - self.move_cost - self.death_cost * died
+        self._stalled = 0 if new else self._stalled + 1
+        if self.stall_limit and self._stalled >= self.stall_limit and not result.needs_reset:
+            obs, _, *end = self._cut_short(packet, "stalled")
+            return obs, -self.stall_cost, *end
+        obs = self._visits.observation(packet)
+        return obs, reward, result.terminated, result.truncated, result.info
 
     def close(self) -> None:
         self._needs_reset = True

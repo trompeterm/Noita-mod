@@ -2,7 +2,6 @@ NoitaWorld = {}
 local W = NoitaWorld
 local A = NoitaAgent
 
-W.NEARBY = 256
 W.STATS_FILE = "noita_rl_world.txt"
 W.BIOME_EVERY = 10
 W.DEFAULT_FRAMES = 5 * 60 * 60
@@ -125,8 +124,10 @@ end
 local function blank_sense(w)
     local s = w.last or {x = 0, y = 0, vx = 0, vy = 0, on_ground = false, hp = 0, max_hp = 0, gold = 0,
         mana = 0, mana_max = 0, has_goal = false, in_goal = false, goal_dx = 0, goal_dy = 0, goal_dist = 0,
-        enemies_alive = 0, gold_left = 0, enemies = {}, golds = {}, rays = {}, liquid_rays = {}}
+        enemies_alive = 0, gold_left = 0, enemies = {}, golds = {}, rays = {}, liquid_rays = {},
+        air = 1, flight = 0, bag = 0, free_slots = 0, wands = {}, shots = {}, items = {}, map = {}}
     for i = 1, A.RAYS do s.rays[i] = s.rays[i] or 0; s.liquid_rays[i] = s.liquid_rays[i] or 0 end
+    for i = 1, A.MAP * A.MAP do s.map[i] = s.map[i] or 0 end
     s.hp = 0
     return s
 end
@@ -138,7 +139,7 @@ function W.update(w, gui)
     local s
     local before = {depth = w.underground_y and math.max(0, w.underground_y - w.oy) or 0, width = w.max_x - w.min_x}
     if alive then
-        s = A.sense({player = w.player, room = {}, ox = w.ox, oy = w.oy, nearby = W.NEARBY, model = EditorModel,
+        s = A.sense({player = w.player, room = {name = ""}, ox = w.ox, oy = w.oy, model = EditorModel,
             spawned = {}})
         local x, y = EntityGetTransform(w.player)
         w.x, w.y, w.biome = x, y, biome_at(x, y)
@@ -163,6 +164,7 @@ function W.update(w, gui)
     s.steps = w.done and w.done.steps or (now - w.start_frame)
     s.max_steps = w.max_frames
     s.reward, s.episode_return, s.overlay = reward, w.episode_return, w.overlay
+    s.own_kills, s.own_damage = 0, 0
     s.buttons, s.aim_x, s.aim_y = w.buttons or 0, w.aim_x or 0, w.aim_y or 0
     local bytes = A.pack(s)
     local top = A.draw_strip(gui, bytes)
@@ -173,6 +175,6 @@ function W.update(w, gui)
     end
     if w.channel then
         W.write_stats(w, s)
-        A.exchange(w.channel, bytes, now, w.done ~= nil and w.done.frame == now)
+        if A.due(w.channel, now, w.done ~= nil and w.done.frame == now) then A.exchange(w.channel, bytes, now) end
     end
 end

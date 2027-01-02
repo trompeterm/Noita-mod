@@ -31,6 +31,7 @@ class Trainer:
         self.logger = RunLogger(self.output, quiet=quiet, tags=run_tags)
         self.step = agent.steps_done
         self._next_checkpoint = self.step + checkpoint_every
+        agent.start_step = self.step
         agent.horizon = self.step + steps
         agent.num_envs = games.num_envs
 
@@ -91,4 +92,5 @@ class Trainer:
                 if metrics:
                     self.log_metrics(self.step, metrics)
             self.maybe_checkpoint(self.step)
-            games.act(turns, agent.act_batch(np.stack([turn.obs for turn in turns])))
+            observations = np.stack([turn.obs for turn in turns])
+            games.act(turns, agent.act_batch(observations, [turn.env_id for turn in turns]))

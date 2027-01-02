@@ -5,7 +5,7 @@ M.materials = {"air", "rock_static", "wood_static", "steel_static", "water", "la
 M.labels = {"Air / erase", "Rock", "Wood", "Steel", "Water", "Lava", "Snow", "Gold"}
 M.entities = {
     {label = "Slime shooter", path = "data/entities/animals/slimeshooter_weak.xml", marker = "S", color = {1, 0.45, 0.45}, enemy = true},
-    {label = "Zombie", path = "data/entities/animals/zombie.xml", marker = "Z", color = {1, 0.45, 0.45}, enemy = true},
+    {label = "Zombie", path = "data/entities/animals/zombie_weak.xml", marker = "Z", color = {1, 0.45, 0.45}, enemy = true},
     {label = "Gold pickup", path = "data/entities/items/pickup/goldnugget_50.xml", marker = "g", color = {1, 0.85, 0.2}, gold = 50},
 }
 
@@ -200,13 +200,40 @@ end
 
 M.goal_progress_scale = 0.01
 M.mines_depth_scale = 1.0
-M.mines_max_steps = 40 * 60 * 60
+M.health_value = 2.0
+M.mines_max_steps = 8 * 60 * 60
 M.mines_rewards = {
     per_step = 0.0, pickup_gold = 0.02, enemy_kill = 0.0, damage_taken = -0.2, goal_reached = 5.0,
+    enemy_damage = 0.5, own_kill = 0.5,
 }
 
-function M.mines_phi(y)
-    return M.mines_depth_scale * y / 512
+M.perk_reward = 1.0
+
+M.mines_door = {885, -25}
+M.holy_starts = {{-677, 1340}, {-450, 1350}}
+M.practice_bomb = {entity = "data/entities/projectiles/bomb.xml", speed = 70, first = 60, every = 600, deepest = 1000}
+M.room_door = {628, 96}
+
+function M.is_mine_room(room)
+    return string.sub(room.name, 1, 4) == "mine"
+end
+
+function M.reported_position(room, x, y)
+    if NoitaRl.world_mines() or not M.is_mine_room(room) then return x, y end
+    return x - M.room_door[1] + M.mines_door[1], y - M.room_door[2] + M.mines_door[2]
+end
+
+function M.depth_phi(room, x, y)
+    local door, outside = M.mines_door, nil
+    if NoitaRl.world_mines() then
+        outside = M.biome_id(BiomeMapGetName(x, y)) == 0
+    else
+        door = M.room_door
+        outside = string.sub(room.name, 1, 7) == "minetop" and y < door[2]
+    end
+    local dx, dy = x - door[1], y - door[2]
+    if outside then dy = -math.sqrt(dx * dx + dy * dy) end
+    return M.mines_depth_scale * dy / 512
 end
 M.biome_keys = {
     "boss_victoryroom", "boss_arena", "coalmine_alt", "holymountain", "excavationsite",

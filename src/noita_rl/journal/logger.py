@@ -1,5 +1,7 @@
 import csv
 import json
+import zlib
+from base64 import b64encode
 from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -14,7 +16,7 @@ _RAY_RIGHT = 0
 _RAY_DOWN_RIGHT = 3
 _RAY_DOWN = 4
 _RAY_LEFT = 8
-_STAIN_BITS = (Stain.WET, Stain.OIL, Stain.ACID, Stain.FIRE)
+_STAIN_BITS = (Stain.WET, Stain.OIL, Stain.TOXIC, Stain.FIRE)
 
 
 class _AppendCsv:
@@ -49,6 +51,8 @@ TRACE_FIELDS = [
     "held_kind",
     "wand_spells",
     "stains",
+    "air",
+    "flight",
     "on_ground",
     "in_workshop",
     "enemies_alive",
@@ -76,13 +80,21 @@ TRACE_FIELDS = [
     "buttons",
     "reason",
     "terminal",
+    "terrain",
 ]
 _TRACE_FLUSH = 256
+_TERRAIN_FRAMES = 16
 
 
 def _stain_names(stains: int) -> str:
     names = [bit.name.lower() for bit in _STAIN_BITS if stains & int(bit)]
     return "+".join(names)
+
+
+def _terrain(packet: AgentPacket) -> str:
+    if packet.steps % _TERRAIN_FRAMES >= _TERRAIN_FRAMES // 4:
+        return ""
+    return b64encode(zlib.compress(bytes(packet.terrain))).decode()
 
 
 def _ray(values: list[float] | tuple[float, ...], index: int) -> float | str:
@@ -142,6 +154,8 @@ EPISODE_FIELDS = [
     "hp",
     "gold",
     "stains",
+    "own_kills",
+    "own_damage",
     "hp_start",
     "hp_end",
     "hp_min",
@@ -232,6 +246,8 @@ class RunLogger:
                     "hp": round(packet.hp, 3),
                     "gold": packet.gold,
                     "stains": _stain_names(packet.stains),
+                    "own_kills": packet.own_kills,
+                    "own_damage": packet.own_damage,
                 }
             )
         self._episodes.write([[row.get(field, "") for field in self._fields]])
@@ -280,6 +296,8 @@ class RunLogger:
             "held_kind": packet.held_kind.name,
             "wand_spells": ",".join(str(spell) for spell in packet.wand_spells if spell),
             "stains": _stain_names(packet.stains),
+            "air": round(packet.air, 3),
+            "flight": round(packet.flight, 3),
             "on_ground": packet.on_ground,
             "in_workshop": packet.in_workshop,
             "enemies_alive": packet.enemies_alive,
@@ -307,6 +325,7 @@ class RunLogger:
             "buttons": "+".join(sorted(packet.buttons)) if packet.buttons else "",
             "reason": packet.reason.name.lower(),
             "terminal": packet.terminal,
+            "terrain": _terrain(packet),
         }
         self._trace_rows.append([row.get(field, "") for field in TRACE_FIELDS])
         if len(self._trace_rows) >= _TRACE_FLUSH:

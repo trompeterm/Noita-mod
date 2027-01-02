@@ -32,27 +32,31 @@ Mines encoding in `agent.lua`:
 
 So `depth ≥ 1` is “in the mountain.” `depth` is **not** “which biome.” Coal Pits, Snowy Depths, and The Work all have large positive `y`. Use `biome_id` for which biome.
 
-Shaping Φ uses `max(0, y) / 512` ([agents.md](../../agents.md) § Mines). That potential keeps increasing down the whole main path if the episode is not cut at a holy mountain.
+Shaping Φ is the depth below the mine entrance over 512, and minus the distance to the entrance in the Forest ([reward.md](../index/reward.md)). That potential keeps increasing down the whole main path if the episode is not cut at a holy mountain.
 
 ## What the packet does not see
 
 | Fact in the game | In the packet? |
 | --- | --- |
-| 16 rays, range 160, 8 hit classes | yes (`rays`, `liquid_rays`, `ray_materials`) |
+| 16 rays, range 512, to rock and to liquid | yes (`rays`, `liquid_rays`) |
+| What a ray hits | no: see the `ChunkMap` row |
+| Air left, flight energy | yes (`air`, `flight`) |
 | Nearby enemies / gold (slots) | yes, player-relative `dx, dy` |
+| Shots in flight within 160 px, and our own bombs | yes, the 6 nearest: relative `dx, dy`, velocity and blast radius |
+| Things on the ground within 160 px | yes, the 6 nearest: relative `dx, dy`, price, whether we can pay it, kind (wand, flask, perk, spell, heal, other), and for a wand what it can do |
 | `biome_id`, `depth`, `y`, hp, gold, mana, stains | yes |
 | `in_workshop` | yes (holy mountain shop) |
 | Held wand spell ids (hashed) | yes |
-| Cave topology beyond 160 px | no |
+| Cave topology beyond 512 px | no |
 | Live 5×5 world materials | mines: `RaytraceSurfaces` air/rock/liquid at 16 px. Skills: editor `room.tiles`. No FFI `ChunkMap` |
 | ChunkMap material ids | no (Lua has no cheap cell read; `CellFactory_GetType` takes a **name**, not `(x,y)`) |
 | Which holy mountain (1st vs 7th) | not a field; infer from `y` / `biome_id` sequence |
-| Perk list, shop prices, collapse curse | no |
+| Which perk or spell lies there, collapse curse | no |
 
 `LuaJIT` FFI `ChunkMap` (Entangled Worlds) is how mods read a dense grid. This tree does not.
 
 ## Materials (packet classes)
 
-`Material` in `spaces.py`: air 1, rock 2, wood 3, steel 4, water 5, lava 6, snow 7, gold 8. The game has hundreds of materials (toxic sludge, acid, teleportatium, brick, …). Rays map names with string heuristics. Brick, acid, and teleportatium are **not** their own classes.
+`Material` in `spaces.py`: air 1, rock 2, wood 3, steel 4, water 5, lava 6, snow 7, gold 8. The game has hundreds of materials (toxic sludge, acid, teleportatium, brick, …). Rays only give distances.
 
-Water + toxic sludge → water (purify). Water + lava → rock. Fire eats wood and coal. Those reactions are the physics; the policy only sees stains and ray classes.
+Water + toxic sludge → water (purify). Water + lava → rock. Fire eats wood and coal. Those reactions are the physics; the policy only sees stains.

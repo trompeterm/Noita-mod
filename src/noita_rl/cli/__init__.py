@@ -10,6 +10,7 @@ from noita_rl.cli.compare_cmd import compare
 from noita_rl.cli.debug import dump_obs, dump_obs_all, headless, mlflow_import, record
 from noita_rl.cli.evaluate_cmd import evaluate
 from noita_rl.cli.level_cmd import level_app
+from noita_rl.cli.map_cmd import map_world
 from noita_rl.cli.ops import (
     mod_settings_export,
     mod_settings_show,
@@ -18,6 +19,7 @@ from noita_rl.cli.ops import (
     settings_show,
 )
 from noita_rl.cli.play_cmd import play
+from noita_rl.cli.replay_cmd import replay
 from noita_rl.cli.rooms import ENCODE_NAMES
 from noita_rl.cli.rooms import bank_cmd as room_bank
 from noita_rl.cli.rooms import encode_room as room_encode
@@ -147,6 +149,8 @@ app.command(benchmark)
 app.command(dump_obs)
 app.command(dump_obs_all)
 app.command(record)
+app.command(replay)
+app.command(map_world, name="map")
 app.command(verify)
 app.command(headless)
 app.command(mlflow_import)

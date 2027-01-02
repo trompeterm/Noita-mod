@@ -5,6 +5,8 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
+from base64 import b64decode
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -13,24 +15,29 @@ import numpy as np
 import torch
 
 from noita_rl.agents.base import Transition
-from noita_rl.agents.ppo import _mean_present, mlp
+from noita_rl.agents.ppo import PpoAgent, _mean_present, aim_blocked, mlp, outlook
 from noita_rl.agents.random_agent import RandomAgent
-from noita_rl.agents.registry import agent_class
+from noita_rl.agents.registry import agent_class, load_agent
 from noita_rl.benchmark import suite, suite_hash
 from noita_rl.catalog.cave import (
     SKILLS,
     Skill,
     air_ratio,
     build_cave,
+    build_mine,
+    build_range,
+    build_wand,
     build_workshop_drill,
     steel_ratio,
 )
 from noita_rl.catalog.curriculum import Curriculum, MixKind, Outcome, StartKind
 from noita_rl.catalog.load import load_course
-from noita_rl.catalog.nre3 import decode, encode, problem
+from noita_rl.catalog.nre3 import Material, Room, decode, encode, problem
 from noita_rl.cli.compare_cmd import grouped_stats, reason_stats
+from noita_rl.cli.replay_cmd import attempt_world, find_attempt
 from noita_rl.combat import (
     ACTION_HEAD_SIZES,
+    ALT_LOAD,
     FIRE_OFF,
     MOVE_RIGHT,
     MOVEMENT_ACTIONS,
@@ -42,6 +49,7 @@ from noita_rl.combat import (
 )
 from noita_rl.curriculum import make_curriculum, sample_task
 from noita_rl.env import CourseEnv
+from noita_rl.env_params import HeadlessEnvParams
 from noita_rl.episode import CourseProgress, step_from_packets
 from noita_rl.game.channel import ACT_FILE, OBS_FILE, FileChannel, button_mask
 from noita_rl.game.dump import (
@@ -53,10 +61,11 @@ from noita_rl.game.dump import (
     probe_findings,
     probe_run_checks,
 )
-from noita_rl.game.exe_patch import PATCHES, patch_exe
+from noita_rl.game.exe_patch import PATCHES, TEXT_ADDRESS, patch_exe, undo_edits
 from noita_rl.game.fixture import build_packet_bytes, self_check
 from noita_rl.game.headless import HeadlessGame
 from noita_rl.game.headless_instance import NoitaInstance
+from noita_rl.game.session import open_headless
 from noita_rl.game.sim import SimGame
 from noita_rl.game.step import StepCommand
 from noita_rl.generator import make_room
@@ -64,19 +73,35 @@ from noita_rl.journal.rows import by_difficulty
 from noita_rl.levels.level import from_room
 from noita_rl.settings import Settings
 from noita_rl.spaces import (
+    BIOMES,
     BUTTONS,
+    DEPTH_INDEX,
+    ENEMY_IN_SIGHT,
+    ENEMY_START,
+    ITEM_FEATURES,
+    ITEM_START,
+    MAP_PATCH,
+    MAP_START,
+    MEMORY_START,
     PACKET_BYTES,
+    RAY_START,
     SENSOR_VECTOR_SIZE,
+    SHOT_FEATURES,
+    SHOT_START,
+    WAND_POWERS,
     AgentPacket,
+    Item,
+    ItemKind,
     Objective,
     Reason,
+    Shot,
     Target,
     parse_packet,
     sensor_vector,
 )
 from noita_rl.training.games import GamePool
 from noita_rl.training.trainer import Trainer
-from noita_rl.world import WORLD_SUITES, parse_stats, world_suite_hash
+from noita_rl.world import WORLD_SUITES, WorldEnv, parse_stats, world_suite_hash
 
 _REWARD_EPS = 1e-6
 _RETURN_EPS = 1e-9
@@ -101,8 +126,11 @@ _GAE_EPS = 1e-5
 _BATCH_ROWS = 64
 _SLOW_STEP_S = 0.05
 _POOL_STEPS = 300
+_MEMORY_END = 40
 _POOL_LEAD = 5
 _TRAIN_STEPS = 400
+_EXPERTS = 4
+_EXPERT_HOLD = 8
 _PARSE_DEPTH = 12.0
 _PARSE_COALMINE = 40
 _DIFFICULTY_BIN = 0.2
@@ -142,12 +170,39 @@ def packet_from_fixture(**kwargs: object) -> AgentPacket:
     return packet
 
 
+def _closed_floor(room: Room) -> bool:
+    above = room.goal.y0 - 1
+    return all(room.tiles[above * room.width + x] != Material.AIR for x in range(room.width))
+
+
 def test_fixture() -> None:
     errors = self_check()
     check("fixture.self_check", not errors, "; ".join(errors))
     raw = build_packet_bytes()
     check("fixture.packet_bytes", len(raw) == PACKET_BYTES, f"len {len(raw)}")
     check("fixture.parse_round_trip", parse_packet(raw).has_goal)
+    packet = parse_packet(raw)
+    check("fixture.own_kills", (packet.own_kills, packet.own_damage) == (2, 1.5))
+    check("fixture.bag", (packet.bag, packet.free_slots) == (1, 2))
+    load = idle_combat_action()
+    load[5] = ALT_LOAD
+    mask = combat_to_wire(load)[0]
+    check("combat.load", mask == 1 << BUTTONS.index("load"), str(mask))
+    check("fixture.wands", packet.wands[:2] == ((0.12, 0, 0, 512, 20), (5.0, 60, 60, 180, 3)))
+    check("fixture.shots", packet.shots == [Shot(30.0, -20.0, -250.0, 100.0, 60, 90, 1)])
+    unshot = np.flatnonzero(sensor_vector(replace(packet, shots=[])) != sensor_vector(packet))
+    check("sensor.shots", unshot.tolist() == list(range(SHOT_START, SHOT_START + SHOT_FEATURES)))
+    ground = Item(-40.0, 5.0, ItemKind.WAND, 230, (12.0, 10, 5, 300, 8))
+    check("fixture.items", packet.items == [ground], str(packet.items))
+    bare = sensor_vector(replace(packet, items=[]))
+    check("sensor.items", not bare[ITEM_START : ITEM_START + ITEM_FEATURES].any())
+    rich = np.flatnonzero(sensor_vector(replace(packet, gold=230)) != sensor_vector(packet))
+    check("sensor.item_affordable", rich.tolist() == [ITEM_START + 4], str(rich))
+    seen = np.flatnonzero(sensor_vector(packet)[MAP_START:]).tolist()
+    check("sensor.map", seen == [0, 2, 1023], str(seen))
+    check("sensor.map_kinds", (*packet.terrain[:4], packet.terrain[-1]) == (2, 0, 1, 0, 2))
+    empty = replace(packet, wands=(packet.wands[0], (0.0,) * 5, *packet.wands[2:]))
+    check("sensor.other_wand", (sensor_vector(empty) != sensor_vector(packet)).sum() == WAND_POWERS)
 
 
 def test_sensor_and_spaces() -> None:
@@ -155,6 +210,12 @@ def test_sensor_and_spaces() -> None:
     vec = sensor_vector(packet)
     check("sensor.dim", vec.shape == (SENSOR_VECTOR_SIZE,))
     check("sensor.finite", bool(np.all(np.isfinite(vec))))
+    for name in ("air", "flight", "x", "y"):
+        changed = sensor_vector(replace(packet, **{name: getattr(packet, name) / 2})) != vec
+        check(f"sensor.{name}", changed.sum() == 1)
+    areas = [sensor_vector(replace(packet, biome_id=biome)) for biome in range(BIOMES)]
+    hot = [area[DEPTH_INDEX + 1 : DEPTH_INDEX + 1 + BIOMES] for area in areas]
+    check("sensor.biome", np.array_equal(hot, np.eye(BIOMES)))
     combat = replace(
         packet_from_fixture(),
         objective=Objective.KILL_ALL,
@@ -348,6 +409,24 @@ def test_load_course_and_config() -> None:
     check("config.num_envs", cfg.num_envs == _TRAIN_NUM_ENVS)
     check("config.world", cfg.headless.world == "mines")
     check("config.fast", cfg.headless.fast)
+    cost = [
+        Settings.from_toml(repo / "configs" / f"transfer_memory_{name}.toml").headless.own_blast
+        for name in ("shop", "blast", "blast_high")
+    ]
+    check("config.own_blast", cost[0] == 0.0 and cost[0] < cost[1] < cost[2], str(cost))
+
+
+def _way_down(room: Room) -> bool:
+    todo, seen = [room.spawn - 1], {room.spawn - 1}
+    while todo:
+        cell = todo.pop()
+        if cell // room.width >= room.goal.y0:
+            return True
+        for near in (cell - 1, cell + 1, cell - room.width, cell + room.width):
+            if near not in seen and room.tiles[near] in (Material.AIR, Material.WATER):
+                seen.add(near)
+                todo.append(near)
+    return False
 
 
 def test_catalog() -> None:
@@ -366,6 +445,20 @@ def test_catalog() -> None:
                     and _AIR_RATIO_LO <= air_ratio(room.tiles) <= _AIR_RATIO_HI,
                     f"steel={steel_ratio(room.tiles):.3f} air={air_ratio(room.tiles):.3f}",
                 )
+    for d in range(4):
+        mines = [build_mine(difficulty=d, seed=seed) for seed in range(100)]
+        check(f"mine.d{d}.legal", all(problem(room) is None for room in mines))
+        check(f"mine.d{d}.way_down", all(_way_down(room) for room in mines))
+        ranges = [build_range(difficulty=d, seed=seed) for seed in range(100)]
+        check(f"range.d{d}.legal", all(problem(room) is None for room in ranges))
+        check(f"range.d{d}.enemies", all(len(room.objects) == d + 1 for room in ranges))
+        wands = [build_wand(difficulty=d, seed=seed) for seed in range(100)]
+        check(f"wand.d{d}.legal", all(problem(room) is None for room in wands))
+        check(
+            f"wand.d{d}.shuffled",
+            {room.name[-2] in "123" for room in wands if "_far_" in room.name} == {True, False},
+        )
+        check(f"wand.d{d}.closed_floor", all(_closed_floor(room) for room in wands if room.goal))
     big = build_cave(skill=Skill.GAP, difficulty=3, seed=42)
     check("cave.nre3", big.width == _CAVE_BIG_WIDTH and encode(big).startswith("NRE3:"))
     a = build_cave(skill=Skill.LAVA, difficulty=2, seed=1)
@@ -461,6 +554,64 @@ def test_world_seed() -> None:
     check("gym.world_seed_new", env.reset()[1]["seed"] != first["seed"])
 
 
+def test_holy_starts() -> None:
+    params = HeadlessEnvParams(world="mines", holy_every=4)
+    games = [open_headless(_scratch, _scratch / "holy", params, index=i).game for i in range(8)]
+    spots = [game._instance.holy for game in games]
+    check("headless.holy_every", spots == [True, False, False, False] * 2, str(spots))
+    off = open_headless(_scratch, _scratch / "holy", HeadlessEnvParams(world="mines"), index=0)
+    check("headless.holy_off", not off.game._instance.holy)
+    both = HeadlessEnvParams(world="mines", holy_every=4, bomb_every=4)
+    games = [open_headless(_scratch, _scratch / "holy", both, index=i).game for i in range(8)]
+    spots = [(game._instance.holy, game._instance.bomb) for game in games]
+    expected = [(True, False), (False, False), (False, False), (False, True)] * 2
+    check("headless.bomb_every", spots == expected, str(spots))
+    check("headless.bomb_off", not off.game._instance.bomb)
+
+
+def test_stall_limit() -> None:
+    env = CourseEnv(SimGame(_scratch / "stall"), action_repeat=4, stall_limit=3)
+    env.reset(seed=0)
+    still = np.zeros(len(env.action_space.nvec), dtype=np.int64)
+    ends = [env.step(still)[3:] for _ in range(3)]
+    check("gym.stall_waits", not ends[0][0] and not ends[1][0])
+    check("gym.stall_ends", ends[2][0] and ends[2][1]["reason"] == "stalled")
+    env.reset()
+    check("gym.stall_resets", not env.step(still)[3])
+
+
+def test_end_costs() -> None:
+    totals = {}
+    for costs in ({}, {"death_cost": 1.0, "move_cost": 0.001, "stall_cost": 2.0}):
+        for end in (Reason.DIED, Reason.TIMEOUT, None):
+            game = SimGame(_scratch / "costs")
+            env = CourseEnv(game, action_repeat=4, stall_limit=3, **costs)
+            env.reset(seed=0)
+            still = np.zeros(len(env.action_space.nvec), dtype=np.int64)
+            total = env.step(still)[1]
+            if end is None:
+                total += env.step(still)[1] + env.step(still)[1]
+            else:
+                step = game.step
+                game.step = lambda command, step=step, end=end: replace(
+                    step(command), terminal=True, reason=end
+                )
+                total += env.step(still)[1]
+            totals[bool(costs), end] = total
+    extra = [round(totals[True, end] - totals[False, end], 6) for end in (2, 4, None)]
+    check("gym.end_costs", extra == [-1.002, -0.002, -2.002], str(extra))
+
+
+def test_world_memory() -> None:
+    course = CourseEnv(SimGame(_scratch / "course"), action_repeat=4)
+    world = WorldEnv(SimGame(_scratch / "world"), action_repeat=4)
+    right = combat_from_buttons(("right",))
+    seen = [(course.reset()[0], world.reset()[0])]
+    seen += [(course.step(right)[0], world.step(right)[0]) for _ in range(40)]
+    check("world.memory", all(np.array_equal(a, b) for a, b in seen))
+    check("world.memory_fills", seen[-1][1][MEMORY_START:MAP_START].sum() > 1)
+
+
 def test_crash_count() -> None:
     game = HeadlessGame(NoitaInstance(_scratch / "game", _scratch / "crash", []))
     game.restarts = 3
@@ -471,6 +622,26 @@ def test_crash_count() -> None:
         game.step(StepCommand(repeat=1))
         counts.append(game.restarts)
     check("headless.crashes_in_a_row", counts == [3, 0], str(counts))
+
+
+def test_replay() -> None:
+    env = CourseEnv(SimGame(_scratch / "replay"), random_world=True, rng_seed=3)
+    seeds = [env.reset()[1]["seed"] for _ in range(2)]
+    header = "step,env,steps,terminal,x,y,move,vert,aim_bin,aim_r,fire,alt,wand,shop"
+    ends = [(3, 4, False), (0, 4, False), (3, 8, True), (3, 4, False), (3, 8, False)]
+    ends += [(3, 8, False), (3, 4, False)]
+    rows = [
+        f"{step},{env_id},{steps},{terminal},{step}.0,0.0,2,0,0,0,0,0,0,0"
+        for step, (env_id, steps, terminal) in enumerate(ends, 1)
+    ]
+    trace = _scratch / "replay.csv"
+    trace.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+    attempt = find_attempt(trace, 5)
+    check("replay.attempt", (attempt.env_id, attempt.number) == (3, 2))
+    check("replay.moves", [move.step for move in attempt.moves] == [4, 5, 6])
+    check("replay.world", attempt_world(attempt.env_id, attempt.number) == seeds[1])
+    env.reset(options={"world_seed": seeds[0]})
+    check("replay.world_set", env.game.world_seed == seeds[0])
 
 
 def test_workshop_step() -> None:
@@ -617,12 +788,32 @@ def test_ppo_batch() -> None:
     obs = np.stack([sensor_vector(packet_from_fixture())] * _BATCH_ROWS)
     obs[::2] = sensor_vector(replace(packet_from_fixture(), in_workshop=True))
     obs[1::2] = sensor_vector(replace(packet_from_fixture(), in_workshop=False))
-    actions = agent.act_batch(obs)
+    actions = agent.act_batch(obs, range(len(obs)))
     shop, combat = actions[::2], actions[1::2]
     check("ppo.batch_legal", all(env.action_space.contains(row) for row in actions))
     check("ppo.batch_shop", not shop[:, :SHOP_HEAD_INDEX].any())
     check("ppo.batch_combat", not combat[:, SHOP_HEAD_INDEX].any())
     check("ppo.batch_aim", not combat[combat[:, 4] == FIRE_OFF][:, 2:4].any())
+    env.close()
+
+
+def test_aim_blocked() -> None:
+    ahead = [Target(20.0, -30.0, 1.0), Target(40.0, 0.0, 1.0)]
+    kinds = {"second": (1, 2 + ENEMY_IN_SIGHT), "none": (1, 2), "both": (5, 6)}
+    allowed = {}
+    for name, enemy_kinds in kinds.items():
+        packet = replace(packet_from_fixture(), enemies=ahead, enemy_kinds=enemy_kinds)
+        blocked = aim_blocked(torch.as_tensor(sensor_vector(packet))[None, :])[0]
+        allowed[name] = [i for i in range(24) if not blocked[i]]
+    check("ppo.aim_second", allowed["second"] == [0, 1, 23], str(allowed["second"]))
+    check("ppo.aim_nearest", allowed["both"] == [19, 20, 21], str(allowed["both"]))
+    check("ppo.aim_free", len(allowed["none"]) == len(range(24)))
+    env = _sim_env(_scratch / "aim", 4)
+    agent = agent_class("ppo")(env.observation_space, env.action_space, {}, 0)
+    packet = replace(packet_from_fixture(), enemies=ahead, enemy_kinds=kinds["second"])
+    actions = agent.act_batch(np.stack([sensor_vector(packet)] * 200), range(200))
+    fired = actions[actions[:, 4] != FIRE_OFF]
+    check("ppo.aim_sampled", set(fired[:, 2].tolist()) == {0, 1, 23})
     env.close()
 
 
@@ -633,6 +824,27 @@ def test_ppo_empty_slots() -> None:
     present = (slots[:, :, 2:3] > 0).float()
     expected = (encoder(slots) * present).sum(dim=1) / present.sum(dim=1).clamp(min=1)
     check("ppo.empty_slots", torch.allclose(_mean_present(encoder, slots), expected, atol=1e-5))
+
+
+def test_ppo_attention() -> None:
+    env = _sim_env(_scratch / "attention", 4)
+    agents = [
+        agent_class("ppo")(
+            env.observation_space, env.action_space, {"hidden": 32, "attention": attention}, 0
+        )
+        for attention in (False, True)
+    ]
+    mean, attending = (agent.encoder for agent in agents)
+    obs = torch.randn(_BATCH_ROWS, env.observation_space.shape[0])
+    obs[0, ENEMY_START:RAY_START] = 0.0
+    start = attending(obs)
+    check("ppo.attention_starts_as_mean", torch.allclose(mean(obs), start, atol=1e-5))
+    start.square().sum().backward()
+    learnt = [p.grad for p in attending.queries.parameters()]
+    check("ppo.attention_learns", all(g.isfinite().all() and g.any() for g in learnt))
+    agents[1].optimizer.step()
+    check("ppo.attention_used", not torch.allclose(attending(obs), start, atol=1e-3))
+    env.close()
 
 
 def test_ppo_uneven_games() -> None:
@@ -652,6 +864,233 @@ def test_ppo_uneven_games() -> None:
     check("ppo.uneven_ready", ready == [False] * 7 + [True], str(ready))
     check("ppo.uneven_uses_all", agent.update()["batch_steps"] == len(ready))
     check("ppo.uneven_keeps_none", not agent.ready_to_update() and not agent._take_windows())
+    env.close()
+
+
+def test_ppo_memory() -> None:
+    env = _sim_env(_scratch / "memory", 4)
+    config = {"hidden": 32, "num_steps": 100, "epochs": 1, "memory": True}
+    agent = agent_class("ppo")(env.observation_space, env.action_space, config, 0)
+    agent.num_envs = 2
+    obs = np.random.default_rng(0).normal(size=(2, env.observation_space.shape[0]))
+    obs = obs.astype(np.float32)
+    for step in range(100):
+        actions = agent.act_batch(obs, [0, 1])
+        for env_id in (0, 1):
+            ended = env_id == 0 and step == _MEMORY_END
+            played = Transition(
+                obs[env_id],
+                actions[env_id],
+                0.0,
+                obs[env_id],
+                ended,
+                truncated=False,
+                env_id=env_id,
+            )
+            agent.observe(played)
+    windows = agent._take_windows()
+    acted = torch.stack([step.info["memory"][1] for window in windows for step in window])
+    check("ppo.memory_resets", not windows[0][_MEMORY_END + 1].info["memory"][0].any())
+    batch = agent._flatten(windows)
+    everything = batch.recall(np.arange(len(batch.chunks)))
+    replayed = agent._remember(agent.encoder(batch.obs), *everything)
+    check("ppo.memory_replay", torch.allclose(acted[-1], replayed[-1], atol=0.05))
+    check("ppo.memory_differs", not torch.allclose(acted[100], acted[-1], atol=1e-3))
+    env.close()
+
+
+def test_ppo_map() -> None:
+    env = _sim_env(_scratch / "map", 4)
+    agent = agent_class("ppo")(env.observation_space, env.action_space, {"hidden": 32}, 0)
+    obs = np.random.default_rng(0).normal(size=(4, env.observation_space.shape[0]))
+    obs = obs.astype(np.float32)
+    obs[:, MAP_START:] = 0.0
+    walls = obs.copy()
+    walls[:, MAP_START:] = np.random.default_rng(1).integers(3, size=walls[:, MAP_START:].shape) / 2
+    clear, seen = (agent._normalize(rows, update=False) for rows in (obs, walls))
+    check("ppo.map_raw", np.array_equal(seen[:, MAP_START:].numpy(), walls[:, MAP_START:]))
+    check("ppo.map_silent", torch.equal(agent.encoder(clear), agent.encoder(seen)))
+    for _ in range(2):
+        agent.optimizer.zero_grad()
+        agent.encoder(seen).sum().backward()
+        agent.optimizer.step()
+    check("ppo.map_learns", all(p.grad.any() for p in agent.encoder.map.parameters()))
+    check("ppo.map_used", not torch.allclose(agent.encoder(clear), agent.encoder(seen)))
+    env.close()
+
+
+def _expert_moves(agent: PpoAgent, rows: np.ndarray, *, explore: bool) -> np.ndarray:
+    agent.start_episode()
+    return np.stack([agent.act(obs, explore=explore, env_ids=[0, 1], frozen=True) for obs in rows])
+
+
+def _expert_update(agent: PpoAgent, rows: np.ndarray) -> dict[str, float]:
+    agent.num_envs = 2
+    rewards = np.random.default_rng(1).normal(size=len(rows))
+    for step, (obs, reward) in enumerate(zip(rows, rewards, strict=True)):
+        actions = agent.act_batch(obs, [0, 1])
+        for env_id in (0, 1):
+            played = Transition(
+                obs[env_id],
+                actions[env_id],
+                float(reward),
+                obs[env_id],
+                terminated=env_id == 0 and step == _EXPERT_HOLD,
+                truncated=False,
+                env_id=env_id,
+            )
+            agent.observe(played)
+    return agent.update()
+
+
+_PLAIN = {"hidden": 32, "num_steps": _MEMORY_END, "epochs": 2, "memory": True}
+_ROUTED = {**_PLAIN, "experts": _EXPERTS, "expert_width": 32}
+
+
+def _expert_rows(env: CourseEnv) -> np.ndarray:
+    rows = np.random.default_rng(0).normal(size=(_MEMORY_END, 2, env.observation_space.shape[0]))
+    return rows.astype(np.float32)
+
+
+def test_ppo_experts() -> None:
+    env = _sim_env(_scratch / "experts", 4)
+    plain_config, config, rows = _PLAIN, _ROUTED, _expert_rows(env)
+
+    def make(settings: dict[str, object]) -> PpoAgent:
+        return agent_class("ppo")(env.observation_space, env.action_space, settings, 0)
+
+    plain, fresh = make(plain_config), make(config)
+    sampled = _expert_moves(plain, rows, explore=True)
+    check(
+        "ppo.experts_start_as_plain",
+        np.array_equal(sampled, _expert_moves(fresh, rows, explore=True)),
+    )
+    plain.save(_scratch / "experts" / "plain")
+    loaded = load_agent(_scratch / "experts" / "plain", env.observation_space, env.action_space)
+    check("ppo.experts_old_save", loaded.experts is None)
+    late = make(config)
+    late.load_weights(_scratch / "experts" / "plain")
+    greedy = _expert_moves(plain, rows, explore=False)
+    check(
+        "ppo.experts_on_old_save", np.array_equal(greedy, _expert_moves(late, rows, explore=False))
+    )
+    torch.manual_seed(0)
+    for expert in late.experts:
+        torch.nn.init.normal_(expert[-1].weight, std=4.0)
+    torch.nn.init.constant_(late.router.bias[0], 50.0)
+    check("ppo.experts_used", not np.array_equal(greedy, _expert_moves(late, rows, explore=False)))
+    late.knocked = {1, 2, 3}
+    check(
+        "ppo.experts_others_off",
+        not np.array_equal(greedy, _expert_moves(late, rows, explore=False)),
+    )
+    late.knocked = {0}
+    check("ppo.experts_knocked", np.array_equal(greedy, _expert_moves(late, rows, explore=False)))
+    late.knocked, late.shuffled = set(), True
+    _expert_moves(late, rows, explore=False)
+    check("ppo.experts_shuffle_one", late.controls == {0: 0, 1: 0}, str(late.controls))
+    mixed = make(config)
+    mixed.shuffled = True
+    mixed.start_episode()
+    seen = []
+    for obs in rows:
+        mixed.act(obs[:1], env_ids=[0], frozen=True)
+        seen.append((mixed._routes[0][1], mixed.controls[0]))
+    own, control = zip(*seen, strict=True)
+    kept = all(control[t] == control[t - 1] for t in range(1, len(own)) if own[t] == own[t - 1])
+    drawn = all(control[t] in own[: t + 1] for t in range(len(own)))
+    check("ppo.experts_shuffle_keeps_timing", kept and drawn and len(set(own)) > 1, str(seen))
+    env.close()
+
+
+def test_ppo_experts_learn() -> None:
+    env = _sim_env(_scratch / "experts_learn", 4)
+    plain_config, config, rows = _PLAIN, _ROUTED, _expert_rows(env)
+
+    def make(settings: dict[str, object]) -> PpoAgent:
+        return agent_class("ppo")(env.observation_space, env.action_space, settings, 0)
+
+    learner = make({**config, "switch_cost": 0.1, "balance": 0.1})
+    before = [p.clone() for p in (*learner.experts.parameters(), *learner.router.parameters())]
+    learner.act(rows[0], env_ids=[0, 1])
+    check("ppo.experts_act_learns_stats", learner._rms.count > 1)
+    learner.start_episode()
+    learner.observe = lambda played, observe=learner.observe: (
+        observe(played),
+        lives.append(played),
+    )
+    lives: list[Transition] = []
+    metrics = _expert_update(learner, rows)
+    first = [played.info["expert"][0] for played in lives if played.env_id == 0]
+    check(
+        "ppo.experts_new_life",
+        first[_EXPERT_HOLD + 1] == -1 and min(first[1 : _EXPERT_HOLD + 1]) >= 0,
+    )
+    after = [*learner.experts.parameters(), *learner.router.parameters()]
+    moved = [not torch.equal(a, b) for a, b in zip(before, after, strict=True)]
+    check("ppo.experts_learn", all(moved), str(moved))
+    shares = sum(metrics[f"router/share_{index}"] for index in range(_EXPERTS))
+    check("ppo.experts_metrics", abs(shares - 1.0) < _GAE_EPS and "router/switch" in metrics)
+    held = make({**config, "expert_hold": _EXPERT_HOLD})
+    held.start_episode()
+    routes = []
+    for obs in rows[: 3 * _EXPERT_HOLD]:
+        held.act(obs[:1], env_ids=[0], frozen=True)
+        routes.append(held._routes[0])
+    chose = [route[2] for route in routes]
+    same = all(route[1] == routes[t - t % _EXPERT_HOLD][1] for t, route in enumerate(routes))
+    check("ppo.experts_hold", chose == ([True] + [False] * (_EXPERT_HOLD - 1)) * 3 and same)
+    check("ppo.experts_hold_learns", np.isfinite(_expert_update(held, rows)["policy_loss"]))
+    one = make({**plain_config, "experts": 1, "expert_width": 32 * _EXPERTS})
+    sizes = [sum(p.numel() for p in agent.experts.parameters()) for agent in (one, learner)]
+    check("ppo.experts_one_size", one.router is None and abs(sizes[0] / sizes[1] - 1) < 0.02)  # noqa: PLR2004
+    check("ppo.experts_one_learns", np.isfinite(_expert_update(one, rows)["policy_loss"]))
+    env.close()
+
+
+def _outlook_window() -> list[Transition]:
+    steps = []
+    health, dealt = 1.0, 0.0
+    for t in range(300):
+        before, after = np.zeros((2, 15), dtype=np.float32)
+        before[2], before[14] = health, t / 512
+        health -= {70: 0.25, 99: 0.75}.get(t, 0.0)
+        info = {"own_damage": dealt}
+        dealt += {40: 0.5, 120: 0.25}.get(t, 0.0)
+        after[2], after[14] = health, (t + 1) / 512
+        died, cut = {99: (True, False), 199: (False, True)}.get(t, (False, False))
+        steps.append(Transition(before, before, 0.0, after, died, cut, info))
+        if died or cut:
+            health, dealt = 1.0, 0.0
+    return steps
+
+
+def test_ppo_foresight() -> None:
+    goals, known = outlook(_outlook_window())
+    check("ppo.foresight_lost", np.allclose(goals[[6, 7, 36, 71], 2], [0.0, 0.25, 1.0, 0.75]))
+    check("ppo.foresight_near", np.allclose(goals[[62, 63, 70, 71], 0], [0.0, 0.25, 0.25, 0.0]))
+    check("ppo.foresight_dealt", np.allclose(goals[[8, 9, 40, 41], 4], [0.0, 0.5, 0.5, 0.0]))
+    check("ppo.foresight_dealt_next", np.allclose(goals[[99, 100, 121], 5], [0.0, 0.25, 0.0]))
+    check("ppo.foresight_depth", np.allclose(goals[[0, 0, 90], [6, 8, 8]] * 512, [8, 64, 10]))
+    check("ppo.foresight_death_known", bool(known[:100].all()))
+    check("ppo.foresight_cut", bool(known[136, 2]) and not known[137:200, 2].any())
+    check("ppo.foresight_window_end", bool(known[292, 0]) and not known[293:].any())
+    env = _sim_env(_scratch / "foresight", 4)
+    config = {"hidden": 32, "num_steps": 128, "epochs": 4, "memory": True, "foresight": 0.3}
+    agent = agent_class("ppo")(env.observation_space, env.action_space, config, 0)
+    obs = np.random.default_rng(0).normal(size=(129, env.observation_space.shape[0]))
+    obs = obs.astype(np.float32)
+    for step in range(128):
+        action = agent.act_batch(obs[step : step + 1], [0])[0]
+        info = {"own_damage": 0.0}
+        agent.observe(
+            Transition(
+                obs[step], action, 0.0, obs[step + 1], terminated=False, truncated=False, info=info
+            )
+        )
+    before = agent.foresight.weight.clone()
+    stats = agent.update()
+    check("ppo.foresight_learns", not torch.equal(before, agent.foresight.weight), str(stats))
     env.close()
 
 
@@ -699,7 +1138,10 @@ def test_trainer() -> None:
     check("trainer.steps", trainer.step >= _TRAIN_STEPS)
     check("trainer.saved", (output / "latest" / "agent.json").is_file())
     with (output / "trace.csv").open(encoding="utf-8") as file:
-        check("trainer.trace", len(list(csv.DictReader(file))) == trainer.step)
+        rows = list(csv.DictReader(file))
+    check("trainer.trace", len(rows) == trainer.step)
+    maps = [zlib.decompress(b64decode(row["terrain"])) for row in rows if row["terrain"]]
+    check("trainer.trace_map", bool(maps) and all(len(cells) == MAP_PATCH**2 for cells in maps))
     with (output / "metrics.csv").open(encoding="utf-8") as file:
         rates = [float(row["value"]) for row in csv.DictReader(file) if row["key"] == "lr"]
     check("trainer.lr_falls", rates[-1] < rates[0] / 2, f"{rates[0]} to {rates[-1]}")
@@ -770,6 +1212,12 @@ def test_exe_patch() -> None:
     patched = patch_exe(exe, PATCHES)
     check("exe_patch.size", len(patched) == len(exe))
     check("exe_patch.applied", not any(old in patched for old in originals))
+    memory = bytearray(patched)
+    for address, before, after in undo_edits(exe, PATCHES):
+        at = address - TEXT_ADDRESS
+        if memory[at : at + len(before)] == before:
+            memory[at : at + len(before)] = after
+    check("exe_patch.undone", bytes(memory) == exe)
     for label, wrong in (("missing", b"another build"), ("ambiguous", exe + exe)):
         try:
             patch_exe(wrong, ["nowait"])
@@ -824,13 +1272,25 @@ def main() -> int:
     test_agents()
     test_ppo_update()
     test_ppo_batch()
+    test_aim_blocked()
     test_ppo_empty_slots()
+    test_ppo_attention()
     test_ppo_uneven_games()
+    test_ppo_memory()
+    test_ppo_foresight()
+    test_ppo_map()
+    test_ppo_experts()
+    test_ppo_experts_learn()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()
     test_world_seed()
+    test_holy_starts()
+    test_stall_limit()
+    test_end_costs()
+    test_world_memory()
     test_crash_count()
+    test_replay()
     test_workshop_step()
     test_channel_lockstep()
     test_file_channel_roundtrip()

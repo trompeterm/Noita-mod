@@ -17,6 +17,7 @@ def run_episodes(
     results = []
     for episode in range(1, episodes + 1):
         obs, _ = env.reset(options={"room": room_fixed} if room_fixed else None)
+        agent.start_episode()
         episode_return = 0.0
         length = 0
         while True:

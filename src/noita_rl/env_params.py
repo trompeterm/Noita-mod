@@ -12,6 +12,19 @@ class HeadlessEnvParams:
     overlay: bool = False
     gpu: str = ""
     fast: bool = False
+    stall_limit: int = 0
+    room_every: int = 2
+    fight: bool = False
+    health: bool = False
+    fair: bool = False
+    heal: bool = False
+    shop: bool = False
+    own_blast: float = 0.0
+    death_cost: float = 0.0
+    move_cost: float = 0.0
+    stall_cost: float = 0.0
+    holy_every: int = 0
+    bomb_every: int = 0
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:

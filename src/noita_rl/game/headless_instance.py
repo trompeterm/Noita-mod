@@ -18,12 +18,13 @@ if TYPE_CHECKING:
 
     from noita_rl.game.modsettings import Value
 
-from noita_rl.game.exe_patch import PATCHES, patch_exe
+from noita_rl.game.exe_patch import PATCHES, patch_exe, undo_edits
 from noita_rl.game.provision import provision
 
 MOD_SOURCE = Path(__file__).resolve().parents[3] / "game" / "mod"
 SKIP = {"mods", "save00", "save_shared", "logger.txt", "crashes"}
 GAMEMODE_INDEX = 4
+DRAW_OFF = ("nodraw", "noswap", "notiles")
 
 
 class NoitaInstance:
@@ -43,6 +44,15 @@ class NoitaInstance:
         prefix_template: Path | None = None,
         gpu: str = "",
         fast: bool = False,
+        fight: bool = False,
+        health: bool = False,
+        fair: bool = False,
+        heal: bool = False,
+        shop: bool = False,
+        own_blast: float = 0.0,
+        holy: bool = False,
+        bomb: bool = False,
+        map_view: bool = False,
         log: "Callable[[str], None]" = print,
     ) -> None:
         self.game_dir = Path(game_dir)
@@ -56,6 +66,15 @@ class NoitaInstance:
         self.world_frames: int | None = None
         self.gpu = gpu
         self.fast = fast
+        self.fight = fight
+        self.health = health
+        self.fair = fair
+        self.heal = heal
+        self.shop = shop
+        self.own_blast = own_blast
+        self.holy = holy
+        self.bomb = bomb
+        self.map_view = map_view
         self.mod_source = Path(mod_source)
         self.shared = self.workdir.parent / "noita_rl_shared"
         self.prefix_template = Path(prefix_template or self.shared / "wine_prefix_template")
@@ -144,6 +163,15 @@ class NoitaInstance:
             raise RuntimeError(msg)
         (mod / "mod.xml").write_text(unrestricted, encoding="utf-8")
         extra: dict[str, Value] = {"noita_rl.channel": ".", "noita_rl.world": self.world}
+        extra["noita_rl.fight"] = self.fight
+        extra["noita_rl.health"] = self.health
+        extra["noita_rl.fair"] = self.fair
+        extra["noita_rl.heal"] = self.heal
+        extra["noita_rl.shop"] = self.shop
+        extra["noita_rl.own_blast"] = float(self.own_blast)
+        extra["noita_rl.holy"] = self.holy
+        extra["noita_rl.bomb"] = self.bomb
+        extra["noita_rl.map_view"] = self.map_view
         if self.world_seed is not None:
             extra["noita_rl.world_seed"] = float(self.world_seed)
         if self.world_frames is not None:
@@ -229,6 +257,26 @@ class NoitaInstance:
 
     def running(self) -> bool:
         return self._wine is not None and self._wine.poll() is None
+
+    def _noita_pid(self) -> int:
+        for comm in Path("/proc").glob("[0-9]*/comm"):
+            with contextlib.suppress(OSError):
+                process = comm.parent
+                if comm.read_text() == "noita.exe\n" and (process / "cwd").samefile(self.game):
+                    return int(process.name)
+        msg = f"No running noita.exe in {self.game}"
+        raise RuntimeError(msg)
+
+    def start_drawing(self) -> None:
+        edits = undo_edits((self.game_dir / "noita.exe").read_bytes(), DRAW_OFF)
+        with Path(f"/proc/{self._noita_pid()}/mem").open("r+b", buffering=0) as memory:
+            for address, old, new in edits:
+                memory.seek(address)
+                if memory.read(len(old)) != old:
+                    msg = f"Can't switch drawing on: unexpected code at {address:#x}"
+                    raise RuntimeError(msg)
+                memory.seek(address)
+                memory.write(new)
 
     def close(self) -> None:
         if self._wine is not None:

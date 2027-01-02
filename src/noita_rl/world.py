@@ -15,7 +15,8 @@ from noita_rl.combat import (
 )
 from noita_rl.episode import CourseProgress, episode_info, step_from_packets
 from noita_rl.game.step import StepCommand
-from noita_rl.spaces import SENSOR_VECTOR_SIZE, sensor_vector
+from noita_rl.spaces import SENSOR_VECTOR_SIZE
+from noita_rl.visits import Visits
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -113,6 +114,7 @@ class WorldEnv(gym.Env):
             -np.inf, np.inf, shape=(SENSOR_VECTOR_SIZE,), dtype=np.float32
         )
         self._packet = None
+        self._visits = Visits()
         self._needs_reset = True
         self._progress = CourseProgress(room=1)
 
@@ -143,11 +145,12 @@ class WorldEnv(gym.Env):
         self.game.world_frames = self.seconds * _WORLD_FPS
         packet = self.game.reset(world_seed=world_seed)
         self._packet = packet
+        self._visits.begin(packet)
         self._needs_reset = False
         info = episode_info(packet, self._progress)
         info["room_name"] = f"world_s{world_seed}"
         info["world_seed"] = world_seed
-        return sensor_vector(packet), info
+        return self._visits.observation(packet), info
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         if self._needs_reset:
@@ -166,14 +169,16 @@ class WorldEnv(gym.Env):
             self._needs_reset = True
             info = episode_info(previous, self._progress)
             info.update(reason="crash", is_success=False, world={})
-            return sensor_vector(previous), 0.0, False, True, info
+            return self._visits.observation(previous), 0.0, False, True, info
         result = step_from_packets(previous, packet, self._progress)
         self._packet = packet
         self._needs_reset = result.needs_reset
         if result.needs_reset:
             result.info["world"] = self.stats()
         result.info["world_seed"] = self.world_seed
-        return result.obs, result.reward, result.terminated, result.truncated, result.info
+        self._visits.add(packet)
+        obs = self._visits.observation(packet)
+        return obs, result.reward, result.terminated, result.truncated, result.info
 
     def close(self) -> None:
         self._needs_reset = True

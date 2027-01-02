@@ -73,7 +73,7 @@ sbatch -N2 --ntasks-per-node=1 --cpus-per-task=72 --mem=100G --time=1-00:00:00 -
 
 `PER_NODE` sets how many runs share a node (default 2). Ask for the memory and cores of all of them together, with the sizes above. If a node runs out of memory, Slurm kills games in every run on it. Take only the nodes you need, because the others can't use them until the whole job ends.
 
-For fast Mines runs of 16 games, take a whole node with `PER_NODE=4` and `--mem=240G`. That gave about 1,850 steps/s per node, compared to 1,080 with two runs. A fifth run adds almost nothing and slows the others. See [systems.md](systems.md#runs-per-node).
+With fast Mines runs of 16 games that continue from a trained memory agent, `PER_NODE=5` on a whole node gives the most moves in total: about 840 steps/s, compared to 440 with two runs under the older code. Each run is then about a quarter slower than it is with two per node, and the five used 170 GB after five minutes, so ask for `--mem=340G`. Runs from a new agent with `ppo_mines.toml` were fastest with `PER_NODE=4` and `--mem=240G`: about 1,850 steps/s per node, compared to 1,080 with two runs, and a fifth run added almost nothing. See [systems.md](systems.md#runs-per-node).
 
 The job's log says when each line starts and ends. A run's own log is `output/jobs/<job>-<line>.out`. `scancel` saves `latest/` in every run and starts no more lines.
 
@@ -101,7 +101,9 @@ Without a trainer, 35 fast games reach 3,800 steps/s on `skills`. The trainer's 
 | `nowait` | `0xddb9cd` | No wait for the rest of 1/60 s. The physics step stays 1/60 s |
 | `noswap`, `nodraw` | `0xdd9450`, `0xddbe2a` | No drawing. The lists of things to draw are still emptied (`0xf06e20`): left alone they grow 11 KB per frame |
 | `inline` | `0x84c255`, `0x84c1e0` | The thread pool's tasks run at once on the main thread. Do not drop the second one: nobody waits for those tasks, and at this speed the game then crashes, probably because they overwrite the next frame's work |
-| `notiles` | `0x723650` | Visible cells are not coloured. Two kinds of particles that used that picture look in the world instead |
+| `notiles` | `0x723650` | Visible cells are not coloured |
+| `lookups` | `0x7138db`, `0x45cd67` | Two kinds of particles that used that picture look in the world instead. `replay` keeps this on when it draws, or the game would change. The code sits in the function that `noprofiler` turns off |
+| `tilerandom` | `0x723564`, `0x72363d`, `0x45cd91` | Colouring the cells can't change the random numbers or the clock. Only matters when `replay` draws |
 | `light` | `0x6f1f0c` | Light and fog are updated on the main thread. They must be: the player code reads them |
 | `fastgrid`, `sqrt` | `0x864060`, `0x44a410` | Same results with faster instructions |
 | `nosound`, `noprofiler`, `noevents` | `0x47a852`, `0x45cd50`, `0xddbfb5` | No sound, no internal profiler, no window events |
@@ -118,6 +120,8 @@ Each run under `output/runs/<timestamp>-<kind>-<labels>/` (or the team copy in `
 | Metrics on a saved agent | `CHECKPOINT=.../latest EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate` → `{run}/episodes.csv` |
 | Random held-out | `AGENT=random EPISODES=50 EXTRA='--held-out' sbatch rosie evaluate` |
 | Watch a trained agent (MP4) | `CHECKPOINT=.../latest COURSE=flat EXTRA='--video --steps 2000' sbatch rosie record` → `{run}/record.mp4` |
+| Picture of a whole world (PNG) | `SEED=<world seed> sbatch rosie map` → `{run}/map_<seed>_<left>_<top>.png`, 1 pixel per world pixel, without darkness or light. It covers the start, the mine and the first holy mountain (`EXTRA='--left -900 --top -500 --columns 7 --rows 8'`, in tiles of 400 x 220) and takes about 4 minutes. Enemies are awake while the camera passes, so small things can differ from the start of an attempt |
+| Film a moment of a past fast Mines run (MP4) | `RUN_DIR=<run folder> STEP=<step in its trace.csv> sbatch rosie replay` → `{run}/replay.mp4`. It plays that attempt's logged moves in its own world, stops if a position differs from the log (drawing can still change some games: 4 of 7 films stopped early in the last test), switches drawing on shortly before the part it films, and films 30 s before to 10 s after (`EXTRA='--before 900 --after 300'`, in moves). Runs before #17 can't be played again |
 | Room layout oracle (not the policy) | `COURSE=flat EXTRA='--video' sbatch rosie dump` → `{run}/dump.mp4` next to `dump.json` |
 
 Use the same `COURSE` / `ROOM` for `dump` and `record` when checking that headless rooms match what the agent was trained on. `record` needs `ffmpeg` (same as `dump --video`).

@@ -4,15 +4,26 @@ from enum import IntEnum, StrEnum
 
 import numpy as np
 
-AGENT_VERSION = 6
+AGENT_VERSION = 15
 RAYS = 16
 ENEMY_SLOTS = 8
 GOLD_SLOTS = 4
+SHOT_SLOTS = 6
+SHOT_SPEED = 500.0
+SHOT_FIELDS = 7
+MAX_FUSE = 255
+ITEM_SLOTS = 6
+ITEM_PRICE = 500
+BIOMES = 13
 QUICK_SLOTS = 4
 WAND_SPELLS = 6
-SPELL_VOCAB = 512
-RAY_RANGE = 160.0
+WAND_POWERS = 5
+MAX_CASTS = 20
+RAY_RANGE = 512.0
+MINES_DOOR_X = 885
+TARGET_RANGE = 160.0
 MATERIAL_PATCH = 5
+MAP_PATCH = 32
 LOCATOR = (78, 82, AGENT_VERSION)
 
 _HEAD = "<2sBHIIBBBHBBBIIiiiihhHHIBIhhHHhhHBBBBH25B"
@@ -21,10 +32,17 @@ _BODY = (
     + "hh" * GOLD_SLOTS
     + "B"
     + "H" * RAYS * 2
-    + "16B3BHHB"
+    + "2B3BHHB"
     + "4B"
     + f"{'H' * WAND_SPELLS}"
     + f"{'B' * ENEMY_SLOTS}"
+    + "2B2H"
+    + "HBBHB" * QUICK_SLOTS
+    + "B"
+    + "4h3B" * SHOT_SLOTS
+    + "B"
+    + "hhBHHBBHB" * ITEM_SLOTS
+    + "B" * (MAP_PATCH * MAP_PATCH // 4)
 )
 
 
@@ -47,6 +65,7 @@ class Button(StrEnum):
     slot_2 = "slot_2"
     slot_3 = "slot_3"
     slot_4 = "slot_4"
+    load = "load"
 
 
 BUTTONS = tuple(Button)
@@ -70,11 +89,34 @@ class HeldKind(IntEnum):
     OTHER = 3
 
 
+ENEMY_IN_SIGHT = 4
+ENEMY_FEATURES = 5
+SHOT_FEATURES = 8
+
+
+class EnemyKind(IntEnum):
+    NONE = 0
+    MELEE = 1
+    RANGED = 2
+
+
+class ItemKind(IntEnum):
+    WAND = 0
+    FLASK = 1
+    PERK = 2
+    SPELL = 3
+    HEAL = 4
+    OTHER = 5
+
+
+ITEM_FEATURES = 5 + len(ItemKind) + WAND_POWERS
+
+
 class Stain(IntEnum):
     NONE = 0
     WET = 1
     OIL = 2
-    ACID = 4
+    TOXIC = 4
     FIRE = 8
 
 
@@ -88,6 +130,9 @@ def checksum(payload: bytes) -> int:
 _HEAD_PACK = struct.Struct(_HEAD)
 _BODY_PACK = struct.Struct("<" + _BODY + "I")
 PACKET_BYTES = _HEAD_PACK.size + _BODY_PACK.size
+_SHOTS_AT = QUICK_SLOTS * WAND_POWERS
+_ITEMS_AT = _SHOTS_AT + 1 + SHOT_FIELDS * SHOT_SLOTS
+_MAP_AT = _ITEMS_AT + 1 + (4 + WAND_POWERS) * ITEM_SLOTS
 
 
 class Objective(IntEnum):
@@ -111,6 +156,26 @@ class Target:
     dx: float
     dy: float
     hp: float = 0.0
+
+
+@dataclass(slots=True)
+class Shot:
+    dx: float
+    dy: float
+    vx: float
+    vy: float
+    blast: int = 0
+    fuse: int = 0
+    own: int = 0
+
+
+@dataclass(slots=True)
+class Item:
+    dx: float
+    dy: float
+    kind: ItemKind
+    price: int
+    powers: tuple[float, ...]
 
 
 @dataclass(slots=True)
@@ -157,7 +222,8 @@ class AgentPacket:
     golds: list[Target] = field(default_factory=list)
     rays: list[float] = field(default_factory=list)
     liquid_rays: list[float] = field(default_factory=list)
-    ray_materials: tuple[int, ...] = field(default_factory=tuple)
+    air: float = 1.0
+    flight: float = 1.0
     echo_aim_bin: int = 0
     echo_aim_r: int = 0
     in_workshop: bool = False
@@ -167,10 +233,43 @@ class AgentPacket:
     quick_kinds: tuple[int, ...] = field(default_factory=tuple)
     wand_spells: tuple[int, ...] = field(default_factory=tuple)
     enemy_kinds: tuple[int, ...] = field(default_factory=tuple)
+    bag: int = 0
+    free_slots: int = 0
+    own_kills: int = 0
+    own_damage: float = 0.0
+    wands: tuple[tuple[float, ...], ...] = field(default_factory=tuple)
+    shots: list[Shot] = field(default_factory=list)
+    items: list[Item] = field(default_factory=list)
+    terrain: tuple[int, ...] = field(default_factory=tuple)
 
 
 def _buttons_from_mask(mask: int) -> frozenset[str]:
     return frozenset(BUTTONS[i].value for i in range(len(BUTTONS)) if mask >> i & 1)
+
+
+def _wands(powers: list[float]) -> tuple[tuple[float, ...], ...]:
+    return tuple(
+        (powers[k] / 100, *powers[k + 1 : k + WAND_POWERS])
+        for k in range(0, len(powers), WAND_POWERS)
+    )
+
+
+def _items(values: list[int]) -> list[Item]:
+    count, *parts = values
+    size = 4 + WAND_POWERS
+    return [
+        Item(parts[k] / 10, parts[k + 1] / 10, ItemKind(parts[k + 2]), parts[k + 3], powers)
+        for k in range(0, size * count, size)
+        for powers in _wands(parts[k + 4 : k + size])
+    ]
+
+
+def _shots(values: list[int]) -> list[Shot]:
+    count, *moves = values
+    return [
+        Shot(moves[k] / 10, moves[k + 1] / 10, *moves[k + 2 : k + SHOT_FIELDS])
+        for k in range(0, SHOT_FIELDS * count, SHOT_FIELDS)
+    ]
 
 
 def parse_packet(data: bytes) -> AgentPacket:
@@ -249,8 +348,8 @@ def parse_packet(data: bytes) -> AgentPacket:
     rays = [d / 10 for d in body_values[i : i + ray_count]]
     liquid = [d / 10 for d in body_values[i + ray_count : i + 2 * ray_count]]
     i += 2 * ray_count
-    ray_mats = tuple(int(v) for v in body_values[i : i + RAYS])
-    i += RAYS
+    air, flight = (v / 255 for v in body_values[i : i + 2])
+    i += 2
     echo_aim_bin = int(body_values[i])
     echo_aim_r = int(body_values[i + 1])
     meta = int(body_values[i + 2])
@@ -263,6 +362,7 @@ def parse_packet(data: bytes) -> AgentPacket:
     wand_spells = tuple(int(v) for v in body_values[i : i + WAND_SPELLS])
     i += WAND_SPELLS
     enemy_kinds = tuple(int(v) for v in body_values[i : i + ENEMY_SLOTS])
+    bag, free_slots, own_kills, own_damage, *rest = body_values[i + ENEMY_SLOTS :]
     mat = tuple(int(m) for m in materials)
     return AgentPacket(
         frame=frame,
@@ -307,7 +407,8 @@ def parse_packet(data: bytes) -> AgentPacket:
         golds=golds,
         rays=rays,
         liquid_rays=liquid,
-        ray_materials=ray_mats,
+        air=air,
+        flight=flight,
         echo_aim_bin=echo_aim_bin,
         echo_aim_r=echo_aim_r,
         in_workshop=bool(meta & 1),
@@ -317,6 +418,14 @@ def parse_packet(data: bytes) -> AgentPacket:
         quick_kinds=quick_kinds,
         wand_spells=wand_spells,
         enemy_kinds=enemy_kinds,
+        bag=bag,
+        free_slots=free_slots,
+        own_kills=own_kills,
+        own_damage=own_damage / 100,
+        wands=_wands(rest[:_SHOTS_AT]),
+        shots=_shots(rest[_SHOTS_AT:_ITEMS_AT]),
+        items=_items(rest[_ITEMS_AT:_MAP_AT]),
+        terrain=tuple(cells >> shift & 3 for cells in rest[_MAP_AT:] for shift in (0, 2, 4, 6)),
     )
 
 
@@ -335,23 +444,40 @@ def packet_legend() -> dict[str, object]:
     }
 
 
-BODY_SIZE = 12
+BODY_SIZE = 16
 STAIN_SIZE = 4
 MATERIAL_SIZE = MATERIAL_PATCH * MATERIAL_PATCH
-META_SIZE = 5
+META_SIZE = 6 + BIOMES
 IN_WORKSHOP_INDEX = BODY_SIZE + STAIN_SIZE + MATERIAL_SIZE
 DEPTH_INDEX = IN_WORKSHOP_INDEX + 1
-PREFIX_SIZE = IN_WORKSHOP_INDEX + META_SIZE + QUICK_SLOTS + WAND_SPELLS
+PREFIX_SIZE = IN_WORKSHOP_INDEX + META_SIZE + QUICK_SLOTS * (1 + WAND_POWERS)
 ENEMY_START = PREFIX_SIZE
-GOLD_START = ENEMY_START + 4 * ENEMY_SLOTS
-RAY_START = GOLD_START + 3 * GOLD_SLOTS
+GOLD_START = ENEMY_START + ENEMY_FEATURES * ENEMY_SLOTS
+SHOT_START = GOLD_START + 3 * GOLD_SLOTS
+ITEM_START = SHOT_START + SHOT_FEATURES * SHOT_SLOTS
+RAY_START = ITEM_START + ITEM_FEATURES * ITEM_SLOTS
 LIQUID_START = RAY_START + RAYS
-RAY_MAT_START = LIQUID_START + RAYS
-SENSOR_VECTOR_SIZE = RAY_MAT_START + RAYS
+MEMORY_START = LIQUID_START + RAYS
+VISIT_CELL = 64
+VISIT_PATCH = 5
+MEMORY_SIZE = VISIT_PATCH * VISIT_PATCH + 1
+MAP_START = MEMORY_START + MEMORY_SIZE
+SENSOR_VECTOR_SIZE = MAP_START + MAP_PATCH * MAP_PATCH
+
+
+def _power_values(powers: tuple[float, ...]) -> list[float]:
+    damage, blast, dig, reach, casts = powers
+    return [
+        min(damage, 2.0) / 2,
+        min(blast, 64) / 64,
+        min(dig, 32) / 32,
+        reach / RAY_RANGE,
+        casts / MAX_CASTS,
+    ]
 
 
 def sensor_vector(packet: AgentPacket) -> np.ndarray:
-    scale = RAY_RANGE
+    scale = TARGET_RANGE
     values = [
         packet.vx / 200,
         packet.vy / 200,
@@ -365,40 +491,54 @@ def sensor_vector(packet: AgentPacket) -> np.ndarray:
         packet.aim_y,
         packet.held_slot / 4.0,
         float(packet.held_kind) / float(HeldKind.OTHER),
+        packet.air,
+        packet.flight,
+        packet.y / 512,
+        (packet.x - MINES_DOOR_X) / 512,
     ]
     values.extend(
-        float(packet.stains & bit != 0) for bit in (Stain.WET, Stain.OIL, Stain.ACID, Stain.FIRE)
+        float(packet.stains & bit != 0) for bit in (Stain.WET, Stain.OIL, Stain.TOXIC, Stain.FIRE)
     )
     values += [m / float(Material.GOLD) for m in packet.materials]
     values += [
         float(packet.in_workshop),
         packet.depth / 64.0,
-        packet.biome_id / 256.0,
+        *(float(packet.biome_id == biome) for biome in range(BIOMES)),
         packet.echo_aim_bin / 24.0,
         packet.echo_aim_r / 2.0,
+        min(packet.bag, QUICK_SLOTS) / QUICK_SLOTS,
+        min(packet.free_slots, QUICK_SLOTS) / QUICK_SLOTS,
     ]
     for kind in packet.quick_kinds[:QUICK_SLOTS]:
         values.append(kind / float(HeldKind.OTHER))
     for _ in range(max(0, QUICK_SLOTS - len(packet.quick_kinds))):
         values.append(0.0)
-    for spell in packet.wand_spells[:WAND_SPELLS]:
-        values.append(spell / float(SPELL_VOCAB))
-    for _ in range(max(0, WAND_SPELLS - len(packet.wand_spells))):
-        values.append(0.0)
+    for powers in packet.wands:
+        values += _power_values(powers)
     for slot in range(ENEMY_SLOTS):
         e = packet.enemies[slot] if slot < len(packet.enemies) else None
         kind = packet.enemy_kinds[slot] if slot < len(packet.enemy_kinds) else 0
         if e:
-            values += [e.dx / scale, e.dy / scale, e.hp, kind / 255.0]
+            ranged = kind % ENEMY_IN_SIGHT == EnemyKind.RANGED
+            values += [e.dx / scale, e.dy / scale, e.hp, ranged, kind >= ENEMY_IN_SIGHT]
         else:
-            values += [0.0, 0.0, 0.0, 0.0]
+            values += [0.0] * ENEMY_FEATURES
     for slot in range(GOLD_SLOTS):
         g = packet.golds[slot] if slot < len(packet.golds) else None
         values += [g.dx / scale, g.dy / scale, 1.0] if g else [0.0, 0.0, 0.0]
-    values += [d / RAY_RANGE for d in packet.rays]
-    values += [d / RAY_RANGE for d in packet.liquid_rays]
-    for mat_id in packet.ray_materials[:RAYS]:
-        values.append(mat_id / float(Material.GOLD))
-    for _ in range(max(0, RAYS - len(packet.ray_materials))):
-        values.append(0.0)
+    for shot in packet.shots:
+        speeds = (max(-2.0, min(v / SHOT_SPEED, 2.0)) for v in (shot.vx, shot.vy))
+        values += [shot.dx / scale, shot.dy / scale, 1.0, *speeds, min(shot.blast, 64) / 64]
+        values += [shot.fuse / MAX_FUSE, float(shot.own)]
+    values += [0.0] * SHOT_FEATURES * (SHOT_SLOTS - len(packet.shots))
+    for item in packet.items:
+        values += [item.dx / scale, item.dy / scale, 1.0]
+        values += [min(item.price / ITEM_PRICE, 2.0), float(packet.gold >= item.price)]
+        values += [float(item.kind == kind) for kind in ItemKind]
+        values += _power_values(item.powers)
+    values += [0.0] * ITEM_FEATURES * (ITEM_SLOTS - len(packet.items))
+    values += [(d / RAY_RANGE) ** 0.5 for d in packet.rays]
+    values += [(d / RAY_RANGE) ** 0.5 for d in packet.liquid_rays]
+    values += [0.0] * MEMORY_SIZE
+    values += [cell / 2 for cell in packet.terrain]
     return np.asarray(values, dtype=np.float32)

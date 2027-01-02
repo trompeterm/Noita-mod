@@ -278,7 +278,7 @@ def room_reset_checks(course: str, packet: AgentPacket) -> list[str]:
     if name == "flat":
         errors = flat_room_checks(packet)
     elif name == "lava":
-        errors = ["material patch missing lava"] if Material.LAVA not in packet.materials else []
+        errors = ["material patch missing liquid"] if Material.WATER not in packet.materials else []
     elif name == "water":
         errors = ["material patch missing water"] if Material.WATER not in packet.materials else []
     elif name == "enemies":

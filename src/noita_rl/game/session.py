@@ -41,11 +41,15 @@ def open_headless(
     index: int = 0,
     curriculum_config: "dict[str, Any] | None" = None,
 ) -> "CourseEnv | WorldEnv":
-    if curriculum_config:
+    world = params.world
+    if world == "mixed":
+        world = "mines" if index % params.room_every else "skills"
+    curriculum = None
+    if world == "skills" and curriculum_config:
         rule = make_curriculum(curriculum_config)
         curriculum = GeneratedCurriculum(rule) if rule is not None else None
-    else:
-        curriculum = curriculum_named(params.course) if isinstance(params.course, str) else None
+    elif world == "skills" and isinstance(params.course, str):
+        curriculum = curriculum_named(params.course)
     rooms = load_course(params.course)
     instance = NoitaInstance(
         game_dir,
@@ -53,9 +57,19 @@ def open_headless(
         rooms,
         render_threads=params.render_threads,
         overlay=params.overlay,
-        world=params.world,
+        world=world,
         gpu="" if params.fast else gpu_device(resolve_gpu(params), index),
         fast=params.fast,
+        fight=params.fight,
+        health=params.health,
+        fair=params.fair,
+        heal=params.heal,
+        shop=params.shop,
+        own_blast=params.own_blast,
+        bomb=world == "mines"
+        and params.bomb_every > 0
+        and index % params.bomb_every == params.bomb_every - 1,
+        holy=world == "mines" and params.holy_every > 0 and index % params.holy_every == 0,
     )
     game = HeadlessGame(instance, step_timeout_s=10.0 if params.fast else 60.0)
     if params.world == "benchmark":
@@ -69,7 +83,11 @@ def open_headless(
         room=params.room,
         action_repeat=params.action_repeat,
         rng_seed=index,
-        random_world=params.world == "mines",
+        random_world=world == "mines",
+        stall_limit=params.stall_limit,
+        death_cost=params.death_cost,
+        move_cost=params.move_cost,
+        stall_cost=params.stall_cost,
     )
 
 

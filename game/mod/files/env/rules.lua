@@ -69,17 +69,74 @@ function NoitaRules.room_result(room, ox, oy)
     return nil, math.ceil((limit - steps) / 60)
 end
 
+local HIT_SCRIPT, HIT_KEY = "mods/noita_rl/files/env/hit.lua", "noita_rl_hit_"
+
+local function hit_by_player(entity)
+    local hit = GlobalsGetValue(HIT_KEY .. entity, "") ~= ""
+    if hit then GlobalsSetValue(HIT_KEY .. entity, "") end
+    return hit
+end
+
+local function enemy_damage(run)
+    local seen, damage, own, kills = {}, 0, 0, 0
+    for _, enemy in ipairs((NoitaAgent.live_targets(NoitaRl.E.player, NoitaAgent.TARGET_RANGE))) do
+        if not EntityHasTag(enemy.entity, "noita_rl_tracked") then
+            EntityAddTag(enemy.entity, "noita_rl_tracked")
+            EntityAddComponent2(enemy.entity, "LuaComponent",
+                {script_damage_received = HIT_SCRIPT, execute_every_n_frame = -1})
+        end
+        local lost = math.max(0, (run.enemies[enemy.entity] or enemy.hp) - enemy.hp)
+        damage = damage + lost
+        if hit_by_player(enemy.entity) then own = own + lost end
+        seen[enemy.entity] = enemy.hp
+    end
+    for entity, hp in pairs(run.enemies) do
+        if not seen[entity] and not EntityGetIsAlive(entity) then
+            damage = damage + hp
+            if hit_by_player(entity) then own, kills = own + hp, kills + 1 end
+        end
+    end
+    run.enemies = seen
+    run.own_damage, run.own_kills = run.own_damage + own, run.own_kills + kills
+    return damage, own, kills
+end
+
+local OWN_BLAST = "noita_rl_own_blast"
+
+function NoitaRules.watch_own_blast(player)
+    GlobalsSetValue(OWN_BLAST, "0")
+    if EntityGetFirstComponentIncludingDisabled(player, "LuaComponent", OWN_BLAST) then return end
+    EntityAddComponent2(player, "LuaComponent", {
+        _tags = OWN_BLAST, execute_every_n_frame = -1,
+        script_damage_received = "mods/noita_rl/files/env/own_blast.lua",
+    })
+end
+
+function NoitaRules.perks(player)
+    local count = 0
+    for _, child in ipairs(EntityGetAllChildren(player) or {}) do
+        if EntityHasTag(child, "perk_entity") then count = count + 1 end
+    end
+    return count
+end
+
 function NoitaRules.agent_reward(run, room, success)
     local E, M = NoitaRl.E, NoitaRl.M
     local world = ModSettingGet("noita_rl.world") or "skills"
     local rewards, reward
-    if world == "mines" then
+    if world == "mines" or M.is_mine_room(room) then
         rewards = M.mines_rewards
-        local _, y = EntityGetTransform(E.player)
-        local phi = M.mines_phi(y)
-        local prev = run.last_phi or 0
-        reward = (phi - prev) + rewards.per_step
-        run.last_phi = phi
+        local phi = M.depth_phi(room, EntityGetTransform(E.player))
+        local damage, own, kills = enemy_damage(run)
+        reward = math.max(0, phi - run.best_phi) + rewards.per_step
+        if ModSettingGet("noita_rl.fight") then
+            reward = reward + rewards.enemy_damage * own + rewards.own_kill * kills
+        elseif ModSettingGet("noita_rl.fair") then
+            reward = reward + rewards.enemy_damage * own
+        else
+            reward = reward + rewards.enemy_damage * damage
+        end
+        run.best_phi = math.max(phi, run.best_phi)
     else
         rewards = room.level and NoitaLevel.rewards(room.level, M) or M.rewards[M.objectives[room.objective].id]
         reward = rewards.per_step
@@ -97,14 +154,27 @@ function NoitaRules.agent_reward(run, room, success)
     end
     local damage = NoitaRl.component("DamageModelComponent")
     local hp = damage and ComponentGetValue2(damage, "hp") or 0
-    if hp < run.last_hp - 0.0001 then
-        reward = reward + rewards.damage_taken * (run.last_hp - hp)
+    if ModSettingGet("noita_rl.health") then
+        reward = reward + M.health_value * (math.sqrt(math.max(0, hp) / 4) - math.sqrt(run.last_hp / 4))
+    elseif hp < run.last_hp - 0.0001 or ModSettingGet("noita_rl.heal") then
+        local cost = ModSettingGet("noita_rl.fair") and -rewards.enemy_damage or rewards.damage_taken
+        reward = reward + cost * (run.last_hp - hp)
     end
-    run.last_hp = hp
+    if run.own_blast_cost > 0 then
+        local blast = tonumber(GlobalsGetValue(OWN_BLAST, "0"))
+        reward = reward - run.own_blast_cost * math.min(blast, math.max(0, run.last_hp - math.max(0, hp)))
+        GlobalsSetValue(OWN_BLAST, "0")
+    end
+    run.last_hp = math.max(0, hp)
     local wallet = NoitaRl.component("WalletComponent")
     local gold = wallet and ComponentGetValue2(wallet, "money") or 0
     if gold > run.last_gold then reward = reward + rewards.pickup_gold * (gold - run.last_gold) end
     run.last_gold = gold
+    if world == "mines" and ModSettingGet("noita_rl.shop") then
+        local perks = NoitaRules.perks(E.player)
+        if perks > run.perks then reward = reward + M.perk_reward end
+        run.perks = math.max(run.perks, perks)
+    end
     local alive_now = 0
     for _, spawned in ipairs(E.spawned) do
         if spawned_enemy(spawned) and EntityGetIsAlive(spawned.entity) then alive_now = alive_now + 1 end

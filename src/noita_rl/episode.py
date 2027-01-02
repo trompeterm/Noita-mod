@@ -40,6 +40,7 @@ def episode_info(
         "x": packet.x,
         "y": packet.y,
         "hp": packet.hp,
+        "own_damage": packet.own_damage,
         "gold": packet.gold,
         "held_slot": packet.held_slot,
         "held_kind": packet.held_kind.name,

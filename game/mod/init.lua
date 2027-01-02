@@ -15,6 +15,15 @@ if world == "skills" then
 	ModTextFileSetContent("data/biome/_pixel_scenes_newgame_plus.xml", NO_PIXEL_SCENES)
 end
 
+if ModSettingGet("noita_rl.map_view") then
+	local shader = "data/shaders/post_final.frag"
+	local output, found = string.gsub(ModTextFileGetContent(shader), "gl_FragColor%.rgb  = color;",
+		"float solid = sqrt(color_fg_orig.a); gl_FragColor.rgb = solid == 0.0 ? vec3(0.1, 0.1, 0.15)"
+		.. " : mix(vec3(0.1, 0.1, 0.15), min(color_fg_orig.rgb / solid, vec3(1.0)), solid);")
+	assert(found == 1, "post_final.frag has another ending")
+	ModTextFileSetContent(shader, output)
+end
+
 ModSettingSet("noita_rl.debug_stage", "init")
 ModSettingSet("noita_rl.debug_trace", "init")
 

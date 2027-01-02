@@ -3,6 +3,7 @@ import contextlib
 import csv
 import json
 import math
+import random
 import re
 import shlex
 import struct
@@ -22,10 +23,12 @@ if TYPE_CHECKING:
 CHUNK = 4 << 20
 POLL_S = 2
 NUL_POLLS = 15
+TERRAIN_BACK = 2000
 ROW = struct.Struct("<IffIHBB")
 ROWS_PER_REPLY = 200_000
 REQUIRED = ("step", "env", "x", "y")
 HOST = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*")
+MAP_NAME = re.compile(r"map_(\d+)_(-?\d+)_(-?\d+)\.png")
 REMOTE_PATH = re.compile(r"/[A-Za-z0-9_./@+=,-]+")
 REMOTE_LOOP = """
 f=%s
@@ -103,9 +106,25 @@ class RemoteFile:
             self.process = None
 
 
+def world_seed(env: int, attempt: int) -> int:
+    rng = random.Random(env)  # noqa: S311
+    return [rng.randrange(1, 2**31) for _ in range(attempt)][-1]
+
+
+class WorldMap:
+    def __init__(self, path: Path) -> None:
+        name = MAP_NAME.fullmatch(path.name)
+        if name is None:
+            msg = f"Not a map from noita-rl map (map_<seed>_<left>_<top>.png): {path}"
+            raise ValueError(msg)
+        self.seed, self.left, self.top = (int(value) for value in name.groups())
+        self.png = path.read_bytes()
+
+
 class Trace:
-    def __init__(self, source: LocalFile | RemoteFile) -> None:
+    def __init__(self, source: LocalFile | RemoteFile, seed: int | None = None) -> None:
         self.source = source
+        self.seed = seed
         self.lock = threading.Lock()
         self.text = tempfile.TemporaryFile()
         self.offset = 0
@@ -118,6 +137,7 @@ class Trace:
         self.starts = array("Q")
         self.reasons = [""]
         self.envs: dict[int, tuple[int, bool, int]] = {}
+        self.worlds: dict[int, tuple[int, bool]] = {}
         self.nul_polls = 0
         self.skipped = 0
 
@@ -192,12 +212,14 @@ class Trace:
             clock = int(fields[self.index["steps"]]) if "steps" in self.index else 0
             attempt, ended, previous = self.envs.get(env, (1, False, 0))
             attempt += ended or clock < previous
+            if env not in self.worlds or self.worlds[env][0] != attempt:
+                self.worlds[env] = attempt, world_seed(env, attempt) == self.seed
             ended = "terminal" in self.index and fields[self.index["terminal"]] == "True"
             reason = fields[self.index["reason"]] if "reason" in self.index else "ended"
             if ended and reason not in self.reasons:
                 self.reasons.append(reason)
             code = self.reasons.index(reason) if ended else 0
-            packed = ROW.pack(step, x, y, attempt, env, code, 0)
+            packed = ROW.pack(step, x, y, attempt, env, code, self.worlds[env][1])
         except (ValueError, OverflowError, struct.error):
             return False
         if not (math.isfinite(x) and math.isfinite(y)):
@@ -229,8 +251,24 @@ class Trace:
             line = self.text.readline().decode("utf-8", "replace")
         return dict(zip(self.columns, next(csv.reader([line])), strict=True))
 
+    def seen_row(self, number: int) -> dict[str, str]:
+        row = self.full_row(number)
+        if "terrain" not in row:
+            return row
+        life = ROW.unpack_from(self.rows, number * ROW.size)[3:5]
+        for back in range(number, max(-1, number - TERRAIN_BACK), -1):
+            if ROW.unpack_from(self.rows, back * ROW.size)[3:5] == life:
+                seen = self.full_row(back)
+                if seen["terrain"]:
+                    return row | {
+                        "terrain": seen["terrain"],
+                        "seen_x": seen["x"],
+                        "seen_y": seen["y"],
+                    }
+        return row
 
-def handler_for(trace: Trace, name: str) -> type[BaseHTTPRequestHandler]:
+
+def handler_for(trace: Trace, name: str, world: WorldMap | None) -> type[BaseHTTPRequestHandler]:
     page = Path(__file__).with_suffix(".html").read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
@@ -242,12 +280,15 @@ def handler_for(trace: Trace, name: str) -> type[BaseHTTPRequestHandler]:
                 if url.path == "/":
                     kind, body = "text/html; charset=utf-8", page
                 elif url.path == "/status":
-                    body = json.dumps({"run": name, **trace.status()}).encode()
+                    place = world and [world.seed, world.left, world.top]
+                    body = json.dumps({"run": name, "map": place, **trace.status()}).encode()
+                elif url.path == "/map.png" and world is not None:
+                    kind, body = "image/png", world.png
                 elif url.path == "/rows":
                     kind = "application/octet-stream"
                     body = trace.packed_rows(max(0, int(query["from"][0])))
                 elif url.path == "/row":
-                    body = json.dumps(trace.full_row(max(0, int(query["i"][0])))).encode()
+                    body = json.dumps(trace.seen_row(max(0, int(query["i"][0])))).encode()
                 else:
                     self.send_error(404)
                     return
@@ -312,6 +353,11 @@ def self_check() -> None:
         assert trace.full_row(1)["reason"] == "died"
 
     trace = Trace(LocalFile(Path()))
+    trace.take(b"step,env,x,y,terrain\n0,0,1,2,AA\n1,1,3,4,BB\n2,0,5,6,\n3,1,7,8,CC\n4,2,9,9,\n")
+    assert [trace.seen_row(2)[name] for name in ("x", "terrain", "seen_x")] == ["5", "AA", "1"]
+    assert not trace.seen_row(4)["terrain"]
+
+    trace = Trace(LocalFile(Path()))
     hole = header + first + b"\0" * len(death) + after + reset
     trace.take(hole)
     assert trace.offset == len(header + first)
@@ -331,6 +377,10 @@ def self_check() -> None:
     trace.take(header + b"0,0,nan,1,4,,none,False\r\nbroken\r\n" + first)
     assert len(rows(trace)) == 1
     assert trace.skipped == 2
+
+    trace = Trace(LocalFile(Path()), world_seed(0, 2))
+    trace.take(whole)
+    assert [row[6] for row in ROW.iter_unpack(trace.rows)] == [0, 0, 1, 0]
 
     bad = [("/runs/a", "-oProxyCommand=x"), ("/runs/a", "host;id"), ("/runs/a", "")]
     bad += [("/runs/$(id)", "host"), ("/runs/a b", "host"), ("/runs/a\nid", "host")]
@@ -352,6 +402,9 @@ def main() -> None:
     )
     parser.add_argument("run", nargs="?", help="run folder that holds trace.csv")
     parser.add_argument("--ssh", metavar="HOST", help="read the folder on this ssh host")
+    parser.add_argument(
+        "--map", type=Path, help="picture from noita-rl map to draw behind the paths"
+    )
     parser.add_argument("--port", type=int, default=0, help="default: any free port")
     parser.add_argument("--self-check", action="store_true")
     args = parser.parse_args()
@@ -362,11 +415,12 @@ def main() -> None:
         parser.error("give a run folder")
     try:
         source = open_source(args.run, args.ssh)
-    except ValueError as error:
+        world = WorldMap(args.map) if args.map else None
+    except (OSError, ValueError) as error:
         parser.error(str(error))
-    trace = Trace(source)
+    trace = Trace(source, world.seed if world else None)
     name = Path(args.run).resolve().name if args.ssh is None else args.run.rstrip("/")
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(trace, name))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(trace, name, world))
     threading.Thread(target=trace.follow, daemon=True).start()
     print(f"Open http://127.0.0.1:{server.server_port} (Ctrl+C stops the viewer)", flush=True)
     try:

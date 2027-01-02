@@ -140,6 +140,7 @@ def train(
         os.environ.get("NOITA_GAME_DIR"),
         os.environ.get("NOITA_WORKDIR"),
     )
+    first = settings.seed * settings.num_envs
     games = GamePool(
         [
             partial(
@@ -147,7 +148,7 @@ def train(
                 game_dir,
                 workdir,
                 settings.headless,
-                index=index,
+                index=first + index,
                 curriculum_config=settings.curriculum or None,
             )
             for index in range(settings.num_envs)

@@ -7,6 +7,29 @@ local STARTING_ITEMS = {
     {entity = "data/entities/items/starting_bomb_wand.xml"},
     {entity = "data/entities/items/pickup/potion_water.xml"},
 }
+local WAND_KITS = {
+    {spells = {"LIGHT_BULLET", "LIGHT_BULLET"}, mana = 100, charge = 30},
+    {spells = {"BULLET"}, mana = 120, charge = 30},
+    {spells = {"RUBBER_BALL", "RUBBER_BALL"}, mana = 80, charge = 30},
+    {spells = {"LIGHT_BULLET"}, mana = 15, charge = 1},
+    {spells = {"BOMB"}, mana = 100, charge = 20},
+    {spells = {"DYNAMITE"}, mana = 150, charge = 30},
+    {spells = {"DIGGER"}, mana = 50, charge = 10},
+    {spells = {"POWERDIGGER"}, mana = 50, charge = 10},
+}
+
+local function room_items(room)
+    local kits = room and string.match(room.name, "^minewand_.*_k(%d+)$")
+    if not kits then return STARTING_ITEMS end
+    local items = {}
+    for digit in string.gmatch(kits, "%d") do
+        local kit = WAND_KITS[tonumber(digit)]
+        table.insert(items, {entity = "mods/noita_rl/files/editor/wand.xml", spells = kit.spells, mana = kit.mana,
+            charge = kit.charge})
+    end
+    table.insert(items, STARTING_ITEMS[3])
+    return items
+end
 
 local function run_origin(run)
     local E = NoitaRl.E
@@ -75,7 +98,7 @@ local function apply_loadout(room)
     local gold = room and room_is_workshop(room) and 320 or 0
     noita_rl_apply_loadout(E.player, {player = {
         hp = 4, gold = gold,
-        inventory = STARTING_ITEMS,
+        inventory = room_items(room),
     }})
     local wallet = NoitaRl.component("WalletComponent")
     if wallet then ComponentSetValue2(wallet, "money", gold) end
@@ -186,13 +209,38 @@ function NoitaRun.write_snapshot(ox, oy)
     if file then file:write(table.concat(lines, "\n")); file:close() end
 end
 
+local function practice_shape(run)
+    local seed = ModSettingGet("noita_rl.world_seed")
+    if ModSettingGet("noita_rl.heal") then
+        run.last_hp = seed % 3 + 1
+        ComponentSetValue2(NoitaRl.component("DamageModelComponent"), "hp", run.last_hp)
+    end
+    if ModSettingGet("noita_rl.shop") then
+        run.last_gold = math.floor(seed / 3) % 4 * 100
+        ComponentSetValue2(NoitaRl.component("WalletComponent"), "money", run.last_gold)
+    end
+end
+
+local function throw_practice_bomb(run)
+    local E, bomb = NoitaRl.E, NoitaRl.M.practice_bomb
+    local steps = GameGetFrameNum() - E.play_frame
+    local x, y = EntityGetTransform(E.player)
+    if run.done or steps % bomb.every ~= bomb.first or y > bomb.deepest then return end
+    local angle = math.rad(ProceduralRandomi(x + steps, y, 0, 359))
+    local dx, dy = math.cos(angle), math.sin(angle)
+    local thrown = EntityLoad(bomb.entity, x + 8 * dx, y - 4 + 8 * dy)
+    GameShootProjectile(E.player, x + 8 * dx, y - 4 + 8 * dy, x + 100 * dx, y - 4 + 100 * dy, thrown)
+    ComponentSetValue2(EntityGetFirstComponentIncludingDisabled(thrown, "VelocityComponent"), "mVelocity",
+        bomb.speed * dx, bomb.speed * dy)
+end
+
 function NoitaRun.start_room(from_snapshot)
     local E, M = NoitaRl.E, NoitaRl.M
     local run = E.run
     local room = run.rooms[run.index]
     local ox, oy = run_origin(run)
     local open = NoitaRl.world_open()
-    NoitaRl.keep_daylight()
+    if not open then NoitaRl.keep_daylight() end
     NoitaRl.clear_spawned()
     if not open then
         NoitaRun.build_room(room, ox, oy)
@@ -205,7 +253,7 @@ function NoitaRun.start_room(from_snapshot)
         noita_rl_apply_loadout(E.player, {player = {
             hp = hp and tonumber(hp) or 4,
             gold = gold and tonumber(gold) or 0,
-            inventory = STARTING_ITEMS,
+            inventory = room_items(room),
         }})
     else
         apply_loadout(room)
@@ -214,6 +262,10 @@ function NoitaRun.start_room(from_snapshot)
     if open then
         local x, y = EntityGetTransform(E.player)
         if not E.mines_spawn then
+            if ModSettingGet("noita_rl.holy") then
+                local pick = ModSettingGet("noita_rl.heal") and 0 or ModSettingGet("noita_rl.world_seed")
+                x, y = unpack(M.holy_starts[pick % #M.holy_starts + 1])
+            end
             E.mines_spawn = {x = x, y = y}
         end
         EntitySetTransform(E.player, E.mines_spawn.x, E.mines_spawn.y)
@@ -251,12 +303,17 @@ function NoitaRun.start_room(from_snapshot)
         run.last_gold = wallet and ComponentGetValue2(wallet, "money") or 0
     end
     run.kills, run.episode_return, run.workshop_reward = 0, 0, 0
+    run.own_kills, run.own_damage = 0, 0
     local x, y = EntityGetTransform(E.player)
     run.last_goal_distance = M.goal_distance(room, ox, oy, x, y)
-    run.last_phi = M.mines_phi(y)
+    run.best_phi, run.enemies = M.depth_phi(room, x - ox, y - oy), {}
     NoitaRl.controls(false)
     NoitaRl.heal(60)
-    GameSetCameraFree(false)
+    if open and ModSettingGet("noita_rl.holy") then practice_shape(run) end
+    run.perks = NoitaRules.perks(E.player)
+    run.own_blast_cost = ModSettingGet("noita_rl.own_blast") or 0
+    if run.own_blast_cost > 0 then NoitaRules.watch_own_blast(E.player) end
+    GameSetCameraFree(E.agent == true)
 end
 
 function NoitaRun.start_run(rooms, ids, course)
@@ -381,6 +438,11 @@ function NoitaRun.update_agent(gui)
         room, run.done = run.rooms[run.index], nil
     end
 
+    if ModSettingGet("noita_rl.bomb") then throw_practice_bomb(run) end
+
+    local due = E.channel and A.due(E.channel, now, run.done ~= nil and run.done.frame == now)
+    if E.channel and not due and not E.overlay then return end
+
     local s = A.sense({player = E.player, room = room, ox = ox, oy = oy, spawned = E.spawned, model = M,
         in_workshop = E.in_workshop, shop_legal = E.shop_legal,
         echo_aim_bin = E.echo_aim_bin or 0, echo_aim_r = E.echo_aim_r or 0})
@@ -391,6 +453,7 @@ function NoitaRun.update_agent(gui)
     s.max_steps = NoitaRl.world_mines() and M.mines_max_steps
         or (room.level and NoitaLevel.max_steps(room.level) or M.max_steps(room))
     s.reward, s.episode_return, s.overlay = reward, run.episode_return, E.overlay
+    s.own_kills, s.own_damage = run.own_kills, run.own_damage
     s.buttons, s.aim_x, s.aim_y = E.buttons or 0, E.aim_x or 0, E.aim_y or 0
     local bytes = A.pack(s)
     local top = 0
@@ -401,8 +464,8 @@ function NoitaRun.update_agent(gui)
             objective = M.objectives[room.objective].label, reason = REASON_LABELS[s.reason],
             buttons = held_names(s.buttons)})
     end
-    if E.channel then
-        local action = A.exchange(E.channel, bytes, now, run.done ~= nil and run.done.frame == now)
+    if due then
+        local action = A.exchange(E.channel, bytes, now)
         if action then
             if E.in_workshop and E.workshop and action.shop and action.shop >= 0 then
                 local op = action.shop
