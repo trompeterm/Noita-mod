@@ -9,6 +9,7 @@ These are the scripts behind the test tables in `docs/experiments.md` from n24 o
 | `compare.py` | Each arm against a control with 95% ranges. `--paired` for the same agents under two test settings. |
 | `gate.sh` | Runs a script inside the container with its own scratch folder. |
 | `main8.sh`, `tunem.sh` | How the rule tests were started on the test worlds and on the tuning worlds. |
+| `gate8.sh`, `same8.sbatch` | Job 318709: the old and the new test script on one trained agent. `gate8.sh` is Rosie's `gate.sh` with the n24 runs mounted as `/runs`. The job's output path is written relative here. |
 | `study6.py`, `study7.py`, `study7l.py`, `sum7.py`, `final26.py`, `cmp48.py`, `main7.sh` | Older versions, kept because logged results came from them. |
 
 ## Running it
