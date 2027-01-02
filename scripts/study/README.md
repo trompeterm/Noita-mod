@@ -37,4 +37,4 @@ The older scripts are the same as the copies in `~/noita/night` on Rosie, with o
 - An agent with four experts that have non-zero weights gives different lives. With `KNOCK=0,1,2,3` it gives the plain agent's lives again.
 - `ROUTER=shuffled` runs. With a router that picks evenly, the stand-in changes at about three quarters of the router's own switches, because a draw can land on the expert already in control.
 
-It has not been run on Rosie or on a trained agent.
+On Rosie (job 318709) the trained agent n24-base seed 0 gives the same 24 lives under `study7m.py` on the n24 code and under `study8.py` on this branch, in every logged field (worlds 970000 to 970023). No agent trained with experts exists yet, so `KNOCK` and `ROUTER` have only run on untrained ones.
