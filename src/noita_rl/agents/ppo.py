@@ -116,6 +116,7 @@ class _Batch:
     starts: torch.Tensor | None
     goals: torch.Tensor
     known: torch.Tensor
+    route: torch.Tensor
 
     def recall(self, picked: np.ndarray) -> tuple[torch.Tensor, list[int]] | None:
         if self.starts is None:
@@ -256,6 +257,10 @@ class CombatEncoder(nn.Module):
         return fused[0] if squeezed else fused
 
 
+def _one_hot(expert: torch.Tensor, count: int) -> torch.Tensor:
+    return nn.functional.one_hot(expert + 1, count + 1)[:, 1:].float()
+
+
 def _count_key(info: dict[str, Any]) -> int:
     packet = info.get("telemetry")
     y = float(packet.y) if packet is not None else float(info.get("y", 0.0))
@@ -318,6 +323,7 @@ class PpoAgent(Agent):
         if self.config["attention"]:
             self.encoder.queries = _slot_queries(hidden)
             params.extend(self.encoder.queries.parameters())
+        params.extend(self._add_experts(hidden, seed))
         self._learnable = params
         self.optimizer = torch.optim.Adam(params, lr=self.config["learning_rate"])
         self.generator = torch.Generator().manual_seed(seed)
@@ -326,6 +332,31 @@ class PpoAgent(Agent):
         self._visits: dict[int, int] = {}
         self._recalled: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
         self._rms = _Rms(n_obs)
+
+    def _add_experts(self, hidden: int, seed: int) -> list[nn.Parameter]:
+        params: list[nn.Parameter] = []
+        self.experts = self.router = None
+        count = int(self.config["experts"])
+        if count > 0:
+            sizes = [hidden, int(self.config["expert_width"]), hidden]
+            self.experts = nn.ModuleList([mlp(sizes) for _ in range(count)])
+            for expert in self.experts:
+                nn.init.zeros_(expert[-1].weight)
+                nn.init.zeros_(expert[-1].bias)
+            params.extend(self.experts.parameters())
+        if count > 1:
+            self.router = nn.Linear(hidden + count, count)
+            nn.init.zeros_(self.router.weight)
+            nn.init.zeros_(self.router.bias)
+            params.extend(self.router.parameters())
+        self._router_rng = torch.Generator().manual_seed(seed + 1)
+        self._routes: dict[int, tuple[int, int, bool]] = {}
+        self._age: dict[int, int] = {}
+        self._own: dict[int, list[int]] = {}
+        self.controls: dict[int, int] = {}
+        self.knocked: set[int] = set()
+        self.shuffled = False
+        return params
 
     def _remember(
         self, hidden: torch.Tensor, starts: torch.Tensor, lengths: list[int]
@@ -394,19 +425,128 @@ class PpoAgent(Agent):
         self._recalled.update(zip(env_ids, zip(starts, recalled, strict=True), strict=True))
         return recalled
 
+    def _router_logits(self, hidden: torch.Tensor, previous: torch.Tensor) -> torch.Tensor:
+        return self.router(torch.cat([hidden, _one_hot(previous, len(self.experts))], dim=1))
+
+    def _with_expert(self, hidden: torch.Tensor, expert: torch.Tensor) -> torch.Tensor:
+        out = torch.stack([net(hidden) for net in self.experts], dim=1)
+        return out[torch.arange(len(hidden)), expert]
+
+    def _stand_in(self, env_id: int, own: int) -> int:
+        # test only: when the router switches, a draw from its own choices in this life so far
+        past = self._own.setdefault(env_id, [])
+        switched = not past or past[-1] != own
+        past.append(own)
+        if not switched:
+            return self.controls[env_id]
+        return past[int(torch.randint(len(past), (1,), generator=self._router_rng))]
+
+    def _route(
+        self, hidden: torch.Tensor, env_ids: "Sequence[int]", *, explore: bool
+    ) -> torch.Tensor:
+        hold = int(self.config["expert_hold"])
+        last = torch.as_tensor([self._routes.get(e, (-1, -1, True))[1] for e in env_ids])
+        picked = torch.zeros(len(last), dtype=torch.int64)
+        if self.router is not None:
+            logits = self._router_logits(hidden, last)
+            if explore:
+                shares = torch.softmax(logits, dim=-1)
+                picked = torch.multinomial(shares, 1, generator=self._router_rng)[:, 0]
+            else:
+                picked = logits.argmax(dim=-1)
+        for row, env_id in enumerate(env_ids):
+            age = self._age.get(env_id, hold)
+            chose = age >= hold
+            own = int(picked[row]) if chose else int(last[row])
+            self._age[env_id] = 1 if chose else age + 1
+            self._routes[env_id] = (int(last[row]), own, chose)
+            self.controls[env_id] = self._stand_in(env_id, own) if self.shuffled else own
+            picked[row] = self.controls[env_id]
+        return picked
+
+    def _steer(
+        self, hidden: torch.Tensor, env_ids: "Sequence[int]", *, explore: bool
+    ) -> torch.Tensor:
+        expert = self._route(hidden, env_ids, explore=explore)
+        kept = torch.as_tensor([int(k) not in self.knocked for k in expert])
+        return hidden + self._with_expert(hidden, expert) * kept[:, None]
+
+    def _steered(
+        self, hidden: torch.Tensor, route: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        if self.experts is None:
+            return hidden, None
+        steered = hidden + self._with_expert(hidden, route[:, 1])
+        if self.router is None:
+            return steered, None
+        return steered, torch.log_softmax(self._router_logits(hidden, route[:, 0]), dim=-1)
+
+    def _evaluate(
+        self,
+        hidden: torch.Tensor,
+        obs: torch.Tensor,
+        act: torch.Tensor,
+        workshops: torch.Tensor,
+        route: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        steered, router = self._steered(hidden, route)
+        log_probs, entropies = self._log_probs(self._logits(steered, obs), act, workshops)
+        if router is not None:
+            chose = route[:, 2].bool()
+            picked = router.gather(1, route[:, 1:2])[:, 0]
+            spread = -(router.exp() * router).sum(dim=-1)
+            log_probs = log_probs + torch.where(chose, picked, torch.zeros_like(picked))
+            entropies = entropies + torch.where(chose, spread, torch.zeros_like(spread))
+        return log_probs, entropies, router
+
+    def _router_loss(self, router: torch.Tensor, route: torch.Tensor) -> torch.Tensor:
+        previous, chose = route[:, 0], route[:, 2].bool()
+        if not chose.any():
+            return torch.zeros(())
+        shares = router.exp()
+        stay = shares.gather(1, previous.clamp(min=0)[:, None])[:, 0]
+        switch = torch.where(chose & (previous >= 0), 1.0 - stay, torch.zeros_like(stay)).mean()
+        mean = shares[chose].mean(dim=0)
+        uneven = (mean * (mean * len(mean)).clamp(min=_VAR_EPS).log()).sum()
+        return self.config["switch_cost"] * switch + self.config["balance"] * uneven
+
+    def _router_metrics(self, router: torch.Tensor, route: torch.Tensor) -> dict[str, float]:
+        previous, expert = route[:, 0], route[:, 1]
+        share = torch.bincount(expert, minlength=router.shape[1]).float() / len(expert)
+        return {
+            "router/entropy": float(-(router.exp() * router).sum(dim=-1).mean()),
+            "router/switch": float(((expert != previous) & (previous >= 0)).float().mean()),
+            "router/largest": float(share.max()),
+            **{f"router/share_{index}": float(s) for index, s in enumerate(share)},
+        }
+
+    def _forget(self, env_id: int) -> None:
+        for kept in (self._routes, self._age, self._own, self.controls):
+            kept.pop(env_id, None)
+
     def start_episode(self) -> None:
         self._recalled.clear()
+        for kept in (self._routes, self._age, self._own, self.controls):
+            kept.clear()
 
     def act(
-        self, obs: np.ndarray, *, explore: bool = True, env_ids: "Sequence[int] | None" = None
+        self,
+        obs: np.ndarray,
+        *,
+        explore: bool = True,
+        env_ids: "Sequence[int] | None" = None,
+        frozen: bool = False,
     ) -> np.ndarray:
         squeezed = obs.ndim == 1
         batch = obs[None, :] if squeezed else obs
+        env_ids = env_ids or range(len(batch))
         with self.torch.no_grad():
-            scaled = self._normalize(batch, update=explore)
+            scaled = self._normalize(batch, update=explore and not frozen)
             hidden = self.encoder(scaled)
             if self.memory is not None:
-                hidden = hidden + self._recall(hidden, env_ids or range(len(batch)))
+                hidden = hidden + self._recall(hidden, env_ids)
+            if self.experts is not None:
+                hidden = self._steer(hidden, env_ids, explore=explore)
             logits = self._logits(hidden, scaled)
             actions = self._sample_heads(logits, in_workshop_obs(batch), explore=explore)
         return actions[0] if squeezed else actions
@@ -425,6 +565,10 @@ class PpoAgent(Agent):
             transition.info["memory"] = self._recalled[transition.env_id]
             if transition.done:
                 del self._recalled[transition.env_id]
+        if self.experts is not None:
+            transition.info["expert"] = self._routes[transition.env_id]
+            if transition.done:
+                self._forget(transition.env_id)
         self._rollout.setdefault(transition.env_id, []).append(transition)
 
     def ready_to_update(self) -> bool:
@@ -597,6 +741,9 @@ class PpoAgent(Agent):
         extra_t = self._extras(infos)
         skills = self._skill_ids(infos)
         chunks, starts = self._chunks(windows)
+        route = torch.zeros((len(infos), 3), dtype=torch.int64)
+        if self.experts is not None:
+            route = torch.as_tensor([info["expert"] for info in infos], dtype=torch.int64)
         ahead = [outlook(window) for window in windows] if self.foresight is not None else []
         blank = np.zeros((len(observations), 0))
         batch = _Batch(
@@ -615,10 +762,11 @@ class PpoAgent(Agent):
                 np.concatenate([a[0] for a in ahead] or [blank]), dtype=torch.float32
             ),
             known=torch.as_tensor(np.concatenate([a[1] for a in ahead] or [blank]) > 0),
+            route=route,
         )
         with torch.no_grad():
             hidden = self._hidden(obs, batch.recall(np.arange(len(chunks))))
-            batch.old_log, _ = self._log_probs(self._logits(hidden, obs), act, ws)
+            batch.old_log, _, _ = self._evaluate(hidden, obs, act, ws, route)
             batch.old_val = self._values(obs, extra_t, ws, skills)
         return batch
 
@@ -650,8 +798,9 @@ class PpoAgent(Agent):
             picked = order[start : start + minibatch]
             mb = np.concatenate([batch.chunks[k] for k in picked])
             hidden = self._hidden(batch.obs[mb], batch.recall(picked))
-            logits = self._logits(hidden, batch.obs[mb])
-            log_probs, entropies = self._log_probs(logits, batch.act[mb], batch.ws[mb])
+            log_probs, entropies, router = self._evaluate(
+                hidden, batch.obs[mb], batch.act[mb], batch.ws[mb], batch.route[mb]
+            )
             values = self._values(batch.obs[mb], batch.extra[mb], batch.ws[mb], batch.skills[mb])
             logratio = log_probs - batch.old_log[mb]
             ratio = torch.exp(logratio)
@@ -668,6 +817,8 @@ class PpoAgent(Agent):
                 + self.config["foresight"]
                 * self._foresight_loss(hidden, batch.goals[mb], batch.known[mb])
             )
+            if router is not None:
+                loss = loss + self._router_loss(router, batch.route[mb])
             self.optimizer.zero_grad()
             loss.backward()
             nn.utils.clip_grad_norm_(self._learnable, float(self.config["max_grad_norm"]))
@@ -707,7 +858,9 @@ class PpoAgent(Agent):
             explained = 1.0 - float((batch.ret - pred).var().item()) / (var_y + _VAR_EPS)
             recall = batch.recall(np.arange(len(batch.chunks)))
             hidden = self._hidden(batch.obs, recall)
-            logits = self._logits(hidden, batch.obs)[:COMBAT_HEADS]
+            steered, router = self._steered(hidden, batch.route)
+            logits = self._logits(steered, batch.obs)[:COMBAT_HEADS]
+            routing = {} if router is None else self._router_metrics(router, batch.route)
             foresight = {}
             if self.foresight is not None:
                 guesses = torch.sigmoid(self.foresight(hidden))
@@ -734,6 +887,7 @@ class PpoAgent(Agent):
             "lr": lr,
             "kl_stop": stopped,
             **foresight,
+            **routing,
             **{f"entropy/{name}": e for name, e in zip(_HEAD_NAMES, spread, strict=True)},
             "action/move_idle": float((move == MOVE_IDLE).float().mean()),
             "action/move_left": float((move == MOVE_LEFT).float().mean()),
@@ -754,6 +908,10 @@ class PpoAgent(Agent):
             state["memory"] = self.memory.state_dict()
         if self.foresight is not None:
             state["foresight"] = self.foresight.state_dict()
+        if self.experts is not None:
+            state["experts"] = self.experts.state_dict()
+        if self.router is not None:
+            state["router"] = self.router.state_dict()
         state["rms_mean"] = self.torch.as_tensor(self._rms.mean)
         state["rms_var"] = self.torch.as_tensor(self._rms.var)
         state["rms_count"] = self.torch.tensor(self._rms.count)
@@ -771,7 +929,13 @@ class PpoAgent(Agent):
             self.memory.load_state_dict(state["memory"])
         if self.foresight is not None:
             self.foresight.load_state_dict(state["foresight"])
-        self.optimizer.load_state_dict(state["optimizer"])
+        if self.experts is not None and "experts" in state:
+            self.experts.load_state_dict(state["experts"])
+        if self.router is not None and "router" in state:
+            self.router.load_state_dict(state["router"])
+        if self.experts is None or "experts" in state:
+            # a save without experts starts them at zero, with a new optimizer
+            self.optimizer.load_state_dict(state["optimizer"])
         if "rms_mean" in state:
             self._rms.mean = state["rms_mean"].detach().cpu().numpy().astype(np.float64)
             self._rms.var = state["rms_var"].detach().cpu().numpy().astype(np.float64)

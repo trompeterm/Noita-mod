@@ -15,9 +15,9 @@ import numpy as np
 import torch
 
 from noita_rl.agents.base import Transition
-from noita_rl.agents.ppo import _mean_present, aim_blocked, mlp, outlook
+from noita_rl.agents.ppo import PpoAgent, _mean_present, aim_blocked, mlp, outlook
 from noita_rl.agents.random_agent import RandomAgent
-from noita_rl.agents.registry import agent_class
+from noita_rl.agents.registry import agent_class, load_agent
 from noita_rl.benchmark import suite, suite_hash
 from noita_rl.catalog.cave import (
     SKILLS,
@@ -129,6 +129,8 @@ _POOL_STEPS = 300
 _MEMORY_END = 40
 _POOL_LEAD = 5
 _TRAIN_STEPS = 400
+_EXPERTS = 4
+_EXPERT_HOLD = 8
 _PARSE_DEPTH = 12.0
 _PARSE_COALMINE = 40
 _DIFFICULTY_BIN = 0.2
@@ -917,6 +919,122 @@ def test_ppo_map() -> None:
     env.close()
 
 
+def _expert_moves(agent: PpoAgent, rows: np.ndarray, *, explore: bool) -> np.ndarray:
+    agent.start_episode()
+    return np.stack([agent.act(obs, explore=explore, env_ids=[0, 1], frozen=True) for obs in rows])
+
+
+def _expert_update(agent: PpoAgent, rows: np.ndarray) -> dict[str, float]:
+    agent.num_envs = 2
+    rewards = np.random.default_rng(1).normal(size=len(rows))
+    for obs, reward in zip(rows, rewards, strict=True):
+        actions = agent.act_batch(obs, [0, 1])
+        for env_id in (0, 1):
+            played = Transition(
+                obs[env_id],
+                actions[env_id],
+                float(reward),
+                obs[env_id],
+                terminated=False,
+                truncated=False,
+                env_id=env_id,
+            )
+            agent.observe(played)
+    return agent.update()
+
+
+_PLAIN = {"hidden": 32, "num_steps": _MEMORY_END, "epochs": 2, "memory": True}
+_ROUTED = {**_PLAIN, "experts": _EXPERTS, "expert_width": 32}
+
+
+def _expert_rows(env: CourseEnv) -> np.ndarray:
+    rows = np.random.default_rng(0).normal(size=(_MEMORY_END, 2, env.observation_space.shape[0]))
+    return rows.astype(np.float32)
+
+
+def test_ppo_experts() -> None:
+    env = _sim_env(_scratch / "experts", 4)
+    plain_config, config, rows = _PLAIN, _ROUTED, _expert_rows(env)
+
+    def make(settings: dict[str, object]) -> PpoAgent:
+        return agent_class("ppo")(env.observation_space, env.action_space, settings, 0)
+
+    plain, fresh = make(plain_config), make(config)
+    sampled = _expert_moves(plain, rows, explore=True)
+    check(
+        "ppo.experts_start_as_plain",
+        np.array_equal(sampled, _expert_moves(fresh, rows, explore=True)),
+    )
+    plain.save(_scratch / "experts" / "plain")
+    loaded = load_agent(_scratch / "experts" / "plain", env.observation_space, env.action_space)
+    check("ppo.experts_old_save", loaded.experts is None)
+    late = make(config)
+    late.load_weights(_scratch / "experts" / "plain")
+    greedy = _expert_moves(plain, rows, explore=False)
+    check(
+        "ppo.experts_on_old_save", np.array_equal(greedy, _expert_moves(late, rows, explore=False))
+    )
+    torch.manual_seed(0)
+    for expert in late.experts:
+        torch.nn.init.normal_(expert[-1].weight, std=4.0)
+    torch.nn.init.constant_(late.router.bias[0], 50.0)
+    check("ppo.experts_used", not np.array_equal(greedy, _expert_moves(late, rows, explore=False)))
+    late.knocked = {1, 2, 3}
+    check(
+        "ppo.experts_others_off",
+        not np.array_equal(greedy, _expert_moves(late, rows, explore=False)),
+    )
+    late.knocked = {0}
+    check("ppo.experts_knocked", np.array_equal(greedy, _expert_moves(late, rows, explore=False)))
+    late.knocked, late.shuffled = set(), True
+    _expert_moves(late, rows, explore=False)
+    check("ppo.experts_shuffle_one", late.controls == {0: 0, 1: 0}, str(late.controls))
+    mixed = make(config)
+    mixed.shuffled = True
+    mixed.start_episode()
+    seen = []
+    for obs in rows:
+        mixed.act(obs[:1], env_ids=[0], frozen=True)
+        seen.append((mixed._routes[0][1], mixed.controls[0]))
+    own, control = zip(*seen, strict=True)
+    kept = all(control[t] == control[t - 1] for t in range(1, len(own)) if own[t] == own[t - 1])
+    drawn = all(control[t] in own[: t + 1] for t in range(len(own)))
+    check("ppo.experts_shuffle_keeps_timing", kept and drawn and len(set(own)) > 1, str(seen))
+    env.close()
+
+
+def test_ppo_experts_learn() -> None:
+    env = _sim_env(_scratch / "experts_learn", 4)
+    plain_config, config, rows = _PLAIN, _ROUTED, _expert_rows(env)
+
+    def make(settings: dict[str, object]) -> PpoAgent:
+        return agent_class("ppo")(env.observation_space, env.action_space, settings, 0)
+
+    learner = make({**config, "switch_cost": 0.1, "balance": 0.1})
+    before = [p.clone() for p in (*learner.experts.parameters(), *learner.router.parameters())]
+    metrics = _expert_update(learner, rows)
+    after = [*learner.experts.parameters(), *learner.router.parameters()]
+    moved = [not torch.equal(a, b) for a, b in zip(before, after, strict=True)]
+    check("ppo.experts_learn", all(moved), str(moved))
+    shares = sum(metrics[f"router/share_{index}"] for index in range(_EXPERTS))
+    check("ppo.experts_metrics", abs(shares - 1.0) < _GAE_EPS and "router/switch" in metrics)
+    held = make({**config, "expert_hold": _EXPERT_HOLD})
+    held.start_episode()
+    routes = []
+    for obs in rows[: 3 * _EXPERT_HOLD]:
+        held.act(obs[:1], env_ids=[0], frozen=True)
+        routes.append(held._routes[0])
+    chose = [route[2] for route in routes]
+    same = all(route[1] == routes[t - t % _EXPERT_HOLD][1] for t, route in enumerate(routes))
+    check("ppo.experts_hold", chose == ([True] + [False] * (_EXPERT_HOLD - 1)) * 3 and same)
+    check("ppo.experts_hold_learns", np.isfinite(_expert_update(held, rows)["policy_loss"]))
+    one = make({**plain_config, "experts": 1, "expert_width": 32 * _EXPERTS})
+    sizes = [sum(p.numel() for p in agent.experts.parameters()) for agent in (one, learner)]
+    check("ppo.experts_one_size", one.router is None and abs(sizes[0] / sizes[1] - 1) < 0.02)  # noqa: PLR2004
+    check("ppo.experts_one_learns", np.isfinite(_expert_update(one, rows)["policy_loss"]))
+    env.close()
+
+
 def _outlook_window() -> list[Transition]:
     steps = []
     health, dealt = 1.0, 0.0
@@ -1148,6 +1266,8 @@ def main() -> int:
     test_ppo_memory()
     test_ppo_foresight()
     test_ppo_map()
+    test_ppo_experts()
+    test_ppo_experts_learn()
     test_game_pool()
     test_trainer()
     test_gym_space_contains()

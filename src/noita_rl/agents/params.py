@@ -21,6 +21,11 @@ class PpoParams:
     memory: bool = False
     foresight: float = 0.0
     attention: bool = False
+    experts: int = 0
+    expert_width: int = 128
+    expert_hold: int = 1
+    switch_cost: float = 0.0
+    balance: float = 0.0
 
     @classmethod
     def from_mapping(cls, data: dict[str, Any] | None) -> Self:
