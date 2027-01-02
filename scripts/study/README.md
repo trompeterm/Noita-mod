@@ -1,0 +1,29 @@
+# Unseen-worlds test
+
+These are the scripts behind the test tables in `docs/experiments.md` from n24 on. They ran from `~/noita/night` on Rosie and were not in the repository before.
+
+| File | What it does |
+|---|---|
+| `study7m.py` | The test. Every agent plays the same unseen worlds with sampled actions, and each life becomes one JSON line (deepest point, how it ended, kills, every own bomb, hits taken). `SPARE` switches one cause of damage off, `RULE=map` forces the retreat from own bombs. |
+| `compare.py` | Each arm against a control with 95% ranges. `--paired` for the same agents under two test settings. |
+| `gate.sh` | Runs a script inside the container with its own scratch folder. |
+| `main8.sh`, `tunem.sh` | How the rule tests were started on the test worlds and on the tuning worlds. |
+| `study6.py`, `study7.py`, `study7l.py`, `sum7.py`, `final26.py`, `cmp48.py`, `main7.sh` | Older versions, kept because logged results came from them. |
+
+## Running it
+
+On a compute node, with the repository clone at `$REPO` and the agents under `$REPO/output/runs`:
+
+```bash
+SINGULARITYENV_WORLDS=96 SINGULARITYENV_FIRST=980000 \
+  bash gate.sh $REPO /w/study7m.py /w/out/n24-base-s0.jsonl /repo/output/runs/night/n24-base-s0
+python compare.py out/n24- base bomb attention
+```
+
+One test of 96 worlds starts 12 games and takes up to 90 minutes. `gate.sh` expects the scripts in `~/noita/night` (mounted as `/w`).
+
+World ranges: 980000 to 980095 for tests so far, 970000 to 970047 for settling settings, 990000 to 990095 unused.
+
+## Not checked
+
+The files other than `compare.py` are copies from one PC. Some were edited in place on Rosie, so they may differ from the copies that produced the logged numbers.

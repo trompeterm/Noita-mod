@@ -328,6 +328,16 @@ Noita keeps 12 world chunks loaded and simulates around a view of 427 by 242. Wi
 - **Pass:** the whole 95% range of the change lies within 10 points for reaching the first Holy Mountain, dying and stalling, and within 1.5 for kills per life, and crashes are not more common. **Fail:** any of these ranges excludes zero. Anything else is undecided.
 - A pass only says these agents play about the same. Old and new runs would still not be the same game, so adopting it needs a new baseline.
 
+### Baseline and test for the routed-experts study (Jan 2)
+
+No runs. This writes down what the study is compared against and how it is tested, so that neither changes while it runs.
+
+- **Baseline:** n24-base, `configs/transfer_memory_shop.toml`, 4M moves, seeds 0 to 9. Seeds 0 to 4 trained at 8f0349f and seeds 5 to 9 at 7dc275e, which has the same code. The only code change since then is 10ce4d4 (cheaper packet reads, 4 threads for updates). It doesn't touch the network, the reward or what the agent sees, so the saved agents load on the current code.
+- **What it scores:** 18.3% of 960 lives reach the first Holy Mountain in the n24 test (by seed: 8, 14, 24, 16, 19, 18, 22, 20, 17, 27), and 19.6% when the same agents played the same worlds again as `none` in the rule tests. A repeat of the same test differs by about a point.
+- **Test:** `scripts/study/study7m.py` plays every agent in the same unseen worlds with sampled actions and writes one line per life. `scripts/study/compare.py` gives each arm against a control with 95% ranges. It reproduces the n24 table above from the saved lives (base, bomb and attention, ten seeds), and for paired tests it gives the same differences as the script used for the rule tests.
+- **Worlds:** every test since n24 used 980000 to 980095, and the tests before it 980000 to 980047. The retreat rule was settled on 970000 to 970047. Training draws its worlds at random from 1000 to 2^31, so it can land on a test world, with a chance of about 1 in 20 million per life. No test has used 990000 to 990095, which are kept for the final comparison of the study. Settings are settled on 970000 to 970047.
+- **Not checked:** the test scripts are the copies from my PC. Some were edited in place on Rosie, and the two haven't been compared. Nothing here was run against the game.
+
 ### Results of the smaller active area (Dec 30)
 
 960 lives per arm, ten n24-base agents in the same 96 worlds (job 318222). Changes are against `none`, 95% ranges resample seeds and worlds.
