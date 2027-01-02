@@ -23,7 +23,7 @@ python compare.py out/n24- base bomb attention
 
 One test of 96 worlds starts 12 games (`GAMES`, `study8.py` only) and takes up to 90 minutes. `gate.sh` expects the scripts in `~/noita/night` (mounted as `/w`).
 
-World ranges: 980000 to 980095 for tests so far, 970000 to 970047 for settling settings, 990000 to 990095 unused.
+World ranges: 980000 to 980095 for tests so far, 970000 to 970047 for settling settings. 940000 to 940095 are not used by any script on this PC and are kept for the final comparison. 900000, 910000, 950000, 960000 and 990000 upwards were used by other checks.
 
 ## Not checked
 
