@@ -927,7 +927,7 @@ def _expert_moves(agent: PpoAgent, rows: np.ndarray, *, explore: bool) -> np.nda
 def _expert_update(agent: PpoAgent, rows: np.ndarray) -> dict[str, float]:
     agent.num_envs = 2
     rewards = np.random.default_rng(1).normal(size=len(rows))
-    for obs, reward in zip(rows, rewards, strict=True):
+    for step, (obs, reward) in enumerate(zip(rows, rewards, strict=True)):
         actions = agent.act_batch(obs, [0, 1])
         for env_id in (0, 1):
             played = Transition(
@@ -935,7 +935,7 @@ def _expert_update(agent: PpoAgent, rows: np.ndarray) -> dict[str, float]:
                 actions[env_id],
                 float(reward),
                 obs[env_id],
-                terminated=False,
+                terminated=env_id == 0 and step == _EXPERT_HOLD,
                 truncated=False,
                 env_id=env_id,
             )
@@ -1012,7 +1012,20 @@ def test_ppo_experts_learn() -> None:
 
     learner = make({**config, "switch_cost": 0.1, "balance": 0.1})
     before = [p.clone() for p in (*learner.experts.parameters(), *learner.router.parameters())]
+    learner.act(rows[0], env_ids=[0, 1])
+    check("ppo.experts_act_learns_stats", learner._rms.count > 1)
+    learner.start_episode()
+    learner.observe = lambda played, observe=learner.observe: (
+        observe(played),
+        lives.append(played),
+    )
+    lives: list[Transition] = []
     metrics = _expert_update(learner, rows)
+    first = [played.info["expert"][0] for played in lives if played.env_id == 0]
+    check(
+        "ppo.experts_new_life",
+        first[_EXPERT_HOLD + 1] == -1 and min(first[1 : _EXPERT_HOLD + 1]) >= 0,
+    )
     after = [*learner.experts.parameters(), *learner.router.parameters()]
     moved = [not torch.equal(a, b) for a, b in zip(before, after, strict=True)]
     check("ppo.experts_learn", all(moved), str(moved))
